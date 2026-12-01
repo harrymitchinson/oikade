@@ -438,6 +438,12 @@ func home() *oikade.Home {
 	h.Decide(on("entry-light")).
 		Case("motion", true, oikade.Bool{Device: sim("entry-sensor"), Capability: oikade.Occupied}).Linger(5 * time.Minute).
 		Default(false)
+	// Someone in the reading chair changes the lamp's on and its brightness in one look, which reach
+	// it as one set.
+	reading := oikade.Bool{Device: sim("reading-chair"), Capability: oikade.Occupied}
+	h.Decide(on("reading-lamp")).Case("reading", true, reading).Default(false)
+	h.Decide(oikade.Number{Device: sim("reading-lamp"), Capability: oikade.Brightness}).
+		Case("reading", 40, reading).Default(100)
 	// Whether anyone's home, which a variant renames.
 	signalName := "anyone-home"
 	if variant == "renamed-signal" {

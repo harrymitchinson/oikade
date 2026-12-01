@@ -225,8 +225,8 @@ func (c *Coalescer) window(name string) time.Duration {
 	return coalesceWindow
 }
 
-// flush sends a device's latest writes: a level before turning on, and turning off before
-// anything else, so a light doesn't flash at its old level.
+// flush sends a device's latest writes as one set, which its plugin applies in the contract's
+// order.
 //
 // A device's bursts are sent one at a time, in the order they ended, so a slow device can't take
 // an older write after a newer one. A burst waiting for the last to finish still gathers writes.
@@ -260,24 +260,10 @@ func (c *Coalescer) flush(dev ident.ID) {
 		}
 	}
 	c.mu.Unlock()
-	rank := func(w write) int {
-		on, isBool := w.value.(bool)
-		switch {
-		case isBool && !on:
-			return 0
-		case isBool:
-			return 2
-		}
-		return 1
-	}
-	slices.SortFunc(writes, func(a, b write) int {
-		if d := rank(a) - rank(b); d != 0 {
-			return d
-		}
-		return strings.Compare(a.name, b.name)
-	})
+	slices.SortFunc(writes, func(a, b write) int { return strings.Compare(a.name, b.name) })
 	log := logging.FromContext(c.ctx)
 	name := ident.DeviceRef(dev.Name).String()
+	set := make([]driver.Write, 0, len(writes))
 	for _, w := range writes {
 		k := writeKey{dev, w.name}
 		// A device on its way, as a blind travels, isn't at what it reports, so writing that stops
@@ -286,23 +272,64 @@ func (c *Coalescer) flush(dev ident.ID) {
 			log.Debug("Skipped Matter write that changes nothing", "device", name, "capability", w.name)
 			continue
 		}
-		c.mu.Lock()
-		c.sent[k] = sent{w.value, c.now()}
-		c.mu.Unlock()
-		ctx, cancel := context.WithTimeout(c.ctx, c.Timeout)
-		if err := c.Setter.Set(ctx, dev, w.name, w.value); err != nil {
-			if refused, ok := errors.AsType[*driver.Refused](err); ok {
-				log.Info("Refused Matter write", "device", name, "capability", w.name, "value", w.value,
-					"claim", refused.Holder, "claimLevel", refused.Level)
-			} else {
-				log.Error("Failed to set capability from Matter", "err", err, "device", name, "capability", w.name)
-			}
-			c.mu.Lock()
-			delete(c.sent, k)
-			c.mu.Unlock()
-		}
-		cancel()
+		set = append(set, driver.Write{Capability: w.name, Value: w.value})
 	}
+	if len(set) == 0 {
+		return
+	}
+	c.mu.Lock()
+	for _, w := range set {
+		c.sent[writeKey{dev, w.Capability}] = sent{w.Value, c.now()}
+	}
+	c.mu.Unlock()
+	ctx, cancel := context.WithTimeout(c.ctx, c.Timeout)
+	defer cancel()
+	err := c.Setter.Set(ctx, dev, set...)
+	if err == nil {
+		return
+	}
+	refused, failed := refusals(err)
+	var unsent []string
+	for _, w := range set {
+		r := refused[w.Capability]
+		if r == nil {
+			r = refused[""]
+		}
+		if r != nil {
+			log.Info("Refused Matter write", "device", name, "capability", w.Capability, "value", w.Value,
+				"claim", r.Holder, "claimLevel", r.Level)
+		} else if failed == nil {
+			continue
+		}
+		unsent = append(unsent, w.Capability)
+	}
+	if failed != nil {
+		log.Error("Failed to set capabilities from Matter", "err", failed, "device", name, "capabilities", unsent)
+	}
+	c.mu.Lock()
+	for _, n := range unsent {
+		delete(c.sent, writeKey{dev, n})
+	}
+	c.mu.Unlock()
+}
+
+// refusals are the writes in err that arbitration turned away, by capability, or all of them under
+// "", and failed the rest of err, nil when that's all it is. Every write in a set that failed failed.
+func refusals(err error) (refused map[string]*driver.Refused, failed error) {
+	errs := []error{err}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		errs = joined.Unwrap()
+	}
+	refused = map[string]*driver.Refused{}
+	var rest []error
+	for _, e := range errs {
+		if r, ok := errors.AsType[*driver.Refused](e); ok {
+			refused[r.Capability] = r
+			continue
+		}
+		rest = append(rest, e)
+	}
+	return refused, errors.Join(rest...)
 }
 
 // Reported says the device has spoken, so what was last sent no longer says what it's doing:

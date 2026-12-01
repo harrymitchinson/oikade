@@ -245,9 +245,11 @@ type call struct {
 }
 
 type fakeSetter struct {
-	mu    sync.Mutex
+	mu sync.Mutex
+	// calls are the writes, one each, and sets each Set's.
 	calls []call
-	// by is whose write each call's context said it was.
+	sets  [][]call
+	// by is whose write each call was.
 	by  []string
 	err error
 	// fail names devices whose Set fails.
@@ -256,11 +258,16 @@ type fakeSetter struct {
 	before func()
 }
 
-func (f *fakeSetter) Set(ctx context.Context, dev ident.ID, c string, v any) error {
+func (f *fakeSetter) Set(_ context.Context, dev ident.ID, writes ...driver.Write) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, call{dev.Name, c, v})
-	f.by = append(f.by, driver.Writer(ctx))
+	set := make([]call, 0, len(writes))
+	for _, w := range writes {
+		set = append(set, call{dev.Name, w.Capability, w.Value})
+		f.by = append(f.by, w.By)
+	}
+	f.calls = append(f.calls, set...)
+	f.sets = append(f.sets, set)
 	if f.before != nil {
 		f.before()
 	}

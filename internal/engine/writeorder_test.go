@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"slices"
 	"sync"
 	"testing"
@@ -51,11 +52,12 @@ func runWrites(t *testing.T, e *Engine, writes ...queuedWrite) []string {
 		done.Add(1)
 		e.holdWrites = append(e.holdWrites, holdWrite{
 			level: w.level, key: ident.ID{Name: w.rule}, target: w.to, ends: w.ends,
-			run: func() {
+			run: func(context.Context) func() {
 				defer done.Done()
 				mu.Lock()
 				ran = append(ran, w.rule)
 				mu.Unlock()
+				return func() {}
 			},
 		})
 	}
@@ -165,7 +167,7 @@ func TestARoomsWritesWaitForEachOtherAndNotForAnotherRoom(t *testing.T) {
 	done.Add(3)
 	e.mu.Lock()
 	e.holdWrites = []holdWrite{
-		{level: control.Normal, key: ident.ID{Name: "a-hall"}, target: HoldTarget{Room: "hall", Capability: capability.On}, run: func() {
+		{level: control.Normal, key: ident.ID{Name: "a-hall"}, target: HoldTarget{Room: "hall", Capability: capability.On}, run: func(context.Context) func() {
 			defer done.Done()
 			// The hall's first write is slow: the garage's goes ahead meanwhile.
 			select {
@@ -177,16 +179,19 @@ func TestARoomsWritesWaitForEachOtherAndNotForAnotherRoom(t *testing.T) {
 			mu.Lock()
 			hallClash = lampStarted
 			mu.Unlock()
+			return func() {}
 		}},
-		{level: control.Normal, key: ident.ID{Name: "b-lamp"}, target: HoldTarget{Device: "lamp", Capability: capability.On}, run: func() {
+		{level: control.Normal, key: ident.ID{Name: "b-lamp"}, target: HoldTarget{Device: "lamp", Capability: capability.On}, run: func(context.Context) func() {
 			defer done.Done()
 			mu.Lock()
 			lampStarted = true
 			mu.Unlock()
+			return func() {}
 		}},
-		{level: control.Normal, key: ident.ID{Name: "c-garage"}, target: HoldTarget{Room: "garage", Capability: capability.On}, run: func() {
+		{level: control.Normal, key: ident.ID{Name: "c-garage"}, target: HoldTarget{Room: "garage", Capability: capability.On}, run: func(context.Context) func() {
 			defer done.Done()
 			close(garageRan)
+			return func() {}
 		}},
 	}
 	e.startWrites(t.Context())

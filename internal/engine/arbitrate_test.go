@@ -262,9 +262,9 @@ type gate struct {
 	open chan struct{}
 }
 
-func (g *gate) Set(ctx context.Context, dev ident.ID, c string, v any) error {
+func (g *gate) Set(ctx context.Context, dev ident.ID, writes ...driver.Write) error {
 	<-g.open
-	return g.fakeSetter.Set(ctx, dev, c, v)
+	return g.fakeSetter.Set(ctx, dev, writes...)
 }
 
 var railEntry = entry(capability.On, "false", control.NameOverride, "1h")

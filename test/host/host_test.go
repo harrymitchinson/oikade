@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -152,6 +153,14 @@ func (l line) is(msg string, fields ...any) bool {
 		return false
 	}
 	for i := 0; i+1 < len(fields); i += 2 {
+		// The simulator logs a set's values together, so a value written is one of them.
+		if msg == wrote && fields[i] == "value" {
+			values, _ := l["values"].(map[string]any)
+			if !slices.ContainsFunc(slices.Collect(maps.Values(values)), func(v any) bool { return v == fields[i+1] }) {
+				return false
+			}
+			continue
+		}
 		if l[fields[i].(string)] != fields[i+1] {
 			return false
 		}
@@ -448,6 +457,29 @@ func TestHomeReactsAndWritesThroughTheHost(t *testing.T) {
 	r.wrote("fan", true)
 	r.change("bathroom-sensor", "humidity", 50)
 	r.wrote("fan", false)
+}
+
+// Someone sitting down changes two decisions, the reading lamp's on and its brightness, in one look,
+// and they reach the lamp as one set, as does getting up.
+func TestTwoDecisionsOnOneDeviceReachItAsOneSet(t *testing.T) {
+	t.Parallel()
+	r := start(t)
+	r.sync()
+	lamp := simRef("reading-lamp")
+	r.change("reading-chair", "occupied", true)
+	r.awaitCount(1, wrote, "device", lamp, "value", 40.0)
+	r.sync()
+	n, both := r.count(wrote, "device", lamp), r.count(wrote, "device", lamp, "value", true, "value", 40.0)
+	if n != 1 || both != 1 {
+		t.Fatalf("%d sets to the lamp, %d of them on at 40, want one. The log:\n%s", n, both, r.dump())
+	}
+	r.change("reading-chair", "occupied", false)
+	r.awaitCount(1, wrote, "device", lamp, "value", 100.0)
+	r.sync()
+	n, both = r.count(wrote, "device", lamp), r.count(wrote, "device", lamp, "value", false, "value", 100.0)
+	if n != 2 || both != 1 {
+		t.Fatalf("%d sets to the lamp, %d of them off at 100, want two in all. The log:\n%s", n, both, r.dump())
+	}
 }
 
 func TestKilledProcessLeavesTheHostAndRepeatsNothing(t *testing.T) {

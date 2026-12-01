@@ -786,9 +786,9 @@ func TestAnAirConditionerSendsOnlyTheSetpointInUse(t *testing.T) {
 	}
 }
 
-// One Home app change can be two writes. Through the Coalescer, SystemMode Cool sends the mode
-// before turning the unit on, so it never starts in its old mode.
-func TestSystemModeCoolWritesTheModeAndThenOn(t *testing.T) {
+// One Home app change can be two writes. Through the Coalescer, SystemMode Cool sends the mode and
+// on as one set, so the unit never starts in its old mode.
+func TestSystemModeCoolWritesTheModeAndOnAsOneSet(t *testing.T) {
 	c, rec, clk := coalescer(t, func(ident.ID, string) (any, bool) { return nil, false })
 	ac := ident.ID{Name: "bedroom-ac"}
 	m := Map(Device{Key: ac, Endpoint: 7, Name: "AC", Capabilities: []string{capability.On, capability.Mode, capability.Setpoint}},
@@ -798,7 +798,7 @@ func TestSystemModeCoolWritesTheModeAndThenOn(t *testing.T) {
 		t.Fatalf("SystemMode Cool: %v", s)
 	}
 	burstEnds(c, clk)
-	if got, want := rec.list(), []string{"bedroom-ac mode=cool", "bedroom-ac on=true"}; !slices.Equal(got, want) {
+	if got, want := rec.list(), []string{"bedroom-ac mode=cool on=true"}; !slices.Equal(got, want) {
 		t.Errorf("writes %v, want %v", got, want)
 	}
 }

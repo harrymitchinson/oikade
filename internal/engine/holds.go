@@ -13,6 +13,7 @@ import (
 
 	"oikade.dev/internal/capability"
 	"oikade.dev/internal/control"
+	"oikade.dev/internal/driver"
 	"oikade.dev/internal/fault"
 	"oikade.dev/internal/ident"
 )
@@ -286,7 +287,7 @@ func (e *Engine) addReads(key ident.ID, hs *holdState, reads []RoomRead) {
 
 // evaluate works out whether a hold is active now, starts the write and save that follow, and
 // sets when to look again. devices are the home's, or nil to read them. Call with e.mu held.
-func (e *Engine) evaluate(ctx context.Context, key ident.ID, s *state, now time.Time, devices *home) {
+func (e *Engine) evaluate(key ident.ID, s *state, now time.Time, devices *home) {
 	hs, h := s.hold, s.c.hold
 	if hs.writing {
 		// The write's end signals Run, which looks again.
@@ -341,9 +342,11 @@ func (e *Engine) evaluate(ctx context.Context, key ident.ID, s *state, now time.
 	if active != st.Active || !st.same(hs.saved) || hs.dirty || end != nil || reclaim || len(joined) > 0 || len(left) > 0 {
 		hs.writing, hs.dirty, hs.claimed = true, false, &claim
 		ends := st.Active && !active
-		e.holdWrites = append(e.holdWrites, holdWrite{level: claim.Level, key: key, target: st.Target, ends: ends, run: func() {
-			e.write(ctx, key, hs, st, active, end, claim, reclaim || rewrite, rewrite, joined, left, only)
-		}})
+		e.holdWrites = append(e.holdWrites, holdWrite{level: claim.Level, key: key, target: st.Target, ends: ends,
+			run: func(ctx context.Context) func() {
+				return e.write(ctx, key, hs, st, active, end, claim, reclaim || rewrite, rewrite, joined, left, only)
+			},
+		})
 		s.next = fire{}
 	} else {
 		s.next = fire{At: lookAgain(h, st, next, now)}
@@ -394,12 +397,14 @@ func soonest(next time.Time, times ...time.Time) time.Time {
 }
 
 // holdWrite is a hold's write, waiting for every hold that looks at the same moment to have looked.
+// run writes it, gathering its claims in its ctx's batch, and returns what's left once the batch
+// is in: saving what it did.
 type holdWrite struct {
 	level  control.Level
 	key    ident.ID
 	target HoldTarget
 	ends   bool
-	run    func()
+	run    func(ctx context.Context) (finish func())
 }
 
 // pendingTrigger is a flow a look set off, to start once that look's hold writes are done.
@@ -418,13 +423,14 @@ func (e *Engine) triggerAfterWrites(key ident.ID, s *state, vars Vars) {
 
 // startWrites runs the hold writes evaluate queued, and then the flows the same look set off.
 // Writes that can reach the same device, those in one room or to one device with no room, run one
-// after another. Claims go first: those that start before those that end, so a hold taking over
-// from another at the same moment has claimed before the other lets go and the arbiter never falls
-// back to the default, and then highest level first: a Safety claim is in before a Normal one, so
-// the arbiter never writes the Normal value. Plain writes, with nothing to arbitrate, go after:
-// ends first, since a bool's end writes the opposite of its value, then lowest level first, so a
-// start's value, and the highest level's, is the one that stays. Writes elsewhere run alongside, so
-// a slow device holds up only its own room. Call with e.mu held, after every evaluate of the look.
+// after another, and their claims are made together once all have run, as one batch: every arbiter
+// they touch settles before any device is written, so each device's part is one set. Claims go
+// first: those that start before those that end, so a hold taking over from another at the same
+// moment has claimed before the other lets go, and then highest level first. Plain writes, with
+// nothing to arbitrate, go after: ends first, since a bool's end writes the opposite of its value,
+// then lowest level first, so a start's value, and the highest level's, is the one that stays.
+// Writes elsewhere run alongside, so a slow device holds up only its own room. Call with e.mu
+// held, after every evaluate of the look.
 func (e *Engine) startWrites(ctx context.Context) {
 	writes, triggers := e.holdWrites, e.triggers
 	e.holdWrites, e.triggers = nil, nil
@@ -483,8 +489,14 @@ func (e *Engine) startWrites(ctx context.Context) {
 		done.Add(1)
 		e.goBusy(func() {
 			defer done.Done()
-			for _, w := range group {
-				w.run()
+			b := &claimBatch{}
+			finish := make([]func(), len(group))
+			for i, w := range group {
+				finish[i] = w.run(withBatch(ctx, b, &batchWrite{}))
+			}
+			e.commit(ctx, b)
+			for _, f := range finish {
+				f()
 			}
 		})
 	}
@@ -624,54 +636,44 @@ func lookAgain(h *hold, st HoldState, next, now time.Time) time.Time {
 	return at
 }
 
-// write ends an edited hold's old target, writes the hold's start or end, and saves its state.
-// A failed write isn't saved as done, so it's tried again.
+// write ends an edited hold's old target and writes the hold's start or end, its claims gathered
+// in ctx's batch, and returns finish, which saves its state once the batch is in. A failed write
+// isn't saved as done, so it's tried again.
 //
 // rewrite writes an active hold's target again, as when the value it follows has changed.
 func (e *Engine) write(ctx context.Context, key ident.ID, hs *holdState, st HoldState, active bool, end *HoldTarget,
 	claim control.Claim, reclaim, rewrite bool, joined, left []ident.ID, only []string,
-) {
-	// retry holds up the hold's next change, and joinRetry only the members still to write.
-	var retry, joinRetry time.Duration
-	// started is what a start wrote. added are the members that joined and were written.
-	var started, added []ident.ID
-	// partial is a group's or a room's start that reached some members and failed on others.
-	startedOrEnded, joinFailed, partial := false, false, false
-	ended := true
+) (finish func()) {
+	w := holdWritten{st: st, ended: true}
 	if end != nil {
 		if _, d, err := e.applyHold(ctx, key, *end, false, claim); err != nil {
-			retry, ended = d, false
+			w.retry, w.ended = d, false
 		}
 	}
-	// saved is set once st is on disk as it ends up.
-	saved := false
-	if ended && active != st.Active {
+	if w.ended && active != st.Active {
 		var since time.Time
 		if active {
 			since = e.Clock.Now()
-			saved = e.saveStart(ctx, key, st, since)
+			w.saved = e.saveStart(ctx, key, st, since)
 		}
 		written, d, err := e.applyHold(ctx, key, onlyMembers(st.Target, only), active, claim)
 		if err != nil && active && len(written) > 0 && isGroup(st.Target) {
 			// A write to one member failed. What it reached is held: inactive, nothing would end those
 			// claims. The rest join it at the retry, as members that join a room hold do.
-			joinRetry, saved, partial = d, false, true
+			w.joinRetry, w.saved, w.partial = d, false, true
 			err = nil
 		}
 		if err != nil {
-			retry, saved = d, false
+			w.retry, w.saved = d, false
 		} else {
-			st.Active, st.Since, started, startedOrEnded = active, since, written, true
-			if active {
-				fault.Hit(fault.ClientHoldStarted)
-			}
+			w.st.Active, w.st.Since, w.started, w.startedOrEnded = active, since, written, true
 		}
-	} else if ended {
+	} else if w.ended {
 		switch {
 		case rewrite:
 			if _, d, err := e.applyHold(ctx, key, st.Target, true, claim); err != nil {
 				// The value isn't saved as written, so the next look writes it again.
-				retry, st.Target = d, hs.saved.Target
+				w.retry, w.st.Target = d, hs.saved.Target
 			}
 		case reclaim:
 			e.claimHold(ctx, key, st.Target, claim)
@@ -683,12 +685,36 @@ func (e *Engine) write(ctx context.Context, key ident.ID, hs *holdState, st Hold
 			}
 		}
 		var d time.Duration
-		added, d = e.holdJoined(ctx, key, st.Target, claim, joined)
-		joinRetry, joinFailed = d, len(added) < len(joined)
+		w.added, d = e.holdJoined(ctx, key, st.Target, claim, joined)
+		w.joinRetry, w.joinFailed = d, len(w.added) < len(joined)
+	}
+	w.batch, _ = batchOf(ctx)
+	return func() { e.finishWrite(ctx, key, hs, w) }
+}
+
+// holdWritten is what a hold's write did, for finishWrite.
+type holdWritten struct {
+	st HoldState
+	// retry holds up the hold's next change, and joinRetry only the members still to write.
+	retry, joinRetry time.Duration
+	// started is what a start wrote. added are the members that joined and were written.
+	started, added []ident.ID
+	// ended is false when an edited hold's old target couldn't be ended, and saved is set once st
+	// is on disk as it ends up. partial is a group's or a room's start that reached some members
+	// and failed on others.
+	ended, saved, startedOrEnded, joinFailed, partial bool
+	batch                                             inBatch
+}
+
+// finishWrite saves what a hold's write did, once its batch is in.
+func (e *Engine) finishWrite(ctx context.Context, key ident.ID, hs *holdState, w holdWritten) {
+	st, retry := w.st, w.retry
+	if w.startedOrEnded && st.Active {
+		fault.Hit(fault.ClientHoldStarted)
 	}
 	// When the old target couldn't be ended, nothing is saved, and the next look loads the saved
 	// state again and retries.
-	if ended && !saved {
+	if w.ended && !w.saved {
 		if err := e.States.Put(ctx, key, st); err != nil && ctx.Err() == nil {
 			e.Log.Error("Failed to save hold state", "err", err, "rule", e.ruleRef(key))
 		}
@@ -702,19 +728,23 @@ func (e *Engine) write(ctx context.Context, key ident.ID, hs *holdState, st Hold
 		e.goBusy(func() { e.deleteState(key) })
 		return
 	}
-	if ended {
+	if w.ended {
 		hs.saved = st
 	} else {
 		hs.loaded = false
 	}
+	if w.batch.w != nil && w.batch.w.failed {
+		// A claim written instead failed: the hold claims again at the retry, which writes it.
+		hs.claimed, retry = nil, max(retry, retryFailed)
+	}
 	switch {
-	case startedOrEnded:
-		hs.held, hs.heldKnown, hs.heldGen, hs.heldStale = started, st.Active, e.membersGen, partial
+	case w.startedOrEnded:
+		hs.held, hs.heldKnown, hs.heldGen, hs.heldStale = w.started, st.Active, e.membersGen, w.partial
 	default:
 		// After a failed join, compare again once the retry is due.
-		hs.held, hs.heldStale = append(hs.held, added...), hs.heldStale || joinFailed
+		hs.held, hs.heldStale = append(hs.held, w.added...), hs.heldStale || w.joinFailed
 	}
-	hs.retryIn(e.Clock.Now(), retry, joinRetry)
+	hs.retryIn(e.Clock.Now(), retry, w.joinRetry)
 	// The hold may have been reloaded or unloaded meanwhile; a reload keeps hs.
 	if s := e.rules[key]; s != nil && s.hold == hs {
 		s.next = fire{At: e.Clock.Now()}
@@ -888,7 +918,7 @@ func (e *Engine) applyHold(ctx context.Context, key ident.ID, t HoldTarget, star
 			retry, failed = max(retry, retryUndiscovered), fmt.Errorf("device %s isn't discovered", dev.Name)
 			continue
 		}
-		if err := e.Setter.Set(writtenFor(ctx, ruleSource(key.Name)), dev, t.Capability, value); err != nil {
+		if err := e.Setter.Set(ctx, dev, driver.Write{Capability: t.Capability, Value: value, By: ruleSource(key.Name)}); err != nil {
 			if ctx.Err() == nil {
 				log.Error("Failed to write hold", "err", err, "device", ref(dev))
 			}

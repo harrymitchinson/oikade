@@ -68,6 +68,7 @@ const (
 	TypeClaim        Type = "claim"
 	TypeRelease      Type = "release"
 	TypeReleaseAll   Type = "releaseAll"
+	TypeClaims       Type = "claims"
 	TypeSet          Type = "set"
 	TypeSaveHold     Type = "saveHold"
 	TypeDeleteHold   Type = "deleteHold"
@@ -199,6 +200,21 @@ type RoomOfTypes struct {
 	Except []string `json:"except,omitempty"`
 }
 
+// ClaimChange is one of a claims message's: a claim, or with no Claim, Source's claim ending.
+type ClaimChange struct {
+	Device     string         `json:"device"`
+	Capability string         `json:"capability"`
+	Claim      *control.Claim `json:"claim,omitempty"`
+	Source     string         `json:"source,omitempty"`
+}
+
+// Write is one capability of a set message, and the rule it's for, if any.
+type Write struct {
+	Capability string `json:"capability"`
+	Value      any    `json:"value"`
+	Source     string `json:"source,omitempty"`
+}
+
 // Change is one value a change message carries.
 type Change struct {
 	Capability string `json:"capability"`
@@ -293,11 +309,14 @@ type Message struct {
 	Online *bool     `json:"online,omitempty"`
 	Time   time.Time `json:"time,omitzero"`
 
-	// Claim is a claim's, and Source a release's, or the rule a set is for. Below limits a releaseAll
-	// to lower levels.
+	// Claim is a claim's, and Source a release's. Below limits a releaseAll to lower levels.
 	Claim  *control.Claim `json:"claim,omitempty"`
 	Source string         `json:"source,omitempty"`
 	Below  control.Level  `json:"below,omitempty"`
+	// Claims are a claims message's, made together.
+	Claims []ClaimChange `json:"claims,omitempty"`
+	// Writes are a set's, to Device, applied as one change.
+	Writes []Write `json:"writes,omitempty"`
 	// Rule and Hold are a saved hold's. Rule and Time are a timer's last accounted fire.
 	Rule string            `json:"rule,omitempty"`
 	Hold *engine.HoldState `json:"hold,omitempty"`
@@ -318,8 +337,10 @@ type Message struct {
 	Declared   []contract.DeclaredDevice `json:"declared,omitempty"`
 	SetTimeout time.Duration             `json:"setTimeout,omitempty"`
 
-	// Arbitrated is a claim or release's Reply: false means the capability isn't.
-	Arbitrated bool `json:"arbitrated,omitempty"`
+	// Arbitrated is a claim or release's Reply: false means the capability isn't. Unarbitrated is a
+	// claims message's Reply: the claims on capabilities that aren't, by their place in it.
+	Arbitrated   bool  `json:"arbitrated,omitempty"`
+	Unarbitrated []int `json:"unarbitrated,omitempty"`
 
 	// Reads are a RoomReads': every room its Rule's hold has read since the process started.
 	Reads []engine.RoomRead `json:"reads,omitempty"`

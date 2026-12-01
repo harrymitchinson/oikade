@@ -93,6 +93,15 @@ func (w *claimWatch) ReleaseClaim(context.Context, ident.ID, string, string) boo
 
 func (w *claimWatch) ReleaseClaims(context.Context, string, control.Level) error { return nil }
 
+func (w *claimWatch) Claims(ctx context.Context, changes []ClaimChange) ([]int, error) {
+	for _, c := range changes {
+		if c.Claim != nil {
+			w.Claim(ctx, c.Device, c.Capability, *c.Claim)
+		}
+	}
+	return nil, nil
+}
+
 func (w *claimWatch) claims() []HoldState {
 	w.mu.Lock()
 	defer w.mu.Unlock()

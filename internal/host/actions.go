@@ -299,7 +299,7 @@ func (s *apiServer) set(ctx context.Context, req api.Request) api.Response {
 	events, stop := s.srv.feed.subscribe()
 	defer stop()
 	s.srv.engine.CommandWrote(dev, req.Capability, value)
-	if err := s.srv.setter.Set(driver.WithWriter(ctx, control.SourceCommand), dev, req.Capability, value); err != nil {
+	if err := s.srv.setter.Set(ctx, dev, driver.Write{Capability: req.Capability, Value: value, By: control.SourceCommand}); err != nil {
 		s.srv.engine.ForgetCommandWrite(dev, req.Capability)
 		return api.Response{Error: err.Error()}
 	}
@@ -416,11 +416,11 @@ type claimedSetter struct {
 }
 
 // Set implements driver.Setter.
-func (s claimedSetter) Set(ctx context.Context, dev ident.ID, name string, value any) error {
+func (s claimedSetter) Set(ctx context.Context, dev ident.ID, writes ...driver.Write) error {
 	if c, ok := s.engine.UnreadableClaim(dev); ok {
 		return fmt.Errorf("%s holds %s", control.SourceRef(c.Source), ident.DeviceRef(dev.Name))
 	}
-	return s.setter.Set(ctx, dev, name, value)
+	return s.setter.Set(ctx, dev, writes...)
 }
 
 // recordedSetter logs every write and whose it is, whether or not the device takes it: that's what
@@ -431,22 +431,25 @@ type recordedSetter struct {
 }
 
 // Set implements driver.Setter.
-func (s recordedSetter) Set(ctx context.Context, dev ident.ID, name string, value any) error {
-	e := api.Event{Time: time.Now(), Type: api.EventWrite, Device: dev.Name, Capability: name, Value: value}
-	if source := driver.Writer(ctx); source != "" {
-		e.By = control.SourceRef(source).String()
+func (s recordedSetter) Set(ctx context.Context, dev ident.ID, writes ...driver.Write) error {
+	now := time.Now()
+	for _, w := range writes {
+		e := api.Event{Time: now, Type: api.EventWrite, Device: dev.Name, Capability: w.Capability, Value: w.Value}
+		if w.By != "" {
+			e.By = control.SourceRef(w.By).String()
+		}
+		s.emit(e)
 	}
-	s.emit(e)
-	return s.setter.Set(ctx, dev, name, value)
+	return s.setter.Set(ctx, dev, writes...)
 }
 
-// writtenByRule is ctx saying a write under it is the rule's that source names, as your process says
-// of its own. Only a rule's counts: your process doesn't write for a controller or for oikade set.
-func writtenByRule(ctx context.Context, source string) context.Context {
+// ruleWriter is whose write your process says one is, when it names a rule: your process doesn't write
+// for a controller or for oikade set.
+func ruleWriter(source string) string {
 	if !strings.HasPrefix(source, control.SourceRule) {
-		return ctx
+		return ""
 	}
-	return driver.WithWriter(ctx, source)
+	return source
 }
 
 func safetyHolder(c control.Status) string {

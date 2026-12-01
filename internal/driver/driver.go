@@ -131,39 +131,45 @@ type Sink interface {
 	Inventory(instance InstanceKey, devices []AppDevice)
 }
 
+// Write is one capability's value in a set.
+type Write struct {
+	Capability string
+	// Value is a bool, a float64 or, for a KindName capability such as mode, a string.
+	Value any
+	// By is whose write it is, by its claim source: a rule's (Rule/<key>), or a Matter
+	// controller's or oikade set's. Empty is nobody's, as a decision no rule's claim won. The host's
+	// event log reads it to say who wrote.
+	By string
+}
+
 // Setter writes capabilities.
 type Setter interface {
-	Set(ctx context.Context, dev ident.ID, capability string, value any) error
+	// Set writes a device's capabilities as one change, each once: a plugin gets them in one /set.
+	Set(ctx context.Context, dev ident.ID, writes ...Write) error
 }
 
 // SetterFunc is a func as a Setter.
-type SetterFunc func(ctx context.Context, dev ident.ID, capability string, value any) error
+type SetterFunc func(ctx context.Context, dev ident.ID, writes ...Write) error
 
 // Set implements Setter.
-func (f SetterFunc) Set(ctx context.Context, dev ident.ID, capability string, value any) error {
-	return f(ctx, dev, capability, value)
+func (f SetterFunc) Set(ctx context.Context, dev ident.ID, writes ...Write) error {
+	return f(ctx, dev, writes...)
 }
 
-// writerKey is where a context says whose write a Set under it is.
-type writerKey struct{}
-
-// WithWriter returns ctx saying whose write a Set under it is, by its claim source: a rule's
-// (Rule/<key>), or a Matter controller's or oikade set's. A Setter passes the write on whoever's it
-// is, and the host's event log reads this to say who wrote.
-func WithWriter(ctx context.Context, source string) context.Context {
-	return context.WithValue(ctx, writerKey{}, source)
-}
-
-// Writer is whose write ctx says a Set under it is, as WithWriter was given it, and empty when
-// nothing said.
-func Writer(ctx context.Context) string {
-	source, _ := ctx.Value(writerKey{}).(string)
-	return source
+// Values are writes' values by capability.
+func Values(writes []Write) map[string]any {
+	values := make(map[string]any, len(writes))
+	for _, w := range writes {
+		values[w.Capability] = w.Value
+	}
+	return values
 }
 
 // Refused is a write that arbitration turned away because a claim holds the capability: the rule
 // working, not a fault. Callers recognise it with errors.AsType.
 type Refused struct {
+	// Capability is the one refused, in a set of several.
+	Capability string
 	// Holder is the ref of the claim that won, such as case/desk-plug/on/hall-too-humid, and Level
 	// its level.
 	Holder, Level string

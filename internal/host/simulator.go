@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -80,8 +82,8 @@ func (s *simulator) pair(d SimulatedDevice) error {
 	if err != nil {
 		return fmt.Errorf("device %s: %w", d.Name, err)
 	}
-	for name, v := range d.Values {
-		if err := s.report(dev, name, v); err != nil {
+	if len(d.Values) > 0 {
+		if err := s.report(dev, d.Values); err != nil {
 			return fmt.Errorf("device %s: %w", d.Name, err)
 		}
 	}
@@ -114,16 +116,21 @@ func (s *simulator) read(r io.Reader) {
 				continue
 			}
 		}
-		if err := s.report(dev, c.Capability, c.Value); err != nil {
+		if err := s.report(dev, map[string]any{c.Capability: c.Value}); err != nil {
 			s.log.Error("Ignored simulated change", "err", err, "device", c.Device, "capability", c.Capability)
 		}
 	}
 }
 
-func (s *simulator) report(dev ident.ID, name string, value any) error {
-	v, err := capability.Validate(name, value)
-	if err != nil {
-		return err
+// report is the device reporting values, as one report. One that's invalid refuses them all.
+func (s *simulator) report(dev ident.ID, values map[string]any) error {
+	valid := make(map[string]any, len(values))
+	for name, value := range values {
+		v, err := capability.Validate(name, value)
+		if err != nil {
+			return err
+		}
+		valid[name] = v
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -133,18 +140,24 @@ func (s *simulator) report(dev ident.ID, name string, value any) error {
 	}
 	now := time.Now()
 	s.store.Seen(dev, now)
-	if previous, known := snap.Values[name]; known && previous == v {
-		return nil
+	var changes []driver.Update
+	for _, name := range slices.Sorted(maps.Keys(valid)) {
+		if previous, known := snap.Values[name]; !known || previous != valid[name] {
+			changes = append(changes, driver.Update{Device: dev, Capability: name, Value: valid[name], Previous: snap.Values[name], Time: now})
+		}
 	}
-	s.store.Changed(driver.Update{Device: dev, Capability: name, Value: v, Previous: snap.Values[name], Time: now})
+	if len(changes) > 0 {
+		s.store.Changed(changes...)
+	}
 	return nil
 }
 
-// Set implements driver.Setter.
-func (s *simulator) Set(_ context.Context, dev ident.ID, name string, value any) error {
-	if err := s.report(dev, name, value); err != nil {
+// Set implements driver.Setter: the device takes the set as one change, and reports it as one.
+func (s *simulator) Set(_ context.Context, dev ident.ID, writes ...driver.Write) error {
+	values := driver.Values(writes)
+	if err := s.report(dev, values); err != nil {
 		return err
 	}
-	s.log.Info("Wrote simulated device", "device", ident.DeviceRef(dev.Name), "capability", name, "value", value)
+	s.log.Info("Wrote simulated device", "device", ident.DeviceRef(dev.Name), "values", values)
 	return nil
 }

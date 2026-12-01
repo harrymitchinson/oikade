@@ -552,14 +552,14 @@ func (p *plugins) declared(h *hosted) []contract.DeclaredDevice {
 	return out
 }
 
-func (p *plugins) Set(ctx context.Context, instance driver.InstanceKey, dev ident.ID, name string, value any) error {
+func (p *plugins) Set(ctx context.Context, instance driver.InstanceKey, dev ident.ID, writes []driver.Write) error {
 	p.mu.Lock()
 	h := p.running[instance.Name]
 	p.mu.Unlock()
 	if h == nil || h.driver == nil {
 		return fmt.Errorf("device %s: %w", dev.Name, errPluginDown)
 	}
-	return h.driver.Set(ctx, dev, map[string]any{name: value})
+	return h.driver.Set(ctx, dev, driver.Values(writes))
 }
 
 // pluginSession is a connected plugin process.
@@ -684,11 +684,11 @@ type routedSetter struct {
 }
 
 // Set implements driver.Setter.
-func (r routedSetter) Set(ctx context.Context, dev ident.ID, name string, value any) error {
+func (r routedSetter) Set(ctx context.Context, dev ident.ID, writes ...driver.Write) error {
 	r.writing.Add(1)
 	defer r.writing.Add(-1)
 	if snap, ok := r.devices.Get(dev); ok && snap.Instance.Driver == driver.Plugin {
-		return r.plugins.Set(ctx, snap.Instance, dev, name, value)
+		return r.plugins.Set(ctx, snap.Instance, dev, writes)
 	}
-	return r.simulated.Set(ctx, dev, name, value)
+	return r.simulated.Set(ctx, dev, writes...)
 }

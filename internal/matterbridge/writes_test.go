@@ -26,16 +26,20 @@ var (
 	officeBlind = ident.ID{Name: "office-blind"}
 )
 
-// recorder is a driver.Setter that records writes.
+// recorder is a driver.Setter that records each set, its writes in the order they came.
 type recorder struct {
 	mu     sync.Mutex
 	writes []string
 }
 
-func (r *recorder) Set(_ context.Context, dev ident.ID, name string, value any) error {
+func (r *recorder) Set(_ context.Context, dev ident.ID, writes ...driver.Write) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.writes = append(r.writes, fmt.Sprint(dev.Name, " ", name, "=", value))
+	set := dev.Name
+	for _, w := range writes {
+		set += fmt.Sprint(" ", w.Capability, "=", w.Value)
+	}
+	r.writes = append(r.writes, set)
 	return nil
 }
 
@@ -144,7 +148,7 @@ func TestCoalescerGathersEachWriteForItsWindow(t *testing.T) {
 	}
 	clk.Step(travelWindow - window)
 	c.flushes.Wait()
-	want := []string{"porch-fan on=true", "office-blind position=60", "office-blind on=true"}
+	want := []string{"porch-fan on=true", "office-blind on=true position=60"}
 	if got := rec.list(); !slices.Equal(got, want) {
 		t.Errorf("writes %v, want %v", got, want)
 	}
@@ -243,17 +247,14 @@ func TestCoalescerReportEndsWhatWasSent(t *testing.T) {
 	}
 }
 
-// Turning on sends the level first, and turning off sends off first, so a light doesn't flash.
-func TestCoalescerOrdersWrites(t *testing.T) {
+// A burst of on and a level from the Home app is one set, however it ends.
+func TestCoalescerSendsABurstAsOneSet(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		c, rec, clk := coalescer(t, func(ident.ID, string) (any, bool) { return nil, false })
 		c.Add(deskLamp, capability.On, on)
 		c.Add(deskLamp, capability.Brightness, 40.0)
 		burstEnds(c, clk)
-		want := []string{"desk-lamp brightness=40", "desk-lamp on=true"}
-		if !on {
-			want = []string{"desk-lamp on=false", "desk-lamp brightness=40"}
-		}
+		want := []string{fmt.Sprint("desk-lamp brightness=40 on=", on)}
 		if got := rec.list(); !slices.Equal(got, want) {
 			t.Errorf("on=%v: writes %v, want %v", on, got, want)
 		}
@@ -272,7 +273,7 @@ type slowDevice struct {
 	overlap bool
 }
 
-func (d *slowDevice) Set(ctx context.Context, dev ident.ID, name string, value any) error {
+func (d *slowDevice) Set(ctx context.Context, dev ident.ID, writes ...driver.Write) error {
 	d.mu.Lock()
 	d.calls++
 	first := d.calls == 1
@@ -283,7 +284,7 @@ func (d *slowDevice) Set(ctx context.Context, dev ident.ID, name string, value a
 		close(d.started)
 		<-d.release
 	}
-	err := d.recorder.Set(ctx, dev, name, value)
+	err := d.recorder.Set(ctx, dev, writes...)
 	d.mu.Lock()
 	d.going--
 	d.mu.Unlock()
@@ -336,9 +337,9 @@ func TestCoalescerLogsARefusalAsInfo(t *testing.T) {
 	}, slog.LevelInfo)
 	clk := clock.NewFake(time.Date(2026, 11, 7, 20, 0, 0, 0, time.UTC))
 	c := &Coalescer{
-		Setter: driver.SetterFunc(func(_ context.Context, dev ident.ID, _ string, _ any) error {
+		Setter: driver.SetterFunc(func(_ context.Context, dev ident.ID, _ ...driver.Write) error {
 			if dev == deskLamp {
-				return &driver.Refused{Holder: "Rule/hall-too-humid", Level: control.NameSafety}
+				return &driver.Refused{Capability: capability.On, Holder: "Rule/hall-too-humid", Level: control.NameSafety}
 			}
 			return errors.New("timed out")
 		}),
@@ -365,6 +366,35 @@ func TestCoalescerLogsARefusalAsInfo(t *testing.T) {
 	}
 	if !strings.Contains(failed, "level=ERROR") || !strings.Contains(failed, "porch-fan") {
 		t.Errorf("a failed write logged %q", failed)
+	}
+}
+
+// A claim that refuses one capability of a burst leaves the rest sent: a repeat of the refused one
+// is written again, and of the rest is what was just sent.
+func TestCoalescerKeepsWhatARefusalLetThrough(t *testing.T) {
+	var mu sync.Mutex
+	var sets [][]driver.Write
+	clk := clock.NewFake(time.Date(2026, 11, 7, 20, 0, 0, 0, time.UTC))
+	c := &Coalescer{
+		Setter: driver.SetterFunc(func(_ context.Context, _ ident.ID, writes ...driver.Write) error {
+			mu.Lock()
+			defer mu.Unlock()
+			sets = append(sets, writes)
+			return &driver.Refused{Capability: capability.On, Holder: "Rule/away", Level: control.NameSafety}
+		}),
+		Current: reports(nil), Window: window, Timeout: time.Second, Clock: clk,
+	}
+	c.Start(t.Context())
+	c.Add(deskLamp, capability.On, true)
+	c.Add(deskLamp, capability.Brightness, 40.0)
+	burstEnds(c, clk)
+	c.Add(deskLamp, capability.On, true)
+	c.Add(deskLamp, capability.Brightness, 40.0)
+	burstEnds(c, clk)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sets) != 2 || len(sets[0]) != 2 || len(sets[1]) != 1 || sets[1][0].Capability != capability.On {
+		t.Errorf("sets %v, want on and brightness, then on again alone", sets)
 	}
 }
 

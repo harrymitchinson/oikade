@@ -419,38 +419,52 @@ type matterWrites struct {
 	emit func(api.Event)
 }
 
-// Set implements driver.Setter.
-func (w *matterWrites) Set(ctx context.Context, dev ident.ID, name string, value any) error {
+// Set implements driver.Setter. A write a Safety claim refuses is left out, and the rest go as one
+// set. It returns a Refused for each one left out, joined with the set's error.
+func (w *matterWrites) Set(ctx context.Context, dev ident.ID, writes ...driver.Write) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	start := time.Now()
-	if holder, wants := heldAtSafety(w.engine, w.devices, dev, name, value); holder != "" {
-		w.restore(dev, name, wants)
-		refused := &driver.Refused{Holder: control.SourceRef(holder).String(), Level: control.NameSafety}
+	var refusals []error
+	set := make([]driver.Write, 0, len(writes))
+	for _, wr := range writes {
+		holder, wants := heldAtSafety(w.engine, w.devices, dev, wr.Capability, wr.Value)
+		if holder == "" {
+			set = append(set, driver.Write{Capability: wr.Capability, Value: wr.Value, By: control.SourceMatter})
+			continue
+		}
+		w.restore(dev, wr.Capability, wants)
+		refused := &driver.Refused{Capability: wr.Capability, Holder: control.SourceRef(holder).String(), Level: control.NameSafety}
 		if w.emit != nil {
 			w.emit(api.Event{
-				Time: time.Now(), Type: api.EventRefused, Device: dev.Name, Capability: name, Value: value,
+				Time: time.Now(), Type: api.EventRefused, Device: dev.Name, Capability: wr.Capability, Value: wr.Value,
 				Message: refused.Error(),
 			})
 		}
-		return refused
+		refusals = append(refusals, refused)
+	}
+	if len(set) == 0 {
+		return errors.Join(refusals...)
 	}
 	if snap, ok := w.devices.Get(dev); ok && (snap.Online == nil || *snap.Online) {
-		w.engine.MatterWrote(dev, name, value)
+		for _, wr := range set {
+			w.engine.MatterWrote(dev, wr.Capability, wr.Value)
+		}
 	}
-	err := w.setter.Set(driver.WithWriter(ctx, control.SourceMatter), dev, name, value)
-	if err != nil {
-		w.engine.ForgetMatterWrite(dev, name)
-		w.restore(dev, name, nil)
-		return err
+	if err := w.setter.Set(ctx, dev, set...); err != nil {
+		for _, wr := range set {
+			w.engine.ForgetMatterWrite(dev, wr.Capability)
+			w.restore(dev, wr.Capability, nil)
+		}
+		return errors.Join(append(refusals, err)...)
 	}
 	// Only writes that worked: one refused at Safety takes no time, and one that timed out says how
 	// long the timeout is.
 	if w.took != nil {
 		w.took.UpdateDuration(start)
 	}
-	return nil
+	return errors.Join(refusals...)
 }
 
 // matter answers oikade status matter.
