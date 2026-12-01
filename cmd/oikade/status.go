@@ -434,7 +434,7 @@ func printStatus(out, stderr *cli.Printer, st *api.Status, wide bool, now time.T
 		out.Println()
 	}
 	for _, s := range st.Scenes {
-		out.Println(sceneLine(s, now))
+		out.Println(sceneLine(s, waitsFor(st, s), now))
 	}
 }
 
@@ -575,7 +575,7 @@ func printScene(out *cli.Printer, st *api.Status, ref string, now time.Time) boo
 		return false
 	}
 	s := st.Scenes[i]
-	out.Println(sceneLine(s, now))
+	out.Println(sceneLine(s, waitsFor(st, s), now))
 	switch {
 	case automationsDown(st.Home):
 		out.Println("Your automations are down: the host's log says why, and oikade tail shows when they come back.")
@@ -592,12 +592,17 @@ func printScene(out *cli.Printer, st *api.Status, ref string, now time.Time) boo
 }
 
 // sceneLine is a look or a scene as status lists it: as a signal is, and whether it's in Safety,
-// paused or latched.
-func sceneLine(s api.Scene, now time.Time) string {
+// paused or latched. One whose conditions hold inside scenes that don't apply, waits, is ready.
+func sceneLine(s api.Scene, waits []string, now time.Time) string {
 	line := signalLine(s.Signal, now)
-	if s.Value != nil && *s.Value {
+	switch {
+	case s.Value != nil && *s.Value && len(waits) == 1:
+		line = strings.Replace(line, "  true", "  ready", 1) + ", but " + waits[0] + " doesn't apply"
+	case s.Value != nil && *s.Value && len(waits) > 1:
+		line = strings.Replace(line, "  true", "  ready", 1) + ", but " + andList(waits) + " don't apply"
+	case s.Value != nil && *s.Value:
 		line = strings.Replace(line, "  true", "  applies", 1)
-	} else if s.Value != nil {
+	case s.Value != nil:
 		line = strings.Replace(line, "  false", "  doesn't apply", 1)
 	}
 	for _, said := range []struct {
@@ -609,6 +614,19 @@ func sceneLine(s api.Scene, now time.Time) string {
 		}
 	}
 	return line
+}
+
+// waitsFor are the scenes s is in, if it's in some and none of them applies, as far as st says.
+func waitsFor(st *api.Status, s api.Scene) []string {
+	var waits []string
+	for _, in := range s.In {
+		i := slices.IndexFunc(st.Scenes, func(o api.Scene) bool { return o.Ref == in })
+		if i < 0 || st.Scenes[i].Value == nil || *st.Scenes[i].Value {
+			return nil
+		}
+		waits = append(waits, in)
+	}
+	return waits
 }
 
 // signalLine is a signal as status lists it: its ref, its value and since when, and when a Delay or

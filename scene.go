@@ -486,8 +486,8 @@ func (m *made) compile(o Options) (engine.Signal, error) {
 }
 
 // expand is the writes a look or a scene makes where it's used, at the end of chain, in order: its
-// own writes and its looks' in turn. A write or a look given twice is refused, since the second can
-// never win. A look inside itself is insideItself's to refuse.
+// own writes and its looks' and scenes' in turn. A write, a look or a scene given twice is refused,
+// since the second can never win. One inside itself is insideItself's to refuse.
 func expand(section string, chain []*made, reached map[*made]bool, keys map[string]bool,
 	bad func(string, ...any),
 ) []sceneUse {
@@ -540,10 +540,6 @@ func expand(section string, chain []*made, reached map[*made]bool, keys map[stri
 				bad("%s has a nil %s", m.ref(), kindOf(p))
 				continue
 			}
-			if !l.look && l.latch {
-				bad("%s latches inside %s, so its latch could start while %s doesn't apply: latch %s, or take %s out "+
-					"and rank it in home.Scenes", l.ref(), m.ref(), m.ref(), m.ref(), l.ref())
-			}
 			switch {
 			case slices.Contains(chain, l):
 				continue
@@ -552,6 +548,10 @@ func expand(section string, chain []*made, reached map[*made]bool, keys map[stri
 				continue
 			}
 			looks = append(looks, l)
+			if !l.look && l.latch {
+				bad("%s latches inside %s, so its latch could start while %s doesn't apply: latch %s, or take %s out "+
+					"and rank it in home.Scenes", l.ref(), m.ref(), m.ref(), chain[0].ref(), l.ref())
+			}
 			reached[l] = true
 			out = append(out, expand(section, append(slices.Clone(chain), l), reached, keys, bad)...)
 		default:
@@ -611,8 +611,8 @@ func insideItself(scenes []*made, bad func(string, ...any)) {
 	}
 }
 
-// writes says whether a look or a scene writes anything, itself or through its looks, which seen
-// keeps from going round a loop that expand refuses.
+// writes says whether a look or a scene writes anything, itself or through its looks and scenes,
+// which seen keeps from going round a loop that expand refuses.
 func writes(m *made, seen []*made) bool {
 	if slices.Contains(seen, m) {
 		return true

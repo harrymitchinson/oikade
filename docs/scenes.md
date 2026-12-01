@@ -38,6 +38,9 @@ A scene's state is worked out once, as a [signal's](automations.md#signals) is, 
 ### Scenes inside scenes
 
 ```go
+Porch = oikade.Device[oikade.DimmableLight]("hue/0x7", Garden) // in devices.go
+
+garden := home.Room(Garden, oikade.Lights)
 porchAfterDark := home.Scene("porch-after-dark", oikade.Daily(oikade.Sunset(0), oikade.Clock("23:00"))).
 	Set(Porch.On.To(true))
 away := home.Scene("away", oikade.Not(sensors.Occupied.Any())).
@@ -45,12 +48,12 @@ away := home.Scene("away", oikade.Not(sensors.Occupied.Any())).
 	Set(porchAfterDark, garden.On.To(false), lockUp)
 ```
 
-A scene inside another applies while its own conditions and the outer scene's are true. While everyone's out after dark, the porch is on, and at 23:00 the porch's next part in `away`, the garden's, turns it off. Someone at home after dark leaves the porch as it is, as `porch-after-dark` is only in `away`.
+A scene inside another applies while its own conditions and the outer scene's are true. While everyone's out after dark, the porch is on, and at 23:00 the porch's next part in `away`, the garden's lights, turns it off. Someone at home after dark leaves the porch as it is, as `porch-after-dark` is only in `away`.
 
 - **An inner scene's `Delay` counts on its own conditions,** so it applies as soon as the outer scene does if its own have been true long enough.
 - **Its `Linger` ends when the outer scene stops,** as nothing in it applies once the outer scene doesn't.
 - **A scene with `LatchUntil` can't be inside another,** as its latch could start while the outer scene doesn't apply. Latch the outer scene, or rank the inner one in the list.
-- **`oikade status` names the whole chain,** innermost first: `from scene/porch-after-dark, in scene/away`.
+- **`oikade status` names the whole chain,** innermost first: `from scene/porch-after-dark, in scene/away`. A scene whose own conditions hold while none of the scenes it's in applies is `ready, but scene/away doesn't apply`.
 
 ## The scene list
 

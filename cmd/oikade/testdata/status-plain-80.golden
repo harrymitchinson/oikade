@@ -16,6 +16,8 @@ signal/upstairs  false since 13:52
 scene/film  applies since 13:52
 scene/warm-living  applies since 12:25  stopped
 scene/lock-up  doesn't apply since 12:25  paused
+scene/away  doesn't apply since 13:52
+scene/porch-after-dark  ready since 12:25, but scene/away doesn't apply
 --- stderr
 Plugin overkiz: login refused: check overkiz.Local's Token
 Devices with a problem: hardware/ewelink-lan/1000ddeeff. Their STATE says what's wrong.
