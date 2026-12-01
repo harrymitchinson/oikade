@@ -241,6 +241,38 @@ func TestEndlessSetsSkipArbitratedDevices(t *testing.T) {
 	}
 }
 
+// A room's claim leaves a member to its own decision when that has no line for the rule, as the
+// scene list's room writes do, rather than make a claim its arbiter refuses. The step succeeds.
+func TestARoomsClaimSkipsAMemberWhoseDecisionDoesntRankIt(t *testing.T) {
+	rail := entry(capability.On, "false", control.NameOverride, "1h")
+	rail.Lines = []string{control.SourceRule + "bath-rail/on/morning", control.LineOverride}
+	r := startRigWith(t, rigOptions{now: local("2026-10-21 12:00 BST")})
+	metas := map[ident.ID]hub.Meta{
+		{Name: "hall-motion"}: {Instance: z2m},
+		{Name: "bath-rail"}:   {Instance: z2m, Room: "bathroom", Control: []control.Entry{rail}},
+		{Name: "bath-fan"}:    {Instance: z2m, Room: "bathroom"},
+	}
+	r.store.SetDevices(z2m, metas)
+	for dev := range metas {
+		r.store.Discovered(dev, driver.Info{Found: true, Capabilities: []string{capability.On, capability.Occupied}})
+	}
+	r.settle()
+	c := flowRule(t, "bathroom-on", steps{
+		Changes: []Change{{Device: "hall-motion", Capability: capability.Occupied}},
+		Do:      []Action{Set{Room: "bathroom", Capability: capability.On, Value: true, For: 10 * time.Minute}},
+	})
+	r.e.Load(c)
+	r.change("hall-motion", capability.Occupied, true)
+	r.wrote(2, "the run")
+	r.expect(call{"bath-rail", capability.On, false}, call{"bath-fan", capability.On, true})
+	if r.logs.Has("Failed to claim") || r.logs.Has("Failed step of flow run") {
+		t.Error("the rail's decision refused the claim")
+	}
+	if !r.logs.Has("Skipped Room members", "bath-rail (its decision on on has no line for the rule)") {
+		t.Error("the skipped rail isn't logged")
+	}
+}
+
 // wrote waits for the engine to have made n writes, and for them to have finished.
 func (r *rig) wrote(n int, what string) {
 	r.t.Helper()

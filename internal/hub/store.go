@@ -39,6 +39,13 @@ func (m Meta) Controls(name string) bool {
 	return slices.ContainsFunc(m.Control, func(c control.Entry) bool { return c.Capability == name })
 }
 
+// Ranks reports whether a claim from source on the capability has a line in the Device's control
+// entry for it. A capability it doesn't arbitrate takes any.
+func (m Meta) Ranks(name, source string) bool {
+	i := slices.IndexFunc(m.Control, func(c control.Entry) bool { return c.Capability == name })
+	return i < 0 || control.Ranked(m.Control[i].Lines, source)
+}
+
 // Snapshot is a copy of one device's state.
 type Snapshot struct {
 	Meta

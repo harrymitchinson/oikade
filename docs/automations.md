@@ -471,7 +471,8 @@ A room with no devices in it, or none of the read's kinds, stops the condition t
 - **A room's `Set`** sets every device in the room, of its kinds, that has reported the capability, in the order of their refs, and skips the rest. So `on` on a room with no kinds leaves the motion sensor alone, and turns off a heater along with the lamps, while `Lights` leave the heaters alone. Membership is read when the `Set` runs, so a lamp added to the room during a `Sleep` is included in the `Set`s after it.
 - **If some devices fail,** the others are still set and the flow carries on, so a dead bulb can't leave the rest of the room on. The run counts as `failed`. A room with nothing to set counts as `succeeded`.
 - **`Restart` with a room trigger** restarts the run on a change from any sensor in the room, which suits people moving between sensors. Drivers only report real changes, so someone standing still in front of one sensor doesn't restart the run. Keep the `Sleep` longer than the time your sensor holds occupancy after the last movement.
-- **A room `Set` with no end skips arbitrated members,** because a claim must end (see [Claims from flows](#claims-from-flows)). The log names them, with members of other types, as `Skipped Room members`.
+- **A room `Set` with no end skips arbitrated members,** because a claim must end (see [Claims from flows](#claims-from-flows)).
+- **A room `Set` with an end skips a member whose own decision has no `Flows` line for the flow,** and leaves it to that decision, as a room's write in the scene list does (see [Who sets a capability](scenes.md#who-sets-a-capability)). The log names the members it skips, with those of other types, as `Skipped Room members`.
 
 ## Composing a home
 
