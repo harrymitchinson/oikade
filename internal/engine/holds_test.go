@@ -145,6 +145,9 @@ func (r *rig) at(s string) {
 	r.t.Helper()
 	to := local(s)
 	for r.clock.Now().Before(to) {
+		// Not while Run arms its timer: a move between its reading the time and setting the timer
+		// leaves the timer later than Idle thinks, so Idle waits for ever (OIK-391).
+		r.settle()
 		next := r.clock.Now().Add(time.Minute)
 		if next.After(to) {
 			next = to
