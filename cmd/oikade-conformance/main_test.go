@@ -211,6 +211,32 @@ func TestFailsAPluginThatNamesAnOldCapability(t *testing.T) {
 	}
 }
 
+func TestFailsAPluginThatAppliesPartOfASet(t *testing.T) {
+	bin := fixturePlugin(t)
+	devices := filepath.Join(t.TempDir(), "devices.json")
+	part := `{"contract":1,"devices":[{"id":"bedroom-unit.part-set","name":"bedroom-ac",` +
+		`"displayName":"Bedroom air conditioner"}]}`
+	if err := os.WriteFile(devices, []byte(part), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	// 5 s for a loaded machine, as TestFailsAPluginWhoseDiscoveredIDsChange explains.
+	code := run([]string{"--devices", devices, "--timeout", "5s", "--", bin}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("exit %d, want 1\nstdout:\n%s\nstderr:\n%s", code, &stdout, &stderr)
+	}
+	out := stdout.String()
+	for _, want := range []string{
+		"--- PASS: applies set commands and reports the result",
+		"--- FAIL: applies a set of several as one, or none of it",
+		"bedroom-unit.part-set to report",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestFailsAPluginThatCannotStart(t *testing.T) {
 	fromTestdata(t)
 	var stdout, stderr bytes.Buffer

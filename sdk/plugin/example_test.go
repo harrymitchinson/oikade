@@ -38,9 +38,10 @@ func (r *relays) Serve(ctx context.Context, p *plugin.Plugin) error {
 
 // Set switches a relay, and reports what it is now.
 func (r *relays) Set(ctx context.Context, p *plugin.Plugin, cmd contract.SetCommand) error {
-	on, ok := cmd.Value.(bool)
-	if !ok {
-		return fmt.Errorf("%s takes a bool", cmd.Capability)
+	v, _ := cmd.Value(contract.On)
+	on, ok := v.(bool)
+	if !ok || len(cmd.Values) != 1 {
+		return fmt.Errorf("a relay sets only on, not %v", cmd.Capabilities())
 	}
 	return p.SetState(ctx, cmd.ID, contract.State{contract.On: on})
 }

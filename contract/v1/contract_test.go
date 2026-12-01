@@ -73,7 +73,8 @@ func TestPayloadsMatchContractDoc(t *testing.T) {
 			status(Status{State: Online, Contract: Contract, Error: "login refused"}),
 		},
 		{`{"on":true}`, func() ([]byte, error) { return json.Marshal(State{"on": true}) }},
-		{`{"on":false}`, SetCommand{ID: "1", Capability: "on", Value: false}.Payload},
+		{`{"on":false}`, SetCommand{ID: "1", Values: []SetValue{{On, false}}}.Payload},
+		{`{"brightness":40,"on":true}`, SetCommand{ID: "1", Values: []SetValue{{On, true}, {Brightness, 40}}}.Payload},
 	} {
 		if !strings.Contains(doc, "`"+tc.doc+"`") {
 			t.Errorf("the doc no longer shows %s", tc.doc)
@@ -137,6 +138,9 @@ func TestParseRoot(t *testing.T) {
 
 func TestParseSet(t *testing.T) {
 	r := NewRoot("sonoff")
+	one := func(capability string, v any) SetCommand {
+		return SetCommand{ID: "1000aa", Values: []SetValue{{capability, v}}}
+	}
 	for _, tc := range []struct {
 		name    string
 		topic   string
@@ -145,14 +149,14 @@ func TestParseSet(t *testing.T) {
 		ok      bool
 		err     bool
 	}{
-		{"bool", "oikade/v1/sonoff/1000aa/set", `{"on":true}`,
-			SetCommand{ID: "1000aa", Capability: "on", Value: true}, true, false},
-		{"number", "oikade/v1/sonoff/1000aa/set", `{"brightness":42.5}`,
-			SetCommand{ID: "1000aa", Capability: "brightness", Value: 42.5}, true, false},
-		{"integer", "oikade/v1/sonoff/1000aa/set", ` {"brightness": 3} `,
-			SetCommand{ID: "1000aa", Capability: "brightness", Value: 3.0}, true, false},
-		{"mode", "oikade/v1/sonoff/1000aa/set", `{"mode":"dry"}`,
-			SetCommand{ID: "1000aa", Capability: "mode", Value: "dry"}, true, false},
+		{"bool", "oikade/v1/sonoff/1000aa/set", `{"on":true}`, one("on", true), true, false},
+		{"number", "oikade/v1/sonoff/1000aa/set", `{"brightness":42.5}`, one("brightness", 42.5), true, false},
+		{"integer", "oikade/v1/sonoff/1000aa/set", ` {"brightness": 3} `, one("brightness", 3.0), true, false},
+		{"mode", "oikade/v1/sonoff/1000aa/set", `{"mode":"dry"}`, one("mode", "dry"), true, false},
+		{"on last", "oikade/v1/sonoff/1000aa/set", `{"on":true,"setpoint":22,"mode":"cool"}`,
+			SetCommand{ID: "1000aa", Values: []SetValue{{"mode", "cool"}, {"setpoint", 22.0}, {"on", true}}}, true, false},
+		{"off first", "oikade/v1/sonoff/1000aa/set", `{"brightness":100,"on":false}`,
+			SetCommand{ID: "1000aa", Values: []SetValue{{"on", false}, {"brightness", 100.0}}}, true, false},
 
 		{"state topic", "oikade/v1/sonoff/1000aa/state", `{"on":true}`, SetCommand{}, false, false},
 		{"status topic", "oikade/v1/sonoff/status", `{}`, SetCommand{}, false, false},
@@ -170,11 +174,13 @@ func TestParseSet(t *testing.T) {
 		{"no capability", "oikade/v1/sonoff/1000aa/set", `{}`, SetCommand{}, true, true},
 		{"repeated capability", "oikade/v1/sonoff/1000aa/set", `{"on":true,"on":false}`,
 			SetCommand{}, true, true},
-		{"unclosed", "oikade/v1/sonoff/1000aa/set", `{"on":true`, SetCommand{}, true, true},
-		{"two capabilities", "oikade/v1/sonoff/1000aa/set", `{"on":true,"brightness":1}`,
+		{"repeated among others", "oikade/v1/sonoff/1000aa/set", `{"on":true,"brightness":1,"on":true}`,
 			SetCommand{}, true, true},
+		{"unclosed", "oikade/v1/sonoff/1000aa/set", `{"on":true`, SetCommand{}, true, true},
 		{"empty capability", "oikade/v1/sonoff/1000aa/set", `{"":true}`, SetCommand{}, true, true},
 		{"string value", "oikade/v1/sonoff/1000aa/set", `{"on":"true"}`, SetCommand{}, true, true},
+		{"one bad value of two", "oikade/v1/sonoff/1000aa/set", `{"on":true,"brightness":"1"}`,
+			SetCommand{}, true, true},
 		{"null value", "oikade/v1/sonoff/1000aa/set", `{"on":null}`, SetCommand{}, true, true},
 		{"object value", "oikade/v1/sonoff/1000aa/set", `{"on":{}}`, SetCommand{}, true, true},
 	} {
@@ -190,9 +196,11 @@ func TestParseSet(t *testing.T) {
 func TestSetCommandPayloadRoundTrips(t *testing.T) {
 	r := NewRoot("sonoff")
 	for _, want := range []SetCommand{
-		{ID: "1000aa", Capability: "on", Value: true},
-		{ID: "1000aa", Capability: "brightness", Value: 42.5},
-		{ID: "1000aa", Capability: "mode", Value: "cool"},
+		{ID: "1000aa", Values: []SetValue{{"on", true}}},
+		{ID: "1000aa", Values: []SetValue{{"brightness", 42.5}}},
+		{ID: "1000aa", Values: []SetValue{{"mode", "cool"}}},
+		{ID: "1000aa", Values: []SetValue{{"on", false}, {"brightness", 40.0}, {"mode", "heat"}}},
+		{ID: "1000aa", Values: []SetValue{{"brightness", 40.0}, {"position", 100.0}, {"on", true}}},
 	} {
 		payload, err := want.Payload()
 		if err != nil {
@@ -203,8 +211,27 @@ func TestSetCommandPayloadRoundTrips(t *testing.T) {
 			t.Errorf("ParseSet(Payload(%+v)) = %+v, %v, %v", want, got, ok, err)
 		}
 	}
-	if _, err := (SetCommand{ID: "1000aa", Value: true}).Payload(); err == nil {
-		t.Error("Payload without a capability should fail")
+	for name, bad := range map[string]SetCommand{
+		"no capability":    {ID: "1000aa"},
+		"empty capability": {ID: "1000aa", Values: []SetValue{{"", true}}},
+		"repeated":         {ID: "1000aa", Values: []SetValue{{"on", true}, {"on", false}}},
+	} {
+		if _, err := bad.Payload(); err == nil {
+			t.Errorf("Payload with %s should fail", name)
+		}
+	}
+}
+
+func TestSetCommandValue(t *testing.T) {
+	cmd := SetCommand{ID: "1000aa", Values: []SetValue{{"brightness", 40.0}, {"on", true}}}
+	if v, ok := cmd.Value("on"); !ok || v != true {
+		t.Errorf("Value(on) = %v, %v; want true, true", v, ok)
+	}
+	if v, ok := cmd.Value("mode"); ok {
+		t.Errorf("Value(mode) = %v, true; want nothing", v)
+	}
+	if got := cmd.Capabilities(); !reflect.DeepEqual(got, []string{"brightness", "on"}) {
+		t.Errorf("Capabilities() = %v, want [brightness on]", got)
 	}
 }
 

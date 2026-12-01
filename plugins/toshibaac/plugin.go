@@ -655,9 +655,9 @@ func sleep(ctx context.Context, d time.Duration) {
 	}
 }
 
-// Set implements plugin.Handler. It sends the unit the change, and returns once the hub has taken
-// it, before the unit has changed: the unit's report then shows it. It fails at once while there's
-// no session.
+// Set implements plugin.Handler. It sends the unit the whole change as one command, so it comes on
+// already in its mode and at its setpoint, and returns once the hub has taken it, before the unit
+// has changed: the unit's report then shows it. It fails at once while there's no session.
 func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetCommand) error {
 	b.mu.Lock()
 	d, hub, device := b.devices[cmd.ID], b.hub, b.hubDevice
@@ -666,7 +666,7 @@ func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetComm
 		err error
 	)
 	if d != nil {
-		c, err = d.current().command(cmd.Capability, cmd.Value, d.modes)
+		c, err = d.current().command(cmd.Values, d.modes)
 		if err == nil {
 			err = b.clashLocked(d, c)
 		}
@@ -687,12 +687,12 @@ func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetComm
 	case hub == nil:
 		return errors.New("can't reach Toshiba's cloud")
 	case err != nil:
-		return fmt.Errorf("could not set %s on %s: %w", cmd.Capability, cmd.ID, err)
+		return fmt.Errorf("could not set %s on %s: %w", strings.Join(cmd.Capabilities(), " and "), cmd.ID, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, b.timing.set)
 	defer cancel()
 	if err := hub.publishAcked(ctx, telemetryTopic(device), commandMessage(device, d.uniqueID, c.encode())); err != nil {
-		return fmt.Errorf("could not set %s on %s: %w", cmd.Capability, cmd.ID, err)
+		return fmt.Errorf("could not set %s on %s: %w", strings.Join(cmd.Capabilities(), " and "), cmd.ID, err)
 	}
 	return nil
 }

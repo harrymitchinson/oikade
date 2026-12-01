@@ -443,7 +443,7 @@ func TestSetDispatch(t *testing.T) {
 		return nil
 	}
 	p, logs := start(ctx, t, b.URL, Options{OnSet: onSet})
-	lamp := contract.DeviceReport{ID: "lamp", Found: true, Capabilities: []string{"brightness"}}
+	lamp := contract.DeviceReport{ID: "lamp", Found: true, Capabilities: []string{"brightness", "on"}}
 	if err := p.SetDevices(ctx, []contract.DeviceReport{relay, lamp}, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -459,17 +459,19 @@ func TestSetDispatch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	send(root.Set("relay-1"), `{"brightness":50}`)
+	// Each is ignored whole: the relay has no brightness, and 150 is out of range.
+	send(root.Set("relay-1"), `{"on":true,"brightness":50}`)
 	send(root.Set("other"), `{"on":false}`)
 	send(root.Set("relay-1"), `not json`)
-	send(root.Set("lamp"), `{"brightness":150}`)
+	send(root.Set("lamp"), `{"on":true,"brightness":150}`)
 	send(root.State("relay-1"), `{"on":false}`)
 	want := make([]contract.SetCommand, 0, 10)
 	for i := range 10 {
 		send(root.Set("relay-1"), fmt.Sprintf(`{"on":%v}`, i%2 == 0))
-		want = append(want, contract.SetCommand{ID: "relay-1", Capability: "on", Value: i%2 == 0})
+		on := contract.SetValue{Capability: "on", Value: i%2 == 0}
+		want = append(want, contract.SetCommand{ID: "relay-1", Values: []contract.SetValue{on}})
 	}
-	send(root.Set("lamp"), `{"brightness":30}`)
+	send(root.Set("lamp"), `{"on":true,"brightness":30}`)
 
 	for {
 		mu.Lock()
@@ -489,8 +491,11 @@ func TestSetDispatch(t *testing.T) {
 	var relayCmds []contract.SetCommand
 	for _, c := range got {
 		if c.ID == "lamp" {
-			if c != (contract.SetCommand{ID: "lamp", Capability: "brightness", Value: 30.0}) {
-				t.Fatalf("got %+v for the lamp", c)
+			lampCmd := contract.SetCommand{ID: "lamp", Values: []contract.SetValue{
+				{Capability: "brightness", Value: 30.0}, {Capability: "on", Value: true},
+			}}
+			if !reflect.DeepEqual(c, lampCmd) {
+				t.Fatalf("got %+v for the lamp, want %+v: brightness, then on", c, lampCmd)
 			}
 			continue
 		}
@@ -550,7 +555,7 @@ func TestSetHandlerFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `"msg":"Could not apply set command","topic":"oikade/v1/example/relay-1/set",` +
-		`"capability":"on","err":"relay unreachable"`
+		`"capabilities":["on"],"err":"relay unreachable"`
 	for !strings.Contains(logs.String(), want) {
 		select {
 		case <-ctx.Done():

@@ -34,6 +34,9 @@ type model struct {
 	// write is the commands that set a capability to v, and the sub-device that takes them. No
 	// commands means there's nothing to do. It refuses a value it can't send.
 	write func(capability string, v any, s states) (sub string, commands []apiCommand, err error)
+	// sets names the state a command's first parameter sets, by command, so that in a set of several
+	// each value's commands follow from what the ones before it leave.
+	sets map[string]string
 }
 
 // models is every kind of device the plugin serves, by widget. A widget that isn't here isn't
@@ -70,6 +73,9 @@ var closure = model{
 	},
 }
 
+// setTowelDryerMode is the command that sets a towel radiator's core:OperatingModeState.
+const setTowelDryerMode = "setTowelDryerOperatingMode"
+
 // A towel radiator's operating modes, in core:OperatingModeState and setTowelDryerOperatingMode.
 const (
 	modeStandby = "standby"
@@ -91,6 +97,7 @@ const towelSensor = "7"
 // them be. Boost and drying aren't served, and a radiator in one reports the setpoint it's aiming for.
 var towelDryer = model{
 	capabilities: []string{contract.On, contract.Setpoint, contract.Temperature},
+	sets:         map[string]string{setTowelDryerMode: "core:OperatingModeState"},
 	values: func(s states) contract.State {
 		out := contract.State{}
 		mode := s.text("", "core:OperatingModeState")
@@ -125,11 +132,11 @@ var towelDryer = model{
 			case !ok:
 				return "", nil, fmt.Errorf("on %v is not a bool", v)
 			case !on:
-				return "", []apiCommand{{Name: "setTowelDryerOperatingMode", Parameters: []any{modeStandby}}}, nil
+				return "", []apiCommand{{Name: setTowelDryerMode, Parameters: []any{modeStandby}}}, nil
 			case mode != modeStandby && mode != "":
 				return "", nil, nil
 			}
-			return "", []apiCommand{{Name: "setTowelDryerOperatingMode", Parameters: []any{modeExternal}}}, nil
+			return "", []apiCommand{{Name: setTowelDryerMode, Parameters: []any{modeExternal}}}, nil
 		case contract.Setpoint:
 			f, err := within(capability, v, 0, 50)
 			if err != nil {

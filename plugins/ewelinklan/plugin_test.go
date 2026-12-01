@@ -425,7 +425,7 @@ func TestARelayIsReportedAndCanBeSwitched(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 
-	if err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Capability: "on", Value: true}); err != nil {
+	if err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Values: []contract.SetValue{{Capability: "on", Value: true}}}); err != nil {
 		t.Fatal(err)
 	}
 	b.waitState(relayID, "on", "true")
@@ -461,7 +461,7 @@ func TestASensorRelayReportsItsReadings(t *testing.T) {
 		t.Errorf("humidity reported unannounced: %v", b.relayState())
 	}
 
-	if err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: probeID, Capability: "on", Value: true}); err != nil {
+	if err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: probeID, Values: []contract.SetValue{{Capability: "on", Value: true}}}); err != nil {
 		t.Fatal(err)
 	}
 	humid.mu.Lock()
@@ -501,7 +501,7 @@ func TestADeviceWithNoKeyShowsThatAndComesUpWhenItsAdded(t *testing.T) {
 	if !b.reports()[relayID].Found || strings.Join(b.reports()[relayID].Capabilities, ",") != "on,temperature" {
 		t.Errorf("A device with no key should be reported as what it is: %+v", b.reports()[relayID])
 	}
-	err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Capability: "on", Value: true})
+	err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Values: []contract.SetValue{{Capability: "on", Value: true}}})
 	if err == nil || !strings.Contains(err.Error(), "no LAN key") {
 		t.Errorf("got %v", err)
 	}
@@ -631,7 +631,7 @@ func TestARepeatedReportKeepsADeviceOnlineButConfirmsNothing(t *testing.T) {
 			}
 		}
 	})
-	err = b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Capability: "on", Value: true})
+	err = b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Values: []contract.SetValue{{Capability: "on", Value: true}}})
 	if err == nil || !strings.Contains(err.Error(), "didn't report the change") {
 		t.Errorf("got %v", err)
 	}
@@ -703,7 +703,7 @@ func TestSettingARelayToWhatItIsNeedsNoNewReport(t *testing.T) {
 	d.report()
 	b.waitAvailability(relayID, contract.Online)
 
-	if err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Capability: "on", Value: true}); err != nil {
+	if err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Values: []contract.SetValue{{Capability: "on", Value: true}}}); err != nil {
 		t.Fatal(err)
 	}
 	d.mu.Lock()
@@ -785,7 +785,7 @@ func TestRecordsCanArriveSeparately(t *testing.T) {
 		_, _, known := b.handler.records.address(b.handler.records.services["ewelink_"+relayID+"."+serviceType])
 		return known
 	})
-	if err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Capability: "on", Value: true}); err != nil {
+	if err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Values: []contract.SetValue{{Capability: "on", Value: true}}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -800,7 +800,7 @@ func TestACommandMustBeConfirmed(t *testing.T) {
 	d.report()
 	b.waitAvailability(relayID, contract.Online)
 
-	err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Capability: "on", Value: true})
+	err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Values: []contract.SetValue{{Capability: "on", Value: true}}})
 	if err == nil || !strings.Contains(err.Error(), "didn't report the change") {
 		t.Errorf("got %v", err)
 	}
@@ -815,7 +815,7 @@ func TestACommandCanBeRefused(t *testing.T) {
 	d.report()
 	b.waitAvailability(relayID, contract.Online)
 
-	err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Capability: "on", Value: true})
+	err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Values: []contract.SetValue{{Capability: "on", Value: true}}})
 	if err == nil || !strings.Contains(err.Error(), "rejected") {
 		t.Errorf("got %v", err)
 	}
@@ -823,7 +823,7 @@ func TestACommandCanBeRefused(t *testing.T) {
 
 func TestDevicesNotHeardCantBeSet(t *testing.T) {
 	b := start(t, Config{}, fast, relayID)
-	err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Capability: "on", Value: true})
+	err := b.handler.Set(t.Context(), b.plugin, contract.SetCommand{ID: relayID, Values: []contract.SetValue{{Capability: "on", Value: true}}})
 	if err == nil || !strings.Contains(err.Error(), "hasn't been heard") {
 		t.Errorf("got %v", err)
 	}

@@ -62,7 +62,7 @@ oikade/v1/<plugin>
 | `devices` | plugin → Oikade | yes | The devices the plugin serves: see [`devices`](#devices) |
 | `<id>/state` | plugin → Oikade | yes | The device's **full** current values, such as `{"on":true}`, leaving out only values a device has yet to report and can't be asked for |
 | `<id>/availability` | plugin → Oikade | yes | `online` or `offline`, as a bare string |
-| `<id>/set` | Oikade → plugin | no | One capability per message, such as `{"on":false}` |
+| `<id>/set` | Oikade → plugin | no | One or more of the device's capabilities, applied as one change, such as `{"on":false}` or `{"brightness":40,"on":true}` |
 | `_setup/in` | Oikade → plugin | no | A [setup](#setup) request. Only for a plugin with a setup |
 | `_setup/out` | plugin → Oikade | no | A [setup](#setup) step |
 
@@ -158,8 +158,12 @@ Publish `online` when the device is reachable and `offline` when it isn't. Repub
 
 ### `<id>/set`
 
-Oikade sends one capability per message, such as `{"mode":"dry"}`, already validated against the registry and the device's announced capabilities. Apply it, then report the result through `<id>/state`. Don't retain anything on this topic.
+Oikade sends one or more of a device's capabilities in one message, such as `{"mode":"cool","on":true,"setpoint":22}`, each once, already validated against the registry and the device's announced capabilities. Apply them as one change, then report the result through `<id>/state`. Don't retain anything on this topic. For now Oikade sends one capability per message, and a plugin takes several so that a light, say, comes on at its brightness rather than before it (OIK-401).
 
+- **Where the platform has one command for them all, send that,** such as one Hue light command with its on and brightness.
+- **Otherwise apply them in the contract's order:** an `on` of false first, then the other capabilities by name, then an `on` of true. So a light goes off before it changes, and changes before it comes on. The Go SDK hands `Set` the values in that order.
+- **Check a set whole.** If any of it is out of range or not announced, ignore all of it. The Go SDK does this before `Set`. If the platform refuses part of it once some has gone, return an error, and the device's next state says where it is.
+- **Writing brightness or colour never turns a light on.** A light that's off takes them as what it comes on at, whoever turns it on. If its platform can't take them while it's off, keep them, send them with the next on or as soon as the light comes on, and report them meanwhile.
 - **A `Set` returns once the device has accepted the command,** not once it's done. A blind's `position` reports as it travels, and Oikade takes what it reports for 2 minutes after the write as the device catching up, not a person changing it.
 - **A Matter controller's write fails after 5 seconds.**
 - **There's no acknowledgement in v1:** success is the state changing.
@@ -246,6 +250,7 @@ The conformance suite is a fake hub: an in-process broker and Oikade's own decod
 - every found device with no `error` has availability, state and a value for each capability it announced, and one with a `deviceType` has `on`. One found with an `error` needs none of them, and the suite doesn't set it
 - `status`, `devices`, `<id>/state` and `<id>/availability` are retained, and nothing is retained on `<id>/set`
 - a `/set` for each writable capability is applied and reported back as state: the opposite bool, a number in the range, or the next of `mode`'s names
+- a `/set` of all of a device's writable capabilities at once is applied and reported back, and one with a value out of range or a `mode` that isn't one changes nothing
 - a plugin whose status has `setup` runs its setup twice, each ending in a `done` with no `error`. The suite answers each `ask` and `open` from `--setup-replies`, then with empty strings, and says every `keep` is kept without keeping it
 - on SIGTERM the plugin exits 0 and leaves `status` offline
 - after a restart, the plugin and its devices come back online, and it discovers every device it discovered before, by the same `id`

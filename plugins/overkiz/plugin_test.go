@@ -539,6 +539,19 @@ func TestAThermorAccountLogsInAndServesItsRadiator(t *testing.T) {
 		{"name": "core:TemperatureState", "type": 2, "value": 20.25},
 	}})
 	b.waitState(radiator, `{"on":true,"setpoint":19,"temperature":20.25}`)
+
+	// On at a setpoint, from standby, is one execution: the setpoint, then on.
+	cloud.event(map[string]any{"name": eventStateChanged, "deviceURL": radiatorAt, "deviceStates": []map[string]any{
+		{"name": "core:OperatingModeState", "type": 3, "value": "standby"},
+	}})
+	b.eventually("standby", func() bool { return strings.Contains(b.topic(root.State(radiator)), `"on":false`) })
+	b.set(radiator, `{"on":true,"setpoint":20}`)
+	b.eventually("one execution", func() bool { return len(cloud.executions()) == 4 })
+	got := fmt.Sprint(cloud.executions()[3]["actions"])
+	target, on := strings.Index(got, "setTargetTemperature parameters:[20]"), strings.Index(got, "setTowelDryerOperatingMode parameters:[external]")
+	if target < 0 || on < target {
+		t.Errorf("executed %s, want the setpoint and then on", got)
+	}
 }
 
 // A refused password is the account's problem, and each cloud waits refused, an hour, before

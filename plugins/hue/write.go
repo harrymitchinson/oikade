@@ -15,11 +15,12 @@ import (
 // errLost is a write still waiting when the session ended.
 var errLost = errors.New("lost the Hue bridge before the write went")
 
-// write is one capability of one light, waiting its turn.
+// write is a change to one light, waiting its turn: one or more of its capabilities, sent as one
+// command.
 type write struct {
-	device, light, capability string
-	value                     any
-	// done is told how the write went, or nil when a newer one replaced it, unless its Set stopped
+	device, light string
+	values        map[string]any
+	// done is told how the write went, or nil when a newer one took it in, unless its Set stopped
 	// waiting first. It's buffered, so telling it never waits.
 	done chan error
 	// sending is set once the write has left the queue, and abandoned once its Set has returned
@@ -27,16 +28,22 @@ type write struct {
 	sending, abandoned bool
 }
 
+// body is the light command. A brightness without an on leaves the light as it is: one that's off
+// takes it, and comes on at it.
 func (w write) body() map[string]any {
-	if w.capability == contract.Brightness {
-		return map[string]any{"dimming": map[string]any{"brightness": w.value}}
+	body := map[string]any{}
+	if v, ok := w.values[contract.On]; ok {
+		body["on"] = map[string]any{"on": v}
 	}
-	return map[string]any{"on": map[string]any{"on": w.value}}
+	if v, ok := w.values[contract.Brightness]; ok {
+		body["dimming"] = map[string]any{"brightness": v}
+	}
+	return body
 }
 
 // writer sends a session's writes to the bridge in the order they came, one every pace at most, as
-// the bridge asks of light commands. A newer write to a light's capability takes the place of one
-// still waiting, so the light ends where it was last set.
+// the bridge asks of light commands. A newer write to a light joins the one still waiting for it,
+// its values over the older's, so the light ends where it was last set, in one command.
 type writer struct {
 	// pace is the least time between writes, and timeout bounds sending one.
 	pace, timeout time.Duration
@@ -55,9 +62,8 @@ func newWriter(t timing, lost func(error), log *slog.Logger) *writer {
 	return &writer{pace: t.pace, timeout: t.write, lost: lost, log: log, wake: make(chan struct{}, 1)}
 }
 
-// add queues a write, or replaces the one waiting for its light's capability. The replacement takes
-// the older one's place unless something else for the light waits after it, which mustn't then be
-// sent after the newer write.
+// add queues a write, or joins it to the one waiting for its light, in that one's place. A light has
+// one write waiting at most.
 func (w *writer) add(next *write) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -65,15 +71,13 @@ func (w *writer) add(next *write) error {
 		return errLost
 	}
 	for i, q := range w.waiting {
-		if q.light != next.light || q.capability != next.capability {
+		if q.light != next.light {
 			continue
 		}
 		w.finishLocked(q, nil)
-		later := w.waiting[i+1:]
-		for _, l := range later {
-			if l.light == next.light {
-				w.waiting = append(append(w.waiting[:i:i], later...), next)
-				return nil
+		for c, v := range q.values {
+			if _, newer := next.values[c]; !newer {
+				next.values[c] = v
 			}
 		}
 		w.waiting[i] = next
@@ -94,9 +98,9 @@ func (w *writer) finishLocked(q *write, err error) {
 	case !q.abandoned:
 		q.done <- err
 	case errors.Is(err, errLost):
-		w.log.Warn("Dropped Hue write", "err", err, "device", q.device, "capability", q.capability, "value", q.value)
+		w.log.Warn("Dropped Hue write", "err", err, "device", q.device, "values", q.values)
 	case err != nil:
-		w.log.Warn("Could not write to Hue light", "err", err, "device", q.device, "capability", q.capability, "value", q.value)
+		w.log.Warn("Could not write to Hue light", "err", err, "device", q.device, "values", q.values)
 	}
 }
 
@@ -172,10 +176,10 @@ func (w *writer) close() {
 	w.waiting = nil
 }
 
-// Set implements plugin.Handler. It queues the write for its turn, and returns once the bridge has
-// taken it, before the light has changed: the event stream then shows it. A write still waiting for
-// its turn after timing's set returns, and goes in its turn unless a newer one replaces it. It
-// fails at once while there's no session.
+// Set implements plugin.Handler. It queues the write for its turn, as one light command, and
+// returns once the bridge has taken it, before the light has changed: the event stream then shows
+// it. A write still waiting for its turn after timing's set returns, and goes in its turn with any
+// newer one joined to it. It fails at once while there's no session.
 func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetCommand) error {
 	b.mu.Lock()
 	var d *device
@@ -192,22 +196,14 @@ func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetComm
 	case d.light == "":
 		return fmt.Errorf("%s has no light to set", cmd.ID)
 	}
-	switch v := cmd.Value.(type) {
-	case bool:
-		if cmd.Capability != contract.On {
-			return fmt.Errorf("can't set %s to %v on %s", cmd.Capability, v, cmd.ID)
+	values := make(map[string]any, len(cmd.Values))
+	for _, v := range cmd.Values {
+		if err := sendable(cmd.ID, v); err != nil {
+			return err
 		}
-	case float64:
-		if cmd.Capability != contract.Brightness {
-			return fmt.Errorf("can't set %s to %v on %s", cmd.Capability, v, cmd.ID)
-		}
-		if v < 0 || v > 100 {
-			return fmt.Errorf("can't set brightness to %v on %s: it's from 0 to 100", v, cmd.ID)
-		}
-	default:
-		return fmt.Errorf("can't set %s to %v on %s", cmd.Capability, cmd.Value, cmd.ID)
+		values[v.Capability] = v.Value
 	}
-	next := &write{device: cmd.ID, light: d.light, capability: cmd.Capability, value: cmd.Value, done: make(chan error, 1)}
+	next := &write{device: cmd.ID, light: d.light, values: values, done: make(chan error, 1)}
 	if err := w.add(next); err != nil {
 		return err
 	}
@@ -227,4 +223,23 @@ func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetComm
 	}
 	// It's being sent, which timing's write bounds.
 	return <-next.done
+}
+
+// sendable refuses a value the plugin can't send to a light.
+func sendable(id string, v contract.SetValue) error {
+	switch value := v.Value.(type) {
+	case bool:
+		if v.Capability == contract.On {
+			return nil
+		}
+	case float64:
+		if v.Capability != contract.Brightness {
+			break
+		}
+		if value < 0 || value > 100 {
+			return fmt.Errorf("can't set brightness to %v on %s: it's from 0 to 100", value, id)
+		}
+		return nil
+	}
+	return fmt.Errorf("can't set %s to %v on %s", v.Capability, v.Value, id)
 }

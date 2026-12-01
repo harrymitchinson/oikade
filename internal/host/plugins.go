@@ -559,7 +559,7 @@ func (p *plugins) Set(ctx context.Context, instance driver.InstanceKey, dev iden
 	if h == nil || h.driver == nil {
 		return fmt.Errorf("device %s: %w", dev.Name, errPluginDown)
 	}
-	return h.driver.Set(ctx, dev, name, value)
+	return h.driver.Set(ctx, dev, map[string]any{name: value})
 }
 
 // pluginSession is a connected plugin process.

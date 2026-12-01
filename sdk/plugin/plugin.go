@@ -29,8 +29,9 @@ var ErrClosed = errors.New("plugin is closed")
 type Options struct {
 	// Environment says where to connect: its MQTTURL and Root are required.
 	Environment Environment
-	// OnSet applies a command, then reports the result with SetState or UpdateState. Calls for one
-	// device never overlap, and their ctx ends when the plugin closes.
+	// OnSet applies a command, one or more of a device's capabilities as one change, then reports
+	// the result with SetState or UpdateState. Its values are in the contract's order, each valid
+	// and announced. Calls for one device never overlap, and their ctx ends when the plugin closes.
 	OnSet func(ctx context.Context, p *Plugin, cmd contract.SetCommand) error
 	// OnSetup, if set, is the plugin's Setup, which oikade setup runs. Nil means it has none.
 	OnSetup func(ctx context.Context, p *Plugin, s *Session) (string, error)
@@ -526,18 +527,24 @@ func (p *Plugin) receive(m mqtt.Message) {
 		ignore(err.Error())
 		return
 	}
-	value, err := capability.Validate(cmd.Capability, cmd.Value)
-	if err != nil {
-		ignore(err.Error())
-		return
+	// Checked whole: a set with one bad value changes nothing.
+	for i, v := range cmd.Values {
+		value, err := capability.Validate(v.Capability, v.Value)
+		if err != nil {
+			ignore(err.Error())
+			return
+		}
+		cmd.Values[i].Value = value
 	}
-	cmd.Value = value
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !slices.Contains(p.capabilitiesLocked(cmd.ID), cmd.Capability) {
-		ignore(fmt.Sprintf("device %s has not announced %s", cmd.ID, cmd.Capability))
-		return
+	announced := p.capabilitiesLocked(cmd.ID)
+	for _, v := range cmd.Values {
+		if !slices.Contains(announced, v.Capability) {
+			ignore(fmt.Sprintf("device %s has not announced %s", cmd.ID, v.Capability))
+			return
+		}
 	}
 	if p.closed.Load() {
 		return
@@ -571,7 +578,7 @@ func (p *Plugin) drain(id string) {
 		p.mu.Unlock()
 		if err != nil {
 			p.log.Error("Could not apply set command",
-				"topic", p.root.Set(cmd.ID), "capability", cmd.Capability, "err", err)
+				"topic", p.root.Set(cmd.ID), "capabilities", cmd.Capabilities(), "err", err)
 		}
 	}
 }

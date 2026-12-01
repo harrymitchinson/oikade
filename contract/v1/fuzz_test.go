@@ -12,6 +12,7 @@ func FuzzParseSet(f *testing.F) {
 	f.Add("1000aabbcc", []byte(`{"on":true}`))
 	f.Add("1000aabbcc", []byte(`{"brightness":40.5}`))
 	f.Add("1000aabbcc", []byte(`{"on":true,"on":false}`))
+	f.Add("1000aabbcc", []byte(`{"on":true,"setpoint":22,"mode":"cool"}`))
 	f.Add("a/b", []byte(`{"on":1e400}`))
 	f.Add("", []byte(`{"":0}`))
 	f.Fuzz(func(t *testing.T, id string, payload []byte) {

@@ -182,7 +182,7 @@ func TestACommandSetsOnlyWhatChanges(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := tt.state.command(tt.capability, tt.value, all)
+			got, err := tt.state.command([]contract.SetValue{{Capability: tt.capability, Value: tt.value}}, all)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -192,6 +192,44 @@ func TestACommandSetsOnlyWhatChanges(t *testing.T) {
 				t.Errorf("command %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+// A set of several is one command, so the unit comes on already in its mode and at its setpoint.
+func TestASetOfSeveralIsOneCommand(t *testing.T) {
+	all := unitModes("")
+	heating := func(meritA byte) fcuState {
+		s := newFCUState()
+		if err := s.update(hexState(0x31, 0x43, 24, meritA, 9)); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	on := []contract.SetValue{{Capability: "mode", Value: "cool"}, {Capability: "setpoint", Value: 22.0}, {Capability: "on", Value: true}}
+	got, err := heating(0).command(on, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := newCommand()
+	want.status, want.mode, want.setpoint = statusOn, 0x42, 22
+	if got != want {
+		t.Errorf("on in cool at 22 °C: command %+v, want %+v", got, want)
+	}
+
+	// A setpoint is read in the mode the command leaves the unit in: out of 8 °C heating, 8 °C is 8.
+	got, err = heating(meritHeating8C).command([]contract.SetValue{{Capability: "mode", Value: "cool"}, {Capability: "setpoint", Value: 18.0}}, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = newCommand()
+	want.mode, want.setpoint, want.meritA = 0x42, 18, meritOff
+	if got != want {
+		t.Errorf("cool at 18 °C from 8 °C heating: command %+v, want %+v", got, want)
+	}
+
+	// One value it can't hold refuses the whole set.
+	if _, err := heating(0).command([]contract.SetValue{{Capability: "setpoint", Value: 21.5}, {Capability: "on", Value: true}}, all); err == nil {
+		t.Error("a set with half a degree in it was taken")
 	}
 }
 
@@ -220,7 +258,7 @@ func TestACommandTheUnitCantHoldIsRefused(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := s.command(tt.capability, tt.value, tt.modes)
+			_, err := s.command([]contract.SetValue{{Capability: tt.capability, Value: tt.value}}, tt.modes)
 			if err == nil || !strings.Contains(err.Error(), tt.says) {
 				t.Errorf("error %v, want one saying %q", err, tt.says)
 			}

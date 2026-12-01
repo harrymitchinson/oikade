@@ -57,7 +57,7 @@ A device's ID is its eWeLink device ID, such as `1000aabbcc`. Its firmware versi
 
 `Humidity` is a list because a device's sensors decide what the Home app shows, so they're stated rather than worked out from its reports. A reading that isn't a number, as with humidity from a temperature-only probe, isn't reported, and the last value stays. A device listed in `Humidity` that sends no humidity says so once in the host's log.
 
-A write to `on` returns once a newer report shows the relay has moved, or fails after 10 seconds. If a report from the last 30 seconds already shows the relay there, it returns once the device has taken the command.
+A write to `on` returns once a newer report shows the relay has moved, or fails after 10 seconds. `on` is all a relay takes, so a write of anything else with it fails. If a report from the last 30 seconds already shows the relay there, it returns once the device has taken the command.
 
 For a few seconds after it powers up, a THR320D reports 25 °C, before it has read its probe. The eWeLink app shows it too, so the plugin passes it on. A rule that decides on the temperature should read an average, such as `GreenhouseHeater.Temperature.AverageOver(10 * time.Minute)`, which a few seconds' spike barely moves.
 

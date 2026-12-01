@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"oikade.dev/contract/v1"
 	"oikade.dev/internal/driver"
 	"oikade.dev/internal/ident"
 	"oikade.dev/internal/logging"
@@ -64,8 +65,6 @@ type paired struct {
 	info     driver.Info
 }
 
-var _ driver.Setter = (*Instance)(nil)
-
 // Start subscribes to the instance's topics.
 func (i *Instance) Start(ctx context.Context) error {
 	i.Log = logging.OrDiscard(i.Log)
@@ -104,8 +103,12 @@ func (i *Instance) SetDevices(declared map[string]ident.ID) {
 	emit()
 }
 
-// Set publishes a /set command for a capability.
-func (i *Instance) Set(ctx context.Context, dev ident.ID, capability string, value any) error {
+// Set publishes one /set command with every value, which Zigbee2MQTT applies together, as a light's
+// state and brightness. It refuses a set of none, or one with a capability the device lacks.
+func (i *Instance) Set(ctx context.Context, dev ident.ID, values ...contract.SetValue) error {
+	if len(values) == 0 {
+		return fmt.Errorf("a set of nothing for device %s", dev)
+	}
 	i.mu.Lock()
 	var ieee string
 	for addr, d := range i.declared {
@@ -118,12 +121,19 @@ func (i *Instance) Set(ctx context.Context, dev ident.ID, capability string, val
 	if ieee == "" || p == nil {
 		return fmt.Errorf("device %s is not paired with %s", dev, i.Key)
 	}
-	idx := slices.IndexFunc(p.bindings, func(b binding) bool { return b.capability == capability })
-	if idx < 0 {
-		return fmt.Errorf("device %s has no capability %s", dev, capability)
+	command := make(map[string]any, len(values))
+	for _, v := range values {
+		idx := slices.IndexFunc(p.bindings, func(b binding) bool { return b.capability == v.Capability })
+		if idx < 0 {
+			return fmt.Errorf("device %s has no capability %s", dev, v.Capability)
+		}
+		b := p.bindings[idx].setter()
+		if _, twice := command[b.property]; twice {
+			return fmt.Errorf("device %s sets %s twice", dev, b.property)
+		}
+		command[b.property] = b.encode(v.Value)
 	}
-	b := p.bindings[idx].setter()
-	payload, err := json.Marshal(map[string]any{b.property: b.encode(value)})
+	payload, err := json.Marshal(command)
 	if err != nil {
 		return err
 	}

@@ -773,32 +773,26 @@ func (m *magellan) absent(ctx context.Context) {
 	m.check(m.out.SetDevices(ctx, found, 0), "Could not report Magellan devices", "")
 }
 
-// set writes a command's capabilities, and returns once Magellan has taken what can go now, before
-// the device has acted on it. A write waits for the device's last execution to end, and is sent by
-// the session's next look at its executions. It fails at once while there's no session.
+// set writes a command's capabilities, in order, and returns once Magellan has taken what can go
+// now, before the device has acted on it. A write waits for the device's last execution to end, and
+// is sent by the session's next look at its executions. A set of several is checked whole before any
+// of it is queued. It fails at once while there's no session.
 func (m *magellan) set(ctx context.Context, cmd contract.SetCommand) error {
 	m.mu.Lock()
 	c, dev := m.client, m.devices[cmd.ID]
 	var (
-		writes   []mWrite
-		err      error
-		deviceID string
+		writes []mQueued
+		err    error
 	)
 	if dev != nil {
-		// A write decides from what was written and what's waiting, as a quick off then on does.
-		caps := maps.Clone(dev.caps)
-		for _, q := range m.queued[cmd.ID] {
-			caps[q.capability] = q.value
-		}
-		writes, err = dev.model.write(cmd.Capability, cmd.Value, caps)
-		deviceID = dev.deviceID
+		writes, err = m.writesLocked(dev, cmd)
 	}
 	if dev != nil && c != nil && err == nil {
 		// A newer write to a capability replaces one still waiting.
 		queue := m.queued[cmd.ID]
 		for _, w := range writes {
 			queue = slices.DeleteFunc(queue, func(q mQueued) bool { return q.capability == w.capability })
-			queue = append(queue, mQueued{id: cmd.ID, deviceID: deviceID, set: cmd.Capability, mWrite: w})
+			queue = append(queue, w)
 		}
 		if len(queue) > 0 {
 			m.queued[cmd.ID] = queue
@@ -811,7 +805,7 @@ func (m *magellan) set(ctx context.Context, cmd contract.SetCommand) error {
 	case c == nil:
 		return fmt.Errorf("can't reach %s", m.describe())
 	case err != nil:
-		return fmt.Errorf("could not set %s on %s: %w", cmd.Capability, cmd.ID, err)
+		return err
 	case len(writes) == 0:
 		return nil
 	}
@@ -825,4 +819,25 @@ func (m *magellan) set(ctx context.Context, cmd contract.SetCommand) error {
 	}()
 	// What can go now goes, and the rest once the execution before it has ended.
 	return m.send(ctx, c, cmd.ID)
+}
+
+// writesLocked is what to queue for each of a command's values, in order. Each decides from what was
+// written, what's waiting and the values before it, as a quick off then on does. Call with mu held.
+func (m *magellan) writesLocked(dev *mDeviceState, cmd contract.SetCommand) ([]mQueued, error) {
+	caps := maps.Clone(dev.caps)
+	for _, q := range m.queued[cmd.ID] {
+		caps[q.capability] = q.value
+	}
+	var out []mQueued
+	for _, v := range cmd.Values {
+		writes, err := dev.model.write(v.Capability, v.Value, caps)
+		if err != nil {
+			return nil, fmt.Errorf("could not set %s on %s: %w", v.Capability, cmd.ID, err)
+		}
+		for _, w := range writes {
+			caps[w.capability] = w.value
+			out = append(out, mQueued{id: cmd.ID, deviceID: dev.deviceID, set: v.Capability, mWrite: w})
+		}
+	}
+	return out, nil
 }

@@ -58,9 +58,12 @@ A device's ID is its Zigbee MAC, as Zigbee2MQTT writes it, such as `0x7cc6b6fffe
 
 ## Writes
 
-A write turns a light on or off, or sets its brightness, and returns once the bridge has taken it, before the light has changed. The light's own report then shows it, within a second or so.
+A write turns a light on or off, sets its brightness, or both, and returns once the bridge has taken it, before the light has changed. The light's own report then shows it, within a second or so.
 
-The bridge takes about ten light commands a second, so the plugin sends at most one every 100 ms, in the order they came. A write that's still waiting its turn after 4 seconds, as in a scene of many lights, goes when its turn comes. A newer write to the same light's `on` or `brightness` takes the place of one still waiting, so the light ends where you last set it.
+- **A write of `on` and `brightness` together is one light command,** so the light comes on at that brightness rather than at its last.
+- **A brightness written to a light that's off leaves it off,** as what it comes on at, whoever turns it on. The bridge keeps it (checked on a Hue Play).
+
+The bridge takes about ten light commands a second, so the plugin sends at most one every 100 ms, in the order they came. A write that's still waiting its turn after 4 seconds, as in a scene of many lights, goes when its turn comes. A newer write to the same light joins the one still waiting, each value at its newest, so the light ends where you last set it, in one command.
 
 A write fails at once while the bridge doesn't answer. A bridge that doesn't answer a write within 5 seconds is taken as gone: every device goes offline, and the plugin finds and reads the bridge again. A write the bridge refuses, such as to a light it can't reach, fails with what the bridge said, and one refused after it stopped waiting is logged as `Could not write to Hue light`.
 

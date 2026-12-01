@@ -96,8 +96,6 @@ type Stats struct {
 	Rejected map[string]uint64
 }
 
-var _ driver.Setter = (*Instance)(nil)
-
 // Start subscribes to the plugin's topics.
 func (i *Instance) Start(ctx context.Context) error {
 	i.Log = logging.OrDiscard(i.Log)
@@ -250,8 +248,9 @@ func (i *Instance) Forget() {
 	i.announced = nil
 }
 
-// Set publishes a one-capability /set command. The value must already be validated.
-func (i *Instance) Set(ctx context.Context, dev ident.ID, name string, value any) error {
+// Set publishes a /set command of one or more capabilities, for the plugin to apply as one change.
+// The values must already be validated.
+func (i *Instance) Set(ctx context.Context, dev ident.ID, values map[string]any) error {
 	i.mu.Lock()
 	var id string
 	for k, d := range i.declared {
@@ -271,10 +270,15 @@ func (i *Instance) Set(ctx context.Context, dev ident.ID, name string, value any
 		return fmt.Errorf("plugin %s is offline", i.Key)
 	case !announced || !info.Found:
 		return fmt.Errorf("device %s is not found by plugin %s", dev, i.Key)
-	case !slices.Contains(info.Capabilities, name):
-		return fmt.Errorf("device %s has no capability %s", dev, name)
 	}
-	payload, err := contract.SetCommand{ID: id, Capability: name, Value: value}.Payload()
+	cmd := contract.SetCommand{ID: id}
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		if !slices.Contains(info.Capabilities, name) {
+			return fmt.Errorf("device %s has no capability %s", dev, name)
+		}
+		cmd.Values = append(cmd.Values, contract.SetValue{Capability: name, Value: values[name]})
+	}
+	payload, err := cmd.Payload()
 	if err != nil {
 		return err
 	}

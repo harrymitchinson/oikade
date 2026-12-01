@@ -537,11 +537,33 @@ func TestAWriteIsACommandTheHubTakes(t *testing.T) {
 	// Set returns once the hub has it.
 	setpoint := newCommand()
 	setpoint.setpoint = 26
-	if err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: study, Capability: contract.Setpoint, Value: 26.0}); err != nil {
+	if err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: study, Values: []contract.SetValue{{Capability: contract.Setpoint, Value: 26.0}}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := cloud.messages(); !slices.Contains(got, message(setpoint.encode())) {
 		t.Errorf("sent %v", got)
+	}
+}
+
+// The host's set of on, mode and setpoint is one command to the hub, so the unit never starts in
+// its old mode.
+func TestASetOfSeveralIsOneCommandToTheHub(t *testing.T) {
+	cloud := newFakeCloud(t)
+	cloud.set(home)
+	b := start(t, cloud, password, fast)
+	b.waitAvailability(study, "online")
+	b.waitState(study, `{"mode":"cool","on":false,"setpoint":24,"temperature":23}`)
+
+	client := cloud.config().clientID()
+	topic := "devices/" + client + "/messages/events/$.ct=application%2Fjson&$.ce=utf-8&type=mob"
+	want := newCommand()
+	want.status, want.mode, want.setpoint = statusOn, 0x43, 21
+	message := topic + " 1 {'sourceId': '" + client + "', 'messageId': '0000000', 'targetId': ['" + studyUnique +
+		"'], 'cmd': 'CMD_FCU_TO_AC', 'payload': {'data': '" + want.encode() + "'}, 'timeStamp': '0000000'}"
+	b.set(study, `{"on":true,"mode":"heat","setpoint":21}`)
+	b.eventually("the command sent", func() bool { return len(cloud.messages()) > 0 })
+	if got := cloud.messages(); !slices.Equal(got, []string{message}) {
+		t.Errorf("sent %v, want one command:\n%s", got, message)
 	}
 }
 
@@ -560,12 +582,12 @@ func TestAWriteTheUnitCantHoldFails(t *testing.T) {
 		{"mode", "cool", "could not set mode on " + bedroom + ": the unit doesn't do cool: it does heat"},
 		{"setpoint", 21.5, "whole degrees"},
 	} {
-		err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: bedroom, Capability: cmd.capability, Value: cmd.value})
+		err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: bedroom, Values: []contract.SetValue{{Capability: cmd.capability, Value: cmd.value}}})
 		if err == nil || !strings.Contains(err.Error(), cmd.says) {
 			t.Errorf("%s %v: %v", cmd.capability, cmd.value, err)
 		}
 	}
-	if err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: "nothing", Capability: contract.On, Value: false}); err == nil {
+	if err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: "nothing", Values: []contract.SetValue{{Capability: contract.On, Value: false}}}); err == nil {
 		t.Error("Set on no unit: no error")
 	}
 	if got := cloud.messages(); len(got) != 0 {
@@ -583,7 +605,7 @@ func TestAWriteWhileTheCloudIsDownFailsAtOnce(t *testing.T) {
 	b.waitAvailability(bedroom, "offline")
 
 	began := time.Now()
-	err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: bedroom, Capability: contract.On, Value: false})
+	err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: bedroom, Values: []contract.SetValue{{Capability: contract.On, Value: false}}})
 	if err == nil || !strings.Contains(err.Error(), "can't reach Toshiba's cloud") {
 		t.Errorf("Set: %v", err)
 	}
@@ -675,8 +697,8 @@ func TestWritesSentTogetherSeeEachOther(t *testing.T) {
 
 	// The Home app switches it to cooling at 24, before it has reported.
 	for _, cmd := range []contract.SetCommand{
-		{ID: bedroom, Capability: contract.Mode, Value: "cool"},
-		{ID: bedroom, Capability: contract.Setpoint, Value: 24.0},
+		{ID: bedroom, Values: []contract.SetValue{{Capability: contract.Mode, Value: "cool"}}},
+		{ID: bedroom, Values: []contract.SetValue{{Capability: contract.Setpoint, Value: 24.0}}},
 	} {
 		if err := b.handler.Set(t.Context(), nil, cmd); err != nil {
 			t.Fatal(err)
@@ -698,7 +720,7 @@ func TestWritesSentTogetherSeeEachOther(t *testing.T) {
 		defer b.handler.mu.Unlock()
 		return b.handler.devices[bedroom].intent == nil
 	})
-	if err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: bedroom, Capability: contract.Setpoint, Value: 9.0}); err != nil {
+	if err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: bedroom, Values: []contract.SetValue{{Capability: contract.Setpoint, Value: 9.0}}}); err != nil {
 		t.Fatal(err)
 	}
 	again := newCommand()
@@ -721,7 +743,7 @@ func TestAModeThatClashesOnASharedOutdoorUnitIsRefused(t *testing.T) {
 		t.Errorf("the missing unit isn't logged: %s", b.logs)
 	}
 	set := func(id, capability string, value any) error {
-		return b.handler.Set(t.Context(), nil, contract.SetCommand{ID: id, Capability: capability, Value: value})
+		return b.handler.Set(t.Context(), nil, contract.SetCommand{ID: id, Values: []contract.SetValue{{Capability: capability, Value: value}}})
 	}
 
 	// Turning the study on would cool while the bedroom heats.
@@ -783,7 +805,7 @@ func TestUnitsNotOnASharedOutdoorUnitDontClash(t *testing.T) {
 	cloud.set(home)
 	b := start(t, cloud, password, fast)
 	b.waitAvailability(study, "online")
-	if err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: study, Capability: contract.On, Value: true}); err != nil {
+	if err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: study, Values: []contract.SetValue{{Capability: contract.On, Value: true}}}); err != nil {
 		t.Error(err)
 	}
 }
@@ -801,7 +823,7 @@ func TestAWriteTheUnitNeverReportsStopsCountingForItsOutdoorUnit(t *testing.T) {
 	b := start(t, cloud, password, timings)
 	b.waitAvailability(study, "online")
 	set := func(id, capability string, value any) error {
-		return b.handler.Set(t.Context(), nil, contract.SetCommand{ID: id, Capability: capability, Value: value})
+		return b.handler.Set(t.Context(), nil, contract.SetCommand{ID: id, Values: []contract.SetValue{{Capability: capability, Value: value}}})
 	}
 	// The bedroom is turned on, heating, and loses its WiFi before it reports.
 	if err := set(bedroom, contract.On, true); err != nil {
@@ -825,7 +847,7 @@ func TestAUnitWhoseModeIsntKnownCantTurnOnBesideARunningOne(t *testing.T) {
 	})
 	b := start(t, cloud, password, fast)
 	b.waitAvailability(study, "online")
-	err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: study, Capability: contract.On, Value: true})
+	err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: study, Values: []contract.SetValue{{Capability: contract.On, Value: true}}})
 	if err == nil || !strings.Contains(err.Error(), "its mode isn't known yet") {
 		t.Errorf("on: %v", err)
 	}
@@ -834,7 +856,7 @@ func TestAUnitWhoseModeIsntKnownCantTurnOnBesideARunningOne(t *testing.T) {
 		capability string
 		value      any
 	}{{contract.Mode, "heat"}, {contract.On, true}} {
-		if err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: study, Capability: w.capability, Value: w.value}); err != nil {
+		if err := b.handler.Set(t.Context(), nil, contract.SetCommand{ID: study, Values: []contract.SetValue{{Capability: w.capability, Value: w.value}}}); err != nil {
 			t.Errorf("%s %v: %v", w.capability, w.value, err)
 		}
 	}

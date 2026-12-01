@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"oikade.dev/contract/v1"
 	"oikade.dev/internal/capability"
 	"oikade.dev/internal/ident"
 	"oikade.dev/internal/logging"
@@ -60,7 +61,7 @@ func TestACoversPositionIsReversedBothWays(t *testing.T) {
 	if got := lastChange(rec, capability.Position); got != 70.0 {
 		t.Errorf("position 30 is %v, want 70", got)
 	}
-	if err := i.Set(ctx, dev("device"), capability.Position, 70.0); err != nil {
+	if err := i.Set(ctx, dev("device"), contract.SetValue{Capability: capability.Position, Value: 70.0}); err != nil {
 		t.Fatal(err)
 	}
 	if sent := bus.Sent(DefaultBaseTopic + "/" + fixtureIEEE + "/set"); !slices.Equal(sent, []string{`{"position":30}`}) {
@@ -102,7 +103,7 @@ func TestALockReadsLockStateAndSetsState(t *testing.T) {
 		}
 	}
 	for _, v := range []bool{true, false} {
-		if err := i.Set(ctx, dev("device"), capability.Locked, v); err != nil {
+		if err := i.Set(ctx, dev("device"), contract.SetValue{Capability: capability.Locked, Value: v}); err != nil {
 			t.Fatal(err)
 		}
 	}

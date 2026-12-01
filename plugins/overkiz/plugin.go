@@ -567,19 +567,18 @@ func (b *bridge) reportsLocked() []contract.DeviceReport {
 }
 
 // Set implements plugin.Handler. It returns once Overkiz has taken the command, before the device
-// has moved: the device's reports then show it moving. It fails at once while there's no session.
+// has moved: the device's reports then show it moving. A set of several is checked whole, then sent
+// in order, one execution for each run of commands to one sub-device. It fails at once while there's
+// no session.
 func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetCommand) error {
 	b.mu.Lock()
 	c, dev := b.client, b.devices[cmd.ID]
 	var (
-		sub      string
-		commands []apiCommand
-		url      string
-		err      error
+		runs []execution
+		err  error
 	)
 	if dev != nil {
-		sub, commands, err = dev.model.write(cmd.Capability, cmd.Value, dev.raw)
-		url = dev.subs[sub]
+		runs, err = dev.executions(cmd.Values)
 	}
 	b.mu.Unlock()
 	switch {
@@ -588,26 +587,78 @@ func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetComm
 	case c == nil:
 		return fmt.Errorf("can't reach %s", b.account.describe())
 	case err != nil:
-		return fmt.Errorf("could not set %s on %s: %w", cmd.Capability, cmd.ID, err)
-	case len(commands) == 0:
-		return nil
-	case url == "":
-		return fmt.Errorf("could not set %s on %s: it has no sub-device #%s", cmd.Capability, cmd.ID, sub)
+		return err
 	}
+	for i, run := range runs {
+		if err := b.execute(ctx, c, run); err != nil {
+			if i > 0 {
+				b.wake()
+			}
+			return fmt.Errorf("could not set %s on %s: %w", strings.Join(cmd.Capabilities(), " and "), cmd.ID, err)
+		}
+	}
+	if len(runs) > 0 {
+		b.wake()
+	}
+	return nil
+}
+
+// execute sends one execution, within timing's set, and counts it as running.
+func (b *bridge) execute(ctx context.Context, c *client, run execution) error {
 	ctx, cancel := context.WithTimeout(ctx, b.timing.set)
 	defer cancel()
-	exec, err := c.execute(ctx, url, commands...)
+	exec, err := c.execute(ctx, run.url, run.commands...)
 	if err != nil {
-		return fmt.Errorf("could not set %s on %s: %w", cmd.Capability, cmd.ID, err)
+		return err
 	}
 	b.mu.Lock()
 	if exec != "" {
 		b.running[exec] = time.Now()
 	}
 	b.mu.Unlock()
+	return nil
+}
+
+// wake has the session look at its executions now, rather than at its next poll.
+func (b *bridge) wake() {
 	select {
 	case b.kick <- struct{}{}:
 	default:
 	}
-	return nil
+}
+
+// execution is commands for one sub-device, sent together.
+type execution struct {
+	url      string
+	commands []apiCommand
+}
+
+// executions are the commands that set values, in order, joined where they go to one sub-device. It
+// refuses the whole set if it can't send any of it.
+func (d *device) executions(values []contract.SetValue) ([]execution, error) {
+	var runs []execution
+	raw := maps.Clone(d.raw)
+	for _, v := range values {
+		sub, commands, err := d.model.write(v.Capability, v.Value, raw)
+		for _, c := range commands {
+			if state, ok := d.model.sets[c.Name]; ok && len(c.Parameters) > 0 {
+				raw[stateKey{sub, state}] = c.Parameters[0]
+			}
+		}
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("could not set %s on %s: %w", v.Capability, d.id, err)
+		case len(commands) == 0:
+			continue
+		case d.subs[sub] == "":
+			return nil, fmt.Errorf("could not set %s on %s: it has no sub-device #%s", v.Capability, d.id, sub)
+		}
+		url := d.subs[sub]
+		if n := len(runs); n > 0 && runs[n-1].url == url {
+			runs[n-1].commands = append(runs[n-1].commands, commands...)
+			continue
+		}
+		runs = append(runs, execution{url: url, commands: commands})
+	}
+	return runs, nil
 }

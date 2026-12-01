@@ -129,6 +129,30 @@ func written(t *testing.T, s states, capability string, v any) string {
 	return strings.Join(out, "; ")
 }
 
+// In a set of several, each value's commands follow from the mode the ones before it leave: off in
+// its schedule at 22 °C is standby, then the target standby holds, not the schedule's override.
+func TestASetOfSeveralFollowsTheModeItLeaves(t *testing.T) {
+	const url = "io://0812-1234-5678/9876543"
+	d := &device{
+		id: "io.9876543", model: towelDryer, subs: map[string]string{"": url},
+		raw: states{{"", "core:OperatingModeState"}: modeInternal},
+	}
+	runs, err := d.executions([]contract.SetValue{{Capability: contract.On, Value: false}, {Capability: contract.Setpoint, Value: 22.0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []execution{{url: url, commands: []apiCommand{
+		{Name: "setTowelDryerOperatingMode", Parameters: []any{modeStandby}},
+		{Name: "setTargetTemperature", Parameters: []any{22.0}},
+	}}}
+	if !reflect.DeepEqual(runs, want) {
+		t.Errorf("executions %+v, want %+v", runs, want)
+	}
+	if d.raw[stateKey{"", "core:OperatingModeState"}] != modeInternal {
+		t.Error("working out a set changed the device's states")
+	}
+}
+
 func TestErrorsAreClassifiedByWhatToDoNext(t *testing.T) {
 	for _, tc := range []struct {
 		err  error

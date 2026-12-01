@@ -22,15 +22,16 @@ func ExampleRoot() {
 	// oikade/v1/simswitch/relay-1/set
 }
 
-// A set command is one capability of one device.
+// A set command changes one or more of a device's capabilities, in the contract's order: an off
+// first, then the rest, then an on.
 func ExampleRoot_ParseSet() {
 	root := contract.NewRoot("simswitch")
-	cmd, ok, err := root.ParseSet(root.Set("relay-1"), []byte(`{"on": true}`))
-	fmt.Println(cmd.ID, cmd.Capability, cmd.Value, ok, err)
+	cmd, ok, err := root.ParseSet(root.Set("relay-1"), []byte(`{"on": true, "brightness": 40}`))
+	fmt.Println(cmd.ID, cmd.Values, ok, err)
 
-	_, _, err = root.ParseSet(root.Set("relay-1"), []byte(`{"on": true, "brightness": 40}`))
-	fmt.Println(err != nil)
+	_, _, err = root.ParseSet(root.Set("relay-1"), []byte(`{"on": true, "on": false}`))
+	fmt.Println(err)
 	// Output:
-	// relay-1 on true true <nil>
-	// true
+	// relay-1 [{brightness 40} {on true}] true <nil>
+	// set payload has on twice
 }
