@@ -434,7 +434,12 @@ func (a *Arbiter) Decide() Decision {
 			d.Next = c.Expires
 		}
 	}
-	d.Write = !set && a.st.Known && a.st.Value != d.Value || set && (!a.st.Known || a.st.Value != d.Value)
+	if set {
+		d.Write = !a.st.Known || a.st.Value != d.Value
+	} else {
+		// Nothing sets it, so a value that isn't known is left alone.
+		d.Write = a.st.Known && a.st.Value != d.Value
+	}
 	// Highest first, and within a tie the later claim first, as it wins.
 	d.Claims = slices.Clone(a.st.Claims)
 	slices.Reverse(d.Claims)

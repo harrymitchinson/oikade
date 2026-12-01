@@ -382,6 +382,9 @@ func outcome(device, name string, asked any, c *api.Capability) string {
 	case "":
 		return is
 	case control.NameNone:
+		if l := limited(*c); l != "" {
+			return is + ": " + nothingSets + ", " + l
+		}
 		return is + ": " + nothingSets
 	}
 	for _, claim := range c.Claims {

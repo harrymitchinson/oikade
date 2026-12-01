@@ -915,6 +915,9 @@ func why(c api.Capability) string {
 	case "":
 		return ""
 	case control.NameNone:
+		if l := limited(c); l != "" {
+			return nothingSets + ", " + l
+		}
 		return nothingSets
 	}
 	wins := "Default"

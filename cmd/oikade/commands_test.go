@@ -64,6 +64,10 @@ func TestStatusSaysWhenNothingSetsACapability(t *testing.T) {
 	if got := why(api.Capability{Name: "position", Value: 100.0, Level: "None"}); got != "nothing sets it" {
 		t.Errorf("got %q", got)
 	}
+	held := api.Capability{Name: "on", Value: false, Level: "None", Limit: "MaximumOn"}
+	if got := why(held); got != "nothing sets it, resting after its MaximumOn" {
+		t.Errorf("held back: got %q", got)
+	}
 }
 
 // A driver's rounding isn't news: 33.1 is the 33 asked for, but 30 isn't.

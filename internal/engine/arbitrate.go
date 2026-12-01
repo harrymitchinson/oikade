@@ -1296,8 +1296,11 @@ func jsonValue(name string, v float64) json.RawMessage {
 func controlStatus(name string, d control.Decision) control.Status {
 	s := control.Status{Capability: name, Value: jsonValue(name, d.Value), Level: levelName(d.Level)}
 	if d.None {
-		// It wants nothing, so there's no value to show.
-		s.Level, s.Value = control.NameNone, nil
+		s.Level = control.NameNone
+		if d.Limit == control.NoLimit {
+			// It wants nothing, so there's no value to show.
+			s.Value = nil
+		}
 	}
 	if d.Limit != control.NoLimit {
 		s.Limit, s.LimitUntil = d.Limit.String(), d.Next.Truncate(time.Second)
