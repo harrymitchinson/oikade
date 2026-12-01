@@ -16,7 +16,10 @@ import (
 type Handler interface {
 	// Serve reports devices, availability and state, then follows the devices until ctx ends.
 	Serve(ctx context.Context, p *Plugin) error
-	// Set applies a command and reports the result with SetState or UpdateState.
+	// Set applies a command, one or more of a device's capabilities as one change, and reports the
+	// result with SetState or UpdateState. Where the platform has one command for them all, send
+	// that; otherwise apply them in the order given, which is the contract's: an off first, then the
+	// rest, then an on. Writing brightness or colour never turns a light on.
 	Set(ctx context.Context, p *Plugin, cmd contract.SetCommand) error
 }
 

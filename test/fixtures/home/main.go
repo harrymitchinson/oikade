@@ -81,7 +81,8 @@ func (f faulty) Serve(ctx context.Context, p *plugin.Plugin) error {
 	if err := f.Handler.Serve(ctx, p); err != nil {
 		return err
 	}
-	return f.Handler.Set(ctx, p, contract.SetCommand{ID: valve, Capability: string(oikade.On), Value: true})
+	open := contract.SetValue{Capability: string(oikade.On), Value: true}
+	return f.Handler.Set(ctx, p, contract.SetCommand{ID: valve, Values: []contract.SetValue{open}})
 }
 
 func (f faulty) Set(ctx context.Context, p *plugin.Plugin, cmd contract.SetCommand) error {
@@ -92,7 +93,8 @@ func (f faulty) Set(ctx context.Context, p *plugin.Plugin, cmd contract.SetComma
 		select {}
 	case once:
 		mark := os.Getenv("OIKADE_TEST_PLUGIN_DOWN") + ".once"
-		if _, err := os.Stat(mark); err != nil && cmd.Value == true {
+		on, _ := cmd.Value(string(oikade.On))
+		if _, err := os.Stat(mark); err != nil && on == true {
 			_ = os.WriteFile(mark, nil, 0o600)
 			panic("this plugin took a write with it")
 		}

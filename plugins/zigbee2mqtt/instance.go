@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"oikade.dev/contract/v1"
 	"oikade.dev/internal/driver"
 	"oikade.dev/internal/ident"
 	"oikade.dev/internal/logging"
@@ -64,8 +65,6 @@ type paired struct {
 	info     driver.Info
 }
 
-var _ driver.Setter = (*Instance)(nil)
-
 // Start subscribes to the instance's topics.
 func (i *Instance) Start(ctx context.Context) error {
 	i.Log = logging.OrDiscard(i.Log)
@@ -104,8 +103,9 @@ func (i *Instance) SetDevices(declared map[string]ident.ID) {
 	emit()
 }
 
-// Set publishes a /set command for a capability.
-func (i *Instance) Set(ctx context.Context, dev ident.ID, capability string, value any) error {
+// Set publishes a /set command for each value, in order, once it has checked that the device has
+// every one.
+func (i *Instance) Set(ctx context.Context, dev ident.ID, values ...contract.SetValue) error {
 	i.mu.Lock()
 	var ieee string
 	for addr, d := range i.declared {
@@ -118,17 +118,26 @@ func (i *Instance) Set(ctx context.Context, dev ident.ID, capability string, val
 	if ieee == "" || p == nil {
 		return fmt.Errorf("device %s is not paired with %s", dev, i.Key)
 	}
-	idx := slices.IndexFunc(p.bindings, func(b binding) bool { return b.capability == capability })
-	if idx < 0 {
-		return fmt.Errorf("device %s has no capability %s", dev, capability)
+	payloads := make([][]byte, len(values))
+	for n, v := range values {
+		idx := slices.IndexFunc(p.bindings, func(b binding) bool { return b.capability == v.Capability })
+		if idx < 0 {
+			return fmt.Errorf("device %s has no capability %s", dev, v.Capability)
+		}
+		b := p.bindings[idx].setter()
+		payload, err := json.Marshal(map[string]any{b.property: b.encode(v.Value)})
+		if err != nil {
+			return err
+		}
+		payloads[n] = payload
 	}
-	b := p.bindings[idx].setter()
-	payload, err := json.Marshal(map[string]any{b.property: b.encode(value)})
-	if err != nil {
-		return err
+	for _, payload := range payloads {
+		// Address by IEEE: the friendly name is Zigbee2MQTT's own and may change at any time.
+		if err := i.Bus.Publish(ctx, i.BaseTopic+"/"+ieee+"/set", payload, false); err != nil {
+			return err
+		}
 	}
-	// Address by IEEE: the friendly name is Zigbee2MQTT's own and may change at any time.
-	return i.Bus.Publish(ctx, i.BaseTopic+"/"+ieee+"/set", payload, false)
+	return nil
 }
 
 func (i *Instance) handle(m mqtt.Message) {

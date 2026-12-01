@@ -449,7 +449,11 @@ type switchedOn struct{ sets atomic.Int32 }
 
 func (s *switchedOn) set(ctx context.Context, p *plugin.Plugin, cmd contract.SetCommand) error {
 	s.sets.Add(1)
-	return p.SetState(ctx, cmd.ID, contract.State{cmd.Capability: cmd.Value})
+	state := contract.State{}
+	for _, v := range cmd.Values {
+		state[v.Capability] = v.Value
+	}
+	return p.SetState(ctx, cmd.ID, state)
 }
 
 func TestAWriteLostToACrashIsWrittenAgain(t *testing.T) {

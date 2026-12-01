@@ -7,11 +7,13 @@ package contract
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -247,26 +249,65 @@ type DeviceReport struct {
 // for.
 type State map[string]any
 
-// SetCommand is one capability of one device, as sent on <root>/<id>/set.
+// SetCommand is a change to one device, as sent on <root>/<id>/set: one or more of its
+// capabilities, applied as one change.
 type SetCommand struct {
-	ID         string
+	ID string
+	// Values holds each capability once. ParseSet gives them in the contract's order: an On of false
+	// first, then the rest by name, then an On of true, so a light goes off before it changes, and
+	// changes before it comes on.
+	Values []SetValue
+}
+
+// SetValue is one capability's new value in a SetCommand.
+type SetValue struct {
 	Capability string
 	// Value is a bool, a float64 or, for Mode, a string.
 	Value any
 }
 
-// Payload is the command's set payload, {"<capability>": value}.
+// Value returns the value the command sets capability to, and whether it sets it.
+func (c SetCommand) Value(capability string) (any, bool) {
+	for _, v := range c.Values {
+		if v.Capability == capability {
+			return v.Value, true
+		}
+	}
+	return nil, false
+}
+
+// Capabilities are the capabilities the command sets, in its order.
+func (c SetCommand) Capabilities() []string {
+	names := make([]string, len(c.Values))
+	for i, v := range c.Values {
+		names[i] = v.Capability
+	}
+	return names
+}
+
+// Payload is the command's set payload, {"<capability>": value, …}. It fails for a command that
+// sets nothing, or a capability that's empty or repeated.
 func (c SetCommand) Payload() ([]byte, error) {
-	if c.Capability == "" {
+	if len(c.Values) == 0 {
 		return nil, errors.New("set command has no capability")
 	}
-	return json.Marshal(map[string]any{c.Capability: c.Value})
+	values := make(map[string]any, len(c.Values))
+	for _, v := range c.Values {
+		if v.Capability == "" {
+			return nil, errors.New("set command has an empty capability")
+		}
+		if _, repeated := values[v.Capability]; repeated {
+			return nil, fmt.Errorf("set command sets %s twice", v.Capability)
+		}
+		values[v.Capability] = v.Value
+	}
+	return json.Marshal(values)
 }
 
 // ParseSet parses a message on <root>/<id>/set. ok is false for any other topic; err is set for a
-// payload that isn't exactly one capability with a bool or number value, or a string for Mode.
-// Whether the capability exists and the value is in range, or one of Mode's names, is left to the
-// caller.
+// payload that isn't an object of one or more capabilities, each once, with a bool or number value,
+// or a string for Mode. The command's Values are in the contract's order. Whether each capability
+// exists and its value is in range, or one of Mode's names, is left to the caller.
 func (r Root) ParseSet(topic string, payload []byte) (cmd SetCommand, ok bool, err error) {
 	rest, found := strings.CutPrefix(topic, string(r)+"/")
 	if !found {
@@ -276,58 +317,81 @@ func (r Root) ParseSet(topic string, payload []byte) (cmd SetCommand, ok bool, e
 	if !found || id == "" || strings.ContainsAny(id, "/+#") {
 		return SetCommand{}, false, nil
 	}
-	name, v, n, err := onlyMember(payload)
+	values, err := members(payload)
 	if err != nil {
 		return SetCommand{}, true, fmt.Errorf("set payload is not a JSON object: %w", err)
 	}
-	if n != 1 {
-		return SetCommand{}, true, fmt.Errorf("set payload has %d capabilities, want 1", n)
+	if len(values) == 0 {
+		return SetCommand{}, true, errors.New("set payload has no capability")
 	}
-	if name == "" {
-		return SetCommand{}, true, errors.New("set payload has an empty capability")
-	}
-	switch v.(type) {
-	case bool, float64:
-	case string:
-		if name != Mode {
-			return SetCommand{}, true, fmt.Errorf("set value of %s is a string, which only %s takes", name, Mode)
+	seen := make(map[string]bool, len(values))
+	for _, v := range values {
+		name := v.Capability
+		switch {
+		case name == "":
+			return SetCommand{}, true, errors.New("set payload has an empty capability")
+		case seen[name]:
+			return SetCommand{}, true, fmt.Errorf("set payload has %s twice", name)
 		}
-	default:
-		want := "a bool or a number"
-		if name == Mode {
-			want = "a string"
+		seen[name] = true
+		switch v.Value.(type) {
+		case bool, float64:
+		case string:
+			if name != Mode {
+				return SetCommand{}, true, fmt.Errorf("set value of %s is a string, which only %s takes", name, Mode)
+			}
+		default:
+			want := "a bool or a number"
+			if name == Mode {
+				want = "a string"
+			}
+			return SetCommand{}, true, fmt.Errorf("set value of %s is %s, want %s", name, kind(v.Value), want)
 		}
-		return SetCommand{}, true, fmt.Errorf("set value of %s is %s, want %s", name, kind(v), want)
 	}
-	cmd = SetCommand{ID: id, Capability: name, Value: v}
-	return cmd, true, nil
+	slices.SortFunc(values, func(a, b SetValue) int {
+		return cmp.Or(cmp.Compare(place(a), place(b)), strings.Compare(a.Capability, b.Capability))
+	})
+	return SetCommand{ID: id, Values: values}, true, nil
 }
 
-// onlyMember reads a JSON object, returning its last member and how many it has. Unlike decoding
-// into a map, it counts a repeated name twice.
-func onlyMember(payload []byte) (name string, value any, n int, err error) {
+// place is a value's part of the contract's order: an On of false, then the rest, then an On of true.
+func place(v SetValue) int {
+	switch {
+	case v.Capability != On:
+		return 1
+	case v.Value == true:
+		return 2
+	}
+	return 0
+}
+
+// members reads a JSON object's members in order. Unlike decoding into a map, it keeps a repeated
+// name twice.
+func members(payload []byte) ([]SetValue, error) {
 	dec := json.NewDecoder(bytes.NewReader(payload))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return "", nil, 0, errors.New("want an object")
+		return nil, errors.New("want an object")
 	}
+	var values []SetValue
 	for dec.More() {
 		t, err := dec.Token()
 		if err != nil {
-			return "", nil, 0, err
+			return nil, err
 		}
-		name, _ = t.(string)
+		name, _ := t.(string)
+		var value any
 		if err := dec.Decode(&value); err != nil {
-			return "", nil, 0, err
+			return nil, err
 		}
-		n++
+		values = append(values, SetValue{Capability: name, Value: value})
 	}
 	if _, err := dec.Token(); err != nil {
-		return "", nil, 0, err
+		return nil, err
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return "", nil, 0, errors.New("data after the object")
+		return nil, errors.New("data after the object")
 	}
-	return name, value, n, nil
+	return values, nil
 }
 
 func kind(v any) string {

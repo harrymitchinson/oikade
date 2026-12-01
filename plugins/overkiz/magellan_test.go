@@ -279,6 +279,17 @@ func TestAQuickOffThenOnWritesBoth(t *testing.T) {
 	}
 }
 
+// A set of several is written in its order: off, then the setpoint.
+func TestASetOfSeveralWritesEachInOrder(t *testing.T) {
+	cloud := newMagellanCloud(t)
+	b := startCloud(t, cloud, password, cloudFast)
+	b.waitAvailability(towel, "online")
+	b.set(towel, `{"setpoint":18,"on":false}`)
+	if got := waitWrites(b, 2); !reflect.DeepEqual(got, []string{"7=0", "40=18"}) {
+		t.Errorf("wrote %v", got)
+	}
+}
+
 // A token that ended while Magellan was down is refused as the next session starts: that's a new
 // token, not a refused password.
 func TestATokenThatEndedMeanwhileIsntARefusedPassword(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"oikade.dev/contract/v1"
 	"oikade.dev/internal/capability"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/driver"
@@ -215,7 +216,7 @@ func TestRenamedInFrontend(t *testing.T) {
 	if !rec.available[door] {
 		t.Error("door should be online under its new name")
 	}
-	if err := i.Set(ctx, plug, capability.On, true); err != nil {
+	if err := i.Set(ctx, plug, contract.SetValue{Capability: capability.On, Value: true}); err != nil {
 		t.Fatal(err)
 	}
 	if sent := bus.Sent("z2m/0x00124b0000000004/set"); len(sent) != 1 {
@@ -267,7 +268,7 @@ func TestSet(t *testing.T) {
 		{lamp, capability.Brightness, 40.0, `{"brightness":102}`},
 		{plug, capability.On, true, `{"state":"ON"}`},
 	} {
-		if err := i.Set(ctx, tc.dev, tc.cap, tc.value); err != nil {
+		if err := i.Set(ctx, tc.dev, contract.SetValue{Capability: tc.cap, Value: tc.value}); err != nil {
 			t.Fatal(err)
 		}
 		topic := "z2m/" + map[ident.ID]string{lamp: "0x000b57fffe000001", plug: "0x00124b0000000004"}[tc.dev] + "/set"
@@ -276,10 +277,29 @@ func TestSet(t *testing.T) {
 			t.Errorf("Set(%s, %s, %v) sent %v, want %s", tc.dev.Name, tc.cap, tc.value, sent, tc.want)
 		}
 	}
-	if err := i.Set(ctx, door, capability.On, true); err == nil {
+	if err := i.Set(ctx, door, contract.SetValue{Capability: capability.On, Value: true}); err == nil {
 		t.Error("Set accepted a capability the device doesn't have")
 	}
-	if err := i.Set(ctx, ghost, capability.On, true); err == nil {
+
+	// A set of several goes in its order, and one with a capability the device lacks goes not at all.
+	const lampSet = "z2m/0x000b57fffe000001/set"
+	before := len(bus.Sent(lampSet))
+	several := []contract.SetValue{{Capability: capability.Brightness, Value: 40.0}, {Capability: capability.On, Value: true}}
+	if err := i.Set(ctx, lamp, several...); err != nil {
+		t.Fatal(err)
+	}
+	if sent := bus.Sent(lampSet)[before:]; !slices.Equal(sent, []string{`{"brightness":102}`, `{"state":"ON"}`}) {
+		t.Errorf("a set of brightness and on sent %v, want the brightness and then the on", sent)
+	}
+	before = len(bus.Sent(lampSet))
+	unknown := []contract.SetValue{{Capability: capability.On, Value: true}, {Capability: capability.Mode, Value: "cool"}}
+	if err := i.Set(ctx, lamp, unknown...); err == nil {
+		t.Error("Set accepted a set with a capability the device doesn't have")
+	}
+	if sent := bus.Sent(lampSet)[before:]; len(sent) != 0 {
+		t.Errorf("a set refused for one capability sent %v", sent)
+	}
+	if err := i.Set(ctx, ghost, contract.SetValue{Capability: capability.On, Value: true}); err == nil {
 		t.Error("Set accepted an unpaired device")
 	}
 }

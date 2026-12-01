@@ -309,7 +309,7 @@ func TestEveryPairedDeviceIsReportedAndCanBeSet(t *testing.T) {
 	h.publish(t, base+"/hallway-motion", `{"battery":90}`, false)
 	h.waitState(t, motionIEEE, contract.State{"occupied": true, "battery": 90.0})
 
-	cmd, err := contract.SetCommand{ID: plugIEEE, Capability: "on", Value: true}.Payload()
+	cmd, err := contract.SetCommand{ID: plugIEEE, Values: []contract.SetValue{{Capability: "on", Value: true}}}.Payload()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +375,7 @@ func TestDevicesFollowZigbee2MQTTOfflineAndBack(t *testing.T) {
 func TestAWriteIsRefusedWhileZigbee2MQTTIsOffline(t *testing.T) {
 	bus := mqtt.NewMemory()
 	b := &bridge{up: false, instance: &Instance{BaseTopic: base, Bus: bus}}
-	err := b.Set(t.Context(), nil, contract.SetCommand{ID: plugIEEE, Capability: "on", Value: true})
+	err := b.Set(t.Context(), nil, contract.SetCommand{ID: plugIEEE, Values: []contract.SetValue{{Capability: "on", Value: true}}})
 	if !errors.Is(err, errBridgeOffline) {
 		t.Fatalf("got %v", err)
 	}

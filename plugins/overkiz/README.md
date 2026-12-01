@@ -95,6 +95,8 @@ A towel radiator on Magellan means what one on Overkiz does. `on` false is off, 
 
 A write returns once the hub or cloud has taken the command, before the device has acted. The device's own reports then show it moving, or its setpoint changing. A value outside what the capability takes, such as a `position` of 150, is refused rather than sent.
 
+A write of several, such as a towel radiator's `on` and `setpoint`, is checked whole first, so one value it can't send refuses all of it. Then it goes in the contract's order: off first, then the setpoint, then on. On Overkiz, commands for one device go as one execution. On Magellan, each waits its turn as any write does.
+
 Magellan refuses a write to a device while its last one runs, so a write that comes meanwhile, such as a setpoint slider moved and moved back, waits for it. A newer write to the same capability replaces one still waiting, so the device ends where you left it. A write Magellan refuses anyway, as while the Cozytouch app's own runs, is logged as `Magellan execution failed`, with the device and what it set.
 
 ## Keeping up, and when things go wrong

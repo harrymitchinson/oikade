@@ -206,48 +206,66 @@ func newCommand() command {
 	return command{status: noneByte, mode: noneByte, setpoint: noneTemp, meritA: noneByte, meritB: noneByte, selfCleaning: noneByte}
 }
 
-// command is the change that sets capability to value on a unit in state s that does the modes
-// given. It refuses what the plugin knows the unit can't hold, rather than letting it round: a mode
-// it doesn't do, or a setpoint that isn't whole degrees or that the protocol can't carry. Which
+// command is the one change that sets every value on a unit in state s that does the modes given.
+// It refuses what the plugin knows the unit can't hold, rather than letting it round: a mode it
+// doesn't do, or a setpoint that isn't whole degrees or that the protocol can't carry. Which
 // setpoints a unit takes isn't known, so one it clamps is sent.
-func (s fcuState) command(capability string, value any, unitModes []byte) (command, error) {
+func (s fcuState) command(values []contract.SetValue, unitModes []byte) (command, error) {
 	c := newCommand()
 	mode := s.mode
-	switch capability {
-	case contract.On:
-		on, ok := value.(bool)
-		if !ok {
-			return c, fmt.Errorf("on is a bool, not %T", value)
-		}
-		c.status = statusOff
-		if on {
-			c.status = statusOn
-			// A unit cleaning itself doesn't turn on until that's cleared, as the app does.
-			if s.selfCleaning == selfCleaningOn {
-				c.selfCleaning = selfCleaningOff
+	var setpoint *float64
+	for _, v := range values {
+		switch v.Capability {
+		case contract.On:
+			on, ok := v.Value.(bool)
+			if !ok {
+				return c, fmt.Errorf("on is a bool, not %T", v.Value)
 			}
+			c.status = statusOff
+			if on {
+				c.status = statusOn
+				// A unit cleaning itself doesn't turn on until that's cleared, as the app does.
+				if s.selfCleaning == selfCleaningOn {
+					c.selfCleaning = selfCleaningOff
+				}
+			}
+		case contract.Mode:
+			name, ok := v.Value.(string)
+			if !ok {
+				return c, fmt.Errorf("mode is a name, not %T", v.Value)
+			}
+			b, known := modeBytes[name]
+			if !known || !slices.Contains(unitModes, b) {
+				return c, fmt.Errorf("the unit doesn't do %s: it does %s", name, modeNames(unitModes))
+			}
+			c.mode, mode = b, b
+		case contract.Setpoint:
+			t, ok := v.Value.(float64)
+			if !ok {
+				return c, fmt.Errorf("setpoint is a number, not %T", v.Value)
+			}
+			setpoint = &t
+		default:
+			return c, fmt.Errorf("the unit has no %s", v.Capability)
 		}
-	case contract.Mode:
-		name, ok := value.(string)
-		if !ok {
-			return c, fmt.Errorf("mode is a name, not %T", value)
-		}
-		b, known := modeBytes[name]
-		if !known || !slices.Contains(unitModes, b) {
-			return c, fmt.Errorf("the unit doesn't do %s: it does %s", name, modeNames(unitModes))
-		}
-		c.mode, mode = b, b
-	case contract.Setpoint:
-		t, ok := value.(float64)
-		if !ok {
-			return c, fmt.Errorf("setpoint is a number, not %T", value)
-		}
+	}
+	// A feature the mode doesn't allow is turned off with it, as the app does.
+	meritA := s.meritA
+	if slices.Contains(meritAOff[mode], s.meritA) {
+		c.meritA, meritA = meritOff, meritOff
+	}
+	if slices.Contains(meritBOff[mode], s.meritB) {
+		c.meritB = meritOff
+	}
+	if setpoint != nil {
+		t := *setpoint
 		if t != math.Trunc(t) {
 			return c, fmt.Errorf("the unit takes whole degrees, not %v", t)
 		}
 		raw := int(t)
-		// In 8 °C heating the unit takes its setpoint 16 higher, as it reports it.
-		if s.mode == modeHeat && s.meritA == meritHeating8C {
+		// In 8 °C heating the unit takes its setpoint 16 higher, as it reports it. That's the mode
+		// the command leaves it in, which may be the command's own.
+		if mode == modeHeat && meritA == meritHeating8C {
 			raw += heating8COffset
 		}
 		// 126 and 127 aren't setpoints, and -1 is none.
@@ -255,15 +273,6 @@ func (s fcuState) command(capability string, value any, unitModes []byte) (comma
 			return c, fmt.Errorf("the unit can't take a setpoint of %v", t)
 		}
 		c.setpoint = int8(raw)
-	default:
-		return c, fmt.Errorf("the unit has no %s", capability)
-	}
-	// A feature the mode doesn't allow is turned off with it, as the app does.
-	if slices.Contains(meritAOff[mode], s.meritA) {
-		c.meritA = meritOff
-	}
-	if slices.Contains(meritBOff[mode], s.meritB) {
-		c.meritB = meritOff
 	}
 	return c, nil
 }

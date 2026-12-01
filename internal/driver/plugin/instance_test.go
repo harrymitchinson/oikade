@@ -3,6 +3,7 @@ package plugin
 import (
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -234,7 +235,7 @@ func TestAModeIsANameAndAnUnknownOneIsRefused(t *testing.T) {
 		t.Errorf("invalid_value = %d, want 2", got)
 	}
 
-	if err := i.Set(t.Context(), porch, capability.Mode, "cool"); err != nil {
+	if err := i.Set(t.Context(), porch, map[string]any{capability.Mode: "cool"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := bus.Sent(root + "/1000aa/set"); !slices.Equal(got, []string{`{"mode":"cool"}`}) {
@@ -304,7 +305,7 @@ func TestStatusOfflineAndContract(t *testing.T) {
 			t.Errorf("%s still available after the plugin went offline", d)
 		}
 	}
-	if err := i.Set(t.Context(), porch, capability.On, true); err == nil {
+	if err := i.Set(t.Context(), porch, map[string]any{capability.On: true}); err == nil {
 		t.Errorf("Set succeeded while the plugin is offline")
 	}
 
@@ -371,7 +372,7 @@ func TestSetPublishes(t *testing.T) {
 	i, bus, _ := setup(t, online())
 	ctx := t.Context()
 
-	if err := i.Set(ctx, porch, capability.On, false); err != nil {
+	if err := i.Set(ctx, porch, map[string]any{capability.On: false}); err != nil {
 		t.Fatal(err)
 	}
 	if got := bus.Sent(root + "/1000aa/set"); !slices.Equal(got, []string{`{"on":false}`}) {
@@ -382,12 +383,12 @@ func TestSetPublishes(t *testing.T) {
 	}
 
 	for name, call := range map[string]func() error{
-		"unannounced capability": func() error { return i.Set(ctx, porch, capability.Brightness, 50.0) },
+		"unannounced capability": func() error { return i.Set(ctx, porch, map[string]any{capability.Brightness: 50.0}) },
 		"capability dropped as unknown": func() error {
-			return i.Set(ctx, hall, "colour.hue", 1.0)
+			return i.Set(ctx, hall, map[string]any{"colour.hue": 1.0})
 		},
-		"device not found by the plugin": func() error { return i.Set(ctx, ghost, capability.On, true) },
-		"undeclared device":              func() error { return i.Set(ctx, dev("other"), capability.On, true) },
+		"device not found by the plugin": func() error { return i.Set(ctx, ghost, map[string]any{capability.On: true}) },
+		"undeclared device":              func() error { return i.Set(ctx, dev("other"), map[string]any{capability.On: true}) },
 	} {
 		if err := call(); err == nil {
 			t.Errorf("%s: Set succeeded", name)
@@ -398,18 +399,49 @@ func TestSetPublishes(t *testing.T) {
 	}
 }
 
+// A set of several is one message, which reads back as the values it was given, and one with a
+// capability the device lacks sends nothing.
+func TestASetOfSeveralRoundTrips(t *testing.T) {
+	i, bus, _ := setup(t, online())
+	ctx := t.Context()
+	publish(t, bus, root+"/devices", `{"devices":[{"id":"1000aa","found":true,"capabilities":["brightness","on"]}],"undeclared":0}`)
+	want := map[string]any{capability.On: true, capability.Brightness: 40.0}
+	if err := i.Set(ctx, porch, want); err != nil {
+		t.Fatal(err)
+	}
+	sent := bus.Sent(root + "/1000aa/set")
+	if len(sent) != 1 {
+		t.Fatalf("sent %v, want one set", sent)
+	}
+	cmd, ok, err := contract.Root(root).ParseSet(root+"/1000aa/set", []byte(sent[0]))
+	got := map[string]any{}
+	for _, v := range cmd.Values {
+		got[v.Capability] = v.Value
+	}
+	if !ok || err != nil || cmd.ID != "1000aa" || !maps.Equal(got, want) {
+		t.Errorf("%s read back as %+v, %v, %v; want %v", sent[0], cmd, ok, err, want)
+	}
+
+	if err := i.Set(ctx, porch, map[string]any{capability.On: false, capability.Mode: "cool"}); err == nil {
+		t.Error("a set with a capability the device lacks was taken")
+	}
+	if got := bus.Sent(root + "/1000aa/set"); len(got) != 1 {
+		t.Errorf("a refused set sent %v", got[1:])
+	}
+}
+
 func TestAWriteWaitsForTheNextProcessToAnnounce(t *testing.T) {
 	i, bus, _ := setup(t, online())
 	ctx := t.Context()
-	if err := i.Set(ctx, porch, capability.On, false); err != nil {
+	if err := i.Set(ctx, porch, map[string]any{capability.On: false}); err != nil {
 		t.Fatal(err)
 	}
 	i.Forget()
-	if err := i.Set(ctx, porch, capability.On, false); err == nil {
+	if err := i.Set(ctx, porch, map[string]any{capability.On: false}); err == nil {
 		t.Fatal("a write was taken with nothing announced")
 	}
 	publish(t, bus, root+"/devices", devicesJSON)
-	if err := i.Set(ctx, porch, capability.On, false); err != nil {
+	if err := i.Set(ctx, porch, map[string]any{capability.On: false}); err != nil {
 		t.Fatal(err)
 	}
 }

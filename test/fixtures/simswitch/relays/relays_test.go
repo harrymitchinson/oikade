@@ -43,7 +43,7 @@ func TestNewSwitchesReportsEachDevice(t *testing.T) {
 
 func TestApply(t *testing.T) {
 	s := newSwitches(declared)
-	got, err := s.apply(contract.SetCommand{ID: "b", Capability: "on", Value: true})
+	got, err := s.apply(set("b", "on", true))
 	if err != nil || !reflect.DeepEqual(got, contract.State{"on": true}) {
 		t.Fatalf("got %v, %v, want on true", got, err)
 	}
@@ -52,11 +52,11 @@ func TestApply(t *testing.T) {
 	}
 
 	for _, cmd := range []contract.SetCommand{
-		{ID: "a", Capability: "brightness", Value: 40.0},
-		{ID: "a", Capability: "on", Value: 1.0},
-		{ID: "c", Capability: "on", Value: true},
-		{ID: "a", Capability: "mode", Value: "dry"},
-		{ID: "missing", Capability: "on", Value: true},
+		set("a", "brightness", 40.0),
+		set("a", "on", 1.0),
+		set("c", "on", true),
+		set("a", "mode", "dry"),
+		set("missing", "on", true),
 	} {
 		if _, err := s.apply(cmd); err == nil {
 			t.Fatalf("applied %+v", cmd)
@@ -71,13 +71,33 @@ func TestAnAirConditionerHasAMode(t *testing.T) {
 	if got := s.reports[0].Capabilities; !reflect.DeepEqual(got, []string{"mode", "on"}) {
 		t.Fatalf("capabilities = %v", got)
 	}
-	got, err := s.apply(contract.SetCommand{ID: id, Capability: "mode", Value: "dry"})
+	got, err := s.apply(set(id, "mode", "dry"))
 	if err != nil || !reflect.DeepEqual(got, contract.State{"on": false, "mode": "dry"}) {
 		t.Fatalf("got %v, %v, want mode dry", got, err)
 	}
-	if _, err := s.apply(contract.SetCommand{ID: id, Capability: "mode", Value: true}); err == nil {
+	if _, err := s.apply(set(id, "mode", true)); err == nil {
 		t.Fatal("a bool set the mode")
 	}
+
+	both := contract.SetCommand{ID: id, Values: []contract.SetValue{
+		{Capability: "mode", Value: "cool"}, {Capability: "on", Value: true},
+	}}
+	if got, err := s.apply(both); err != nil || !reflect.DeepEqual(got, contract.State{"on": true, "mode": "cool"}) {
+		t.Fatalf("got %v, %v, want on in cool", got, err)
+	}
+	bad := contract.SetCommand{ID: id, Values: []contract.SetValue{
+		{Capability: "on", Value: false}, {Capability: "mode", Value: 1.0},
+	}}
+	if _, err := s.apply(bad); err == nil {
+		t.Fatal("a number set the mode")
+	}
+	if got := s.relays[id].state(); !reflect.DeepEqual(got, contract.State{"on": true, "mode": "cool"}) {
+		t.Fatalf("a set refused for its mode changed the relay to %v", got)
+	}
+}
+
+func set(id, capability string, v any) contract.SetCommand {
+	return contract.SetCommand{ID: id, Values: []contract.SetValue{{Capability: capability, Value: v}}}
 }
 
 func TestNewSwitchesDiscoversEveryRelayAndASpare(t *testing.T) {

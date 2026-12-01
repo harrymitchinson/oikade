@@ -48,7 +48,7 @@ Toshiba's cloud passes on each change to a unit as it happens, and the unit's ro
 
 ## Changing a unit
 
-`on`, `mode` and `setpoint` can be written, from your code or the Home app. A write returns once Toshiba's cloud has taken it, before the unit has changed: the unit's own report then shows what it did.
+`on`, `mode` and `setpoint` can be written, from your code or the Home app. A write returns once Toshiba's cloud has taken it, before the unit has changed: the unit's own report then shows what it did. A write of several, such as on in cool at 22 °C, is one command, so the unit never starts in its old mode, and one value it can't take refuses all of it.
 
 - **Writing `on` true** clears a unit's self-cleaning, which would keep it off, as the app does.
 - **Changing `mode`** turns off a feature the new mode doesn't allow, such as 8 °C heating when it starts cooling.

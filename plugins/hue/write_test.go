@@ -16,7 +16,7 @@ const (
 
 func (b *bench) set(id, capability string, value any) error {
 	b.t.Helper()
-	return b.handler.Set(b.t.Context(), nil, contract.SetCommand{ID: id, Capability: capability, Value: value})
+	return b.handler.Set(b.t.Context(), nil, contract.SetCommand{ID: id, Values: []contract.SetValue{{Capability: capability, Value: value}}})
 }
 
 func bodies(puts []put) []string {
@@ -40,6 +40,47 @@ func TestAWriteSendsTheChangeAndItsEventLands(t *testing.T) {
 	}
 	b.waitState(deskLamp, `{"brightness":42,"on":true}`)
 	want := []string{hallLightID + ` {"on":{"on":true}}`, deskLampID + ` {"dimming":{"brightness":42}}`}
+	if got := bodies(f.written()); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("wrote %q, want %q", got, want)
+	}
+}
+
+// A set of on and brightness is one light command, so the light comes on at its brightness.
+func TestASetOfSeveralIsOnePut(t *testing.T) {
+	f := newFakeBridge(t, bridgeOne)
+	b := start(t, f, options{})
+	b.waitOnline()
+	if err := b.set(deskLamp, contract.On, false); err != nil {
+		t.Fatal(err)
+	}
+	b.waitState(deskLamp, `{"brightness":100,"on":false}`)
+	both := contract.SetCommand{ID: deskLamp, Values: []contract.SetValue{
+		{Capability: contract.Brightness, Value: 40.0}, {Capability: contract.On, Value: true},
+	}}
+	if err := b.handler.Set(t.Context(), nil, both); err != nil {
+		t.Fatal(err)
+	}
+	b.waitState(deskLamp, `{"brightness":40,"on":true}`)
+	want := []string{deskLampID + ` {"on":{"on":false}}`, deskLampID + ` {"dimming":{"brightness":40},"on":{"on":true}}`}
+	if got := bodies(f.written()); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("wrote %q, want %q", got, want)
+	}
+}
+
+// A brightness written to a light that's off leaves it off: it's what the light comes on at.
+func TestABrightnessAloneDoesntTurnALightOn(t *testing.T) {
+	f := newFakeBridge(t, bridgeOne)
+	b := start(t, f, options{})
+	b.waitOnline()
+	if err := b.set(deskLamp, contract.On, false); err != nil {
+		t.Fatal(err)
+	}
+	b.waitState(deskLamp, `{"brightness":100,"on":false}`)
+	if err := b.set(deskLamp, contract.Brightness, 30.0); err != nil {
+		t.Fatal(err)
+	}
+	b.waitState(deskLamp, `{"brightness":30,"on":false}`)
+	want := []string{deskLampID + ` {"on":{"on":false}}`, deskLampID + ` {"dimming":{"brightness":30}}`}
 	if got := bodies(f.written()); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("wrote %q, want %q", got, want)
 	}
@@ -139,7 +180,8 @@ func TestAWriteTheBridgeDoesntAnswerEndsTheSession(t *testing.T) {
 	b.waitProblem("could not reach the Hue bridge " + bridgeOne + ": the bridge didn't answer a write")
 }
 
-func TestAReplacedWriteKeepsALightsOrder(t *testing.T) {
+// Writes waiting for one light go as one command, each capability at its newest value.
+func TestNewerWritesJoinTheOneWaiting(t *testing.T) {
 	f := newFakeBridge(t, bridgeOne)
 	slow := fast
 	slow.pace, slow.set = 300*time.Millisecond, 10*time.Millisecond
@@ -155,7 +197,7 @@ func TestAReplacedWriteKeepsALightsOrder(t *testing.T) {
 		}
 	}
 	b.waitState(deskLamp, `{"brightness":30,"on":false}`)
-	want := []string{deskLampID + ` {"dimming":{"brightness":10}}`, deskLampID + ` {"dimming":{"brightness":30}}`, deskLampID + ` {"on":{"on":false}}`}
+	want := []string{deskLampID + ` {"dimming":{"brightness":10}}`, deskLampID + ` {"dimming":{"brightness":30},"on":{"on":false}}`}
 	b.eventually("the writes", func() bool { return strings.Join(bodies(f.written()), "\n") == strings.Join(want, "\n") })
 }
 
@@ -199,6 +241,13 @@ func TestAWriteThePluginCantSendIsRefused(t *testing.T) {
 			t.Errorf("set %s %s %v: got %v, want %q", c.id, c.capability, c.value, err, c.want)
 		}
 	}
+	// One value it can't send refuses the whole set.
+	half := contract.SetCommand{ID: deskLamp, Values: []contract.SetValue{
+		{Capability: contract.Brightness, Value: 150.0}, {Capability: contract.On, Value: true},
+	}}
+	if err := b.handler.Set(t.Context(), nil, half); err == nil {
+		t.Error("a set with a brightness of 150 was taken")
+	}
 	if n := len(f.written()); n != 0 {
 		t.Errorf("wrote %d times", n)
 	}
@@ -215,7 +264,7 @@ func TestAWriteWaitingWhenTheSessionEndsIsDropped(t *testing.T) {
 	}
 	waiting := make(chan error, 1)
 	go func() {
-		waiting <- b.handler.Set(t.Context(), nil, contract.SetCommand{ID: deskLamp, Capability: contract.On, Value: false})
+		waiting <- b.handler.Set(t.Context(), nil, contract.SetCommand{ID: deskLamp, Values: []contract.SetValue{{Capability: contract.On, Value: false}}})
 	}()
 	b.eventually("the write waiting", func() bool {
 		b.handler.mu.Lock()

@@ -103,9 +103,10 @@ func discoveredAs(d contract.DeclaredDevice, id string, capabilities ...string) 
 //
 // One with .air-conditioner has a mode as well as an on, so the suite writes a name.
 //
-// Three break it, so the conformance suite's own tests can see it fail: one with .unstable-id
-// is discovered under a new ID each start, and one with .old-name reports a capability by a
-// name Oikade no longer knows, and one with .refused-setup makes every setup fail.
+// Four break it, so the conformance suite's own tests can see it fail: one with .unstable-id
+// is discovered under a new ID each start, one with .old-name reports a capability by a name
+// Oikade no longer knows, one with .refused-setup makes every setup fail, and one with .part-set
+// has a mode as well as an on, and applies only the first value of a set.
 func newSwitches(declared []contract.DeclaredDevice) *switches {
 	s := &switches{relays: map[string]*relay{}}
 	for _, d := range declared {
@@ -137,7 +138,7 @@ func newSwitches(declared []contract.DeclaredDevice) *switches {
 		case "old-name":
 			// An old name, which Oikade doesn't know.
 			r.values = contract.State{"switch.on": false}
-		case "air-conditioner":
+		case "air-conditioner", "part-set":
 			r.values[contract.Mode] = contract.ModeAuto
 		}
 		s.order = append(s.order, r)
@@ -199,7 +200,7 @@ func (s *switches) publishInitial(ctx context.Context, p *plugin.Plugin, r *rela
 	return p.SetState(ctx, r.id, r.state())
 }
 
-// Set switches a relay, or changes its mode, and reports its new state.
+// Set switches a relay, changes its mode, or both, and reports its new state.
 func (s *switches) Set(ctx context.Context, p *plugin.Plugin, cmd contract.SetCommand) error {
 	state, err := s.apply(cmd)
 	if err != nil {
@@ -208,22 +209,31 @@ func (s *switches) Set(ctx context.Context, p *plugin.Plugin, cmd contract.SetCo
 	return p.SetState(ctx, cmd.ID, state)
 }
 
+// apply checks the whole set before it changes anything, then applies it in order.
 func (s *switches) apply(cmd contract.SetCommand) (contract.State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var current any
 	r, ok := s.relays[cmd.ID]
-	if ok {
-		current, ok = r.values[cmd.Capability]
-	}
 	if !ok {
-		return nil, fmt.Errorf("no switch %s with %s", cmd.ID, cmd.Capability)
+		return nil, fmt.Errorf("no switch %s", cmd.ID)
 	}
-	// The plugin SDK has checked the value against the capability. This is the relay's own check.
-	if reflect.TypeOf(cmd.Value) != reflect.TypeOf(current) {
-		return nil, fmt.Errorf("%s must be a %T", cmd.Capability, current)
+	for _, v := range cmd.Values {
+		current, ok := r.values[v.Capability]
+		if !ok {
+			return nil, fmt.Errorf("switch %s has no %s", cmd.ID, v.Capability)
+		}
+		// The plugin SDK has checked the value against the capability. This is the relay's own check.
+		if reflect.TypeOf(v.Value) != reflect.TypeOf(current) {
+			return nil, fmt.Errorf("%s must be a %T", v.Capability, current)
+		}
 	}
-	r.values[cmd.Capability] = cmd.Value
+	values := cmd.Values
+	if fault(cmd.ID) == "part-set" {
+		values = values[:1]
+	}
+	for _, v := range values {
+		r.values[v.Capability] = v.Value
+	}
 	return r.state(), nil
 }
 

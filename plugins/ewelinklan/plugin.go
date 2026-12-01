@@ -547,9 +547,10 @@ func (b *bridge) reportsLocked() []contract.DeviceReport {
 // Set implements plugin.Handler. It returns once a fresh report shows the relay where it was asked
 // to go, and that report is what's published.
 func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetCommand) error {
-	on, ok := cmd.Value.(bool)
-	if cmd.Capability != contract.On || !ok {
-		return fmt.Errorf("device %s can't set %s", cmd.ID, cmd.Capability)
+	v, _ := cmd.Value(contract.On)
+	on, ok := v.(bool)
+	if len(cmd.Values) != 1 || !ok {
+		return fmt.Errorf("device %s sets only on, not %s", cmd.ID, strings.Join(cmd.Capabilities(), " and "))
 	}
 	b.mu.Lock()
 	d := b.devices[cmd.ID]

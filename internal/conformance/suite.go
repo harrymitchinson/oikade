@@ -178,6 +178,7 @@ func (s *Suite) Checks() []Check {
 		{"announces itself and every declared device", s.announces},
 		{"retains what it publishes and nothing on set", s.retains},
 		{"applies set commands and reports the result", s.appliesSet},
+		{"applies a set of several as one, or none of it", s.appliesSetsWhole},
 		{"runs its setup, twice", s.setsUp},
 		{"goes offline on SIGTERM", s.stops},
 		{"comes back after a restart", s.restarts},
@@ -351,7 +352,7 @@ func (s *Suite) appliesSet(t T) {
 			}
 			current, _ := s.sink.value(dev, c)
 			next := toggled(spec, current)
-			if err := s.inst.Set(s.ctx, dev, c, next); err != nil {
+			if err := s.inst.Set(s.ctx, dev, map[string]any{c: next}); err != nil {
 				t.Errorf("set %s on %s: %v", c, id, err)
 				continue
 			}
@@ -367,6 +368,112 @@ func (s *Suite) appliesSet(t T) {
 		t.Log("no found device announces a writable capability; set was not exercised")
 	}
 	s.noRejections(t)
+}
+
+// appliesSetsWhole sends each device with two or more writable capabilities a set of them all, and
+// then one with a bad value, which must change nothing.
+func (s *Suite) appliesSetsWhole(t T) {
+	var tried int
+	for id, dev := range s.devices {
+		if !usable(s.sink.info(dev)) {
+			continue
+		}
+		writable := map[string]capability.Spec{}
+		for _, c := range s.sink.info(dev).Capabilities {
+			if spec, _ := capability.Lookup(c); spec.Writable {
+				writable[c] = spec
+			}
+		}
+		if len(writable) < 2 {
+			continue
+		}
+		tried++
+		next := s.toggledAll(dev, writable)
+		if err := s.inst.Set(s.ctx, dev, next); err != nil {
+			t.Errorf("set %v on %s: %v", next, id, err)
+			continue
+		}
+		s.reportsAll(t, id, dev, next)
+
+		bad, invalid, ok := s.withInvalid(dev, writable)
+		if !ok {
+			continue
+		}
+		before := s.values(dev, slices.Collect(maps.Keys(writable)))
+		if err := s.inst.Set(s.ctx, dev, bad); err != nil {
+			t.Errorf("set %v on %s: %v", bad, id, err)
+			continue
+		}
+		// One more set behind it shows the plugin has had the bad one.
+		after := map[string]any{invalid: toggled(writable[invalid], before[invalid])}
+		if err := s.inst.Set(s.ctx, dev, after); err != nil {
+			t.Errorf("set %v on %s: %v", after, id, err)
+			continue
+		}
+		s.reportsAll(t, id, dev, after)
+		for c, was := range before {
+			if v, _ := s.sink.value(dev, c); c != invalid && v != was {
+				t.Errorf("%s on %s is %v after a set of %v; a set with a bad value must change nothing", c, id, v, bad)
+			}
+		}
+	}
+	if tried == 0 {
+		t.Log("no found device announces two writable capabilities; a set of several was not exercised")
+	}
+	s.noRejections(t)
+}
+
+// toggledAll is a different valid value for each writable capability.
+func (s *Suite) toggledAll(dev ident.ID, writable map[string]capability.Spec) map[string]any {
+	next := map[string]any{}
+	for c, spec := range writable {
+		current, _ := s.sink.value(dev, c)
+		next[c] = toggled(spec, current)
+	}
+	return next
+}
+
+// withInvalid is a set of every writable capability, one of them, invalid, out of its range or a
+// name it doesn't have. ok is false if none can be: a bool can't.
+func (s *Suite) withInvalid(dev ident.ID, writable map[string]capability.Spec) (set map[string]any, invalid string, ok bool) {
+	set = s.toggledAll(dev, writable)
+	for _, c := range slices.Sorted(maps.Keys(writable)) {
+		switch spec := writable[c]; spec.Kind {
+		case capability.KindName:
+			set[c] = "off"
+			return set, c, true
+		case capability.KindNumber:
+			set[c] = spec.Max + 1
+			return set, c, true
+		}
+	}
+	return nil, "", false
+}
+
+// reportsAll waits for a device to report every value of a set, for as long as the slowest settles.
+func (s *Suite) reportsAll(t T, id string, dev ident.ID, set map[string]any) {
+	t.Helper()
+	wait := s.wait
+	for c := range set {
+		wait = max(wait, capability.SettleOf(c))
+	}
+	s.eventuallyWithin(t, wait, fmt.Sprintf("%s to report %v", id, set), func() bool {
+		for c, want := range set {
+			if v, _ := s.sink.value(dev, c); v != want {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// values are a device's last reported values of capabilities.
+func (s *Suite) values(dev ident.ID, capabilities []string) map[string]any {
+	out := map[string]any{}
+	for _, c := range capabilities {
+		out[c], _ = s.sink.value(dev, c)
+	}
+	return out
 }
 
 // setsUp runs the plugin's setup, if it has one, as oikade setup would, and then again, as someone
