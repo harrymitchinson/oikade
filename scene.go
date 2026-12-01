@@ -295,6 +295,20 @@ func (w Write) target() string {
 	return ident.DeviceRef(w.device).String()
 }
 
+// typedTarget is a room's write's target, with the device types it's for, such as
+// room/living/OnOffLight+DimmableLight, for a look or a scene that writes the room's capability for
+// other types too.
+func typedTarget(w Write) string {
+	types := make([]string, len(w.types))
+	for i, t := range w.types {
+		types[i] = string(t)
+	}
+	if len(types) == 0 {
+		types = []string{"all"}
+	}
+	return w.target() + "/" + strings.Join(types, "+")
+}
+
 // named is how a mistake names what a write writes.
 func (w Write) named() string { return handle{w.device, w.capability, w.group}.named() }
 
@@ -471,6 +485,18 @@ func expand(section string, chain []*made, reached map[*made]bool, keys map[stri
 		inner[len(chain)-1-i] = c.name
 	}
 	var looks []*made
+	// A room's capability written for different device types is a write for each, named by its types.
+	var roomWrites []Write
+	split := map[[2]string]bool{}
+	for _, p := range m.parts {
+		if w, ok := p.(Write); ok && w.room != "" {
+			if slices.ContainsFunc(roomWrites, func(o Write) bool { return o.room == w.room && o.capability == w.capability }) {
+				split[[2]string{w.room, w.capability}] = true
+			}
+			roomWrites = append(roomWrites, w)
+		}
+	}
+	var written []Write
 	for _, p := range m.parts {
 		switch p := p.(type) {
 		case Write:
@@ -478,15 +504,22 @@ func expand(section string, chain []*made, reached map[*made]bool, keys map[stri
 				bad("%s: %w", m.ref(), err)
 				continue
 			}
+			target := p.target()
+			if split[[2]string{p.room, p.capability}] {
+				target = typedTarget(p)
+			}
 			u := sceneUse{
-				key:     control.SceneUseKey(inner, section, p.target(), p.capability),
+				key:     control.SceneUseKey(inner, section, target, p.capability),
 				section: section, chain: slices.Clone(chain), write: p,
 			}
-			if keys[u.key] {
+			if keys[u.key] || p.room != "" && slices.ContainsFunc(written, func(o Write) bool {
+				return o.room == p.room && o.capability == p.capability && typesMeet(o.types, p.types)
+			}) {
 				bad("%s writes %s twice, so the second can never win: take it out", m.ref(), p.named())
 				continue
 			}
 			keys[u.key] = true
+			written = append(written, p)
 			out = append(out, u)
 		case *Look:
 			if p == nil {
@@ -656,11 +689,7 @@ func lineUp(uses []sceneUse, decided []compiledDecision, l *SceneList) (listLine
 	var errs []error
 	h := declaredHome()
 	reaches, rooms, roomUses := h.reachedBy(uses)
-	for _, r := range reaches {
-		if err := ownedByList(r, decided, h.roomOf[r.device], h.typesOf[r.device]); err != nil {
-			errs = append(errs, err)
-		}
-	}
+	named := l.namedOnly(&reaches)
 	for _, rc := range rooms {
 		ru := roomUses[rc]
 		except, err := h.roomLines(rc, ru, decided, reaches)
@@ -671,14 +700,24 @@ func lineUp(uses []sceneUse, decided []compiledDecision, l *SceneList) (listLine
 			out.except[u.key] = except
 		}
 	}
+	reaches = slices.DeleteFunc(reaches, func(r *reach) bool {
+		if len(r.uses) > 0 {
+			return false
+		}
+		errs = append(errs, fmt.Errorf("home.Scenes: %s names %s, which nothing in the list writes: take it out",
+			named[r], ident.CapabilityRef(r.device, r.capability)))
+		return true
+	})
+	for _, r := range reaches {
+		if err := ownedByList(r, decided, h.roomOf[r.device], h.typesOf[r.device]); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if len(errs) > 0 {
 		return out, errors.Join(errs...)
 	}
-	settings := func(device, room string, capability string, us []sceneUse) (control.Entry, error) {
-		return l.entry(device, room, capability, h.roomOf[device], h.typesOf[device], us)
-	}
 	for _, r := range reaches {
-		e, err := settings(r.device, "", r.capability, r.uses)
+		e, err := l.entry(r.device, "", r.capability, h.roomOf[r.device], h.typesOf[r.device], r.uses)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", ident.CapabilityRef(r.device, r.capability), err))
 			continue
@@ -687,7 +726,7 @@ func lineUp(uses []sceneUse, decided []compiledDecision, l *SceneList) (listLine
 	}
 	for _, rc := range rooms {
 		for _, typed := range roomEntries(roomUses[rc]) {
-			e, err := settings("", rc.room, rc.capability, typed.uses)
+			e, err := l.entry("", rc.room, rc.capability, "", typed.types, typed.uses)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("room %s %s: %w", rc.room, rc.capability, err))
 				continue
@@ -698,6 +737,38 @@ func lineUp(uses []sceneUse, decided []compiledDecision, l *SceneList) (listLine
 	errs = append(errs, l.checkCalls(reaches, h.roomOf, h.typesOf))
 	out.warnings = undefaulted(uses, h.roomOf, h.typesOf)
 	return out, errors.Join(errs...)
+}
+
+// namedOnly adds to reaches the devices' capabilities that an override call or Limits names, a
+// device's or a group's, and no device or group write reaches, so that a room's write gives them
+// their own arbitration, with the call's. It returns the call that names each one it added.
+func (l *SceneList) namedOnly(reaches *[]*reach) map[*reach]string {
+	added := map[*reach]string{}
+	name := func(h handle, what string) {
+		members := []string{h.device}
+		switch {
+		case h.g != nil && h.g.room != "":
+			return
+		case h.g != nil:
+			members = h.g.has(h.capability)
+		}
+		for _, dev := range members {
+			if !slices.ContainsFunc(*reaches, func(r *reach) bool { return r.device == dev && r.capability == h.capability }) {
+				r := &reach{device: dev, capability: h.capability}
+				*reaches = append(*reaches, r)
+				added[r] = what
+			}
+		}
+	}
+	for _, o := range l.overrides {
+		for _, h := range o.only {
+			name(h, o.what)
+		}
+	}
+	for _, lim := range l.limits {
+		name(lim.h, "Limits")
+	}
+	return added
 }
 
 // declaredSet are the devices the code declares, with each one's types and room.
@@ -797,6 +868,12 @@ func (h declaredSet) roomLines(rc roomCap, ru []sceneUse, decided []compiledDeci
 		}
 	}
 	return except, err
+}
+
+// typesCover says the device type limit outer takes in every device inner does.
+func typesCover(outer, inner []devicetype.Type) bool {
+	return len(outer) == 0 ||
+		len(inner) > 0 && !slices.ContainsFunc(inner, func(t devicetype.Type) bool { return !slices.Contains(outer, t) })
 }
 
 // typesMeet says two device type limits share a device type, or one of them has none.
@@ -914,7 +991,8 @@ func (l *SceneList) entry(device, room, capability, deviceRoom string, types []d
 }
 
 // covers says whether h names a device's capability, or a room's: the device's own, a group's it's a
-// member of, or its room's of its types, or the room's own.
+// member of, or its room's of its types, or the room's own of types, which are a room's entry's or
+// write's.
 func (h handle) covers(device, room, capability, deviceRoom string, types []devicetype.Type) bool {
 	switch {
 	case h.capability != capability:
@@ -922,7 +1000,7 @@ func (h handle) covers(device, room, capability, deviceRoom string, types []devi
 	case h.g == nil:
 		return device != "" && h.device == device
 	case h.g.room != "" && room != "":
-		return h.g.room == room
+		return h.g.room == room && typesCover(h.g.types, types)
 	case h.g.room != "":
 		return h.g.room == deviceRoom && devicetype.Any(types, h.g.types)
 	}
@@ -1011,9 +1089,13 @@ func undefaulted(uses []sceneUse, roomOf map[string]string, typesOf map[string][
 			defaults = append(defaults, handle{w.device, w.capability, w.group})
 		}
 	}
-	covered := func(device, room, capability string) bool {
+	covered := func(device, room, capability string, roomTypes []devicetype.Type) bool {
+		types := typesOf[device]
+		if room != "" {
+			types = roomTypes
+		}
 		return slices.ContainsFunc(defaults, func(h handle) bool {
-			return h.covers(device, room, capability, roomOf[device], typesOf[device])
+			return h.covers(device, room, capability, roomOf[device], types)
 		})
 	}
 	var order []string
@@ -1026,17 +1108,17 @@ func undefaulted(uses []sceneUse, roomOf map[string]string, typesOf map[string][
 		var ref string
 		switch {
 		case w.room != "":
-			if covered("", w.room, w.capability) {
+			if covered("", w.room, w.capability, w.types) {
 				continue
 			}
 			ref = ident.NewRef(ident.Room, w.room, w.capability).String()
 		case w.group != nil:
-			if !slices.ContainsFunc(w.devices, func(d string) bool { return !covered(d, "", w.capability) }) {
+			if !slices.ContainsFunc(w.devices, func(d string) bool { return !covered(d, "", w.capability, nil) }) {
 				continue
 			}
 			ref = ident.NewRef(ident.Group, w.group.name, w.capability).String()
 		default:
-			if covered(w.device, "", w.capability) {
+			if covered(w.device, "", w.capability, nil) {
 				continue
 			}
 			ref = ident.CapabilityRef(w.device, w.capability).String()

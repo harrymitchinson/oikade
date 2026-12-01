@@ -53,6 +53,12 @@ func TestErrorsReadAsSentences(t *testing.T) {
 		},
 		{[]string{"resume", ac + "/on"}, "Error: " + ac + "/on isn't a rule's ref: oikade resume takes", 2},
 		{
+			[]string{"pause", "scene/warm-living/in/film/rank/room/living/on"},
+			"Error: scene/warm-living/in/film/rank/room/living/on is one of scene/warm-living's writes: oikade pause " +
+				"takes the look or the scene\n",
+			2,
+		},
+		{
 			[]string{"pause", "case/Toshibaac/5f1c0c2e/on/night"},
 			`Error: "case/Toshibaac/5f1c0c2e/on/night" isn't a ref: "Toshibaac" isn't a plugin name`,
 			2,

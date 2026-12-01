@@ -220,9 +220,7 @@ func (p *pauses) apply(ctx context.Context, c pauseChange) {
 	var rules []*engine.Compiled
 	if was != c.paused {
 		for name, r := range p.rules {
-			chain, _ := control.SceneUse(name)
-			if name == c.rule || slices.Contains(chain, strings.TrimPrefix(c.rule, string(ident.Scene)+"/")) &&
-				(c.paused || !p.pausedLocked(name)) {
+			if name == c.rule || inScene(c.rule, name) && (c.paused || !p.pausedLocked(name)) {
 				rules = append(rules, r)
 			}
 		}
@@ -231,6 +229,13 @@ func (p *pauses) apply(ctx context.Context, c pauseChange) {
 	for _, r := range rules {
 		p.applyTo(ctx, r, c)
 	}
+}
+
+// inScene says the rule name is a write in the look or scene whose key is rule, wherever it's used.
+func inScene(rule, name string) bool {
+	scene, ok := strings.CutPrefix(rule, string(ident.Scene)+"/")
+	chain, _ := control.SceneUse(name)
+	return ok && slices.Contains(chain, scene)
 }
 
 func (p *pauses) applyTo(ctx context.Context, r *engine.Compiled, c pauseChange) {

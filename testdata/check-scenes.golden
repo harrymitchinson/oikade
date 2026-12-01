@@ -20,6 +20,15 @@ Error: home.Scenes: device/hall-radiator/setpoint is in two override calls: name
 # a capability a decision has too
 Error: device/hall-radiator/setpoint is set by scene/night and by room hall's decision: move room hall's decision into home.Scenes, with its cases as scenes and its Default as a look at the end
 
+# a room written twice for one kind
+Error: scene/night writes room hall on twice, so the second can never win: take it out
+
+# a call that names what nothing in the list writes
+Error: home.Scenes: Limits names device/hall-lamp/on, which nothing in the list writes: take it out
+
+# a room's kinds that Default doesn't set
+Warning: room/hall/on is set only by scene/night, so once it stops nothing sets it, and it stays as it was left: a look in home.Scenes' Default is what it is then
+
 # what only Rank sets
 Warning: device/hall-lamp/on is set only by scene/night, so once it stops nothing sets it, and it stays as it was left: a look in home.Scenes' Default is what it is then
 

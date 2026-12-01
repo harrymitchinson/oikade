@@ -6,6 +6,7 @@ import (
 
 	"oikade.dev/internal/capability"
 	"oikade.dev/internal/cli"
+	"oikade.dev/internal/control"
 	"oikade.dev/internal/ident"
 )
 
@@ -113,6 +114,11 @@ func capabilityOf(arg string) (device, name string, err error) {
 // ruleOf checks that an argument is a rule's ref, a case's or a flow's, as command takes one, and not
 // another kind's, such as matter. A bare word goes to the host, which can say whose rule's name it is.
 func ruleOf(command, arg string) error {
+	if chain, ok := control.SceneUse(arg); ok {
+		scene := ident.NewRef(ident.Scene, chain[0])
+		return cli.UsageErrorf("%s is one of %s's writes: oikade %s takes the look or the scene", arg, scene, command).
+			WithHint("oikade %s %s, everywhere it's used", command, scene)
+	}
 	k, _, err := ident.ParseRef(arg)
 	switch {
 	case err == nil && (k == ident.Case || k == ident.Flow || k == ident.Scene):

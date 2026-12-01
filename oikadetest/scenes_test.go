@@ -408,3 +408,17 @@ func TestALatchedSceneAppliesUntilItsConditionOrARelease(t *testing.T) {
 	h.Set(LivingTV.On, true)
 	h.ExpectValue(ChambreAC.On, true)
 }
+
+// A room's write in the list skips a device a group's decision sets: the lamp keeps its group's
+// brightness while the film dims the rest of the living room.
+func TestARoomsWriteSkipsADeviceAGroupDecides(t *testing.T) {
+	home := oikade.NewHome(oikade.Options{})
+	lamps := home.Group("reading-lamps", LivingLamp)
+	home.Decide(lamps.Brightness).Default(70)
+	living := home.Room(Living, oikade.Lights)
+	home.Scenes().Rank(home.Scene("film", LivingTV.On).Set(living.Brightness.To(15)))
+	h := oikadetest.New(t, home, oikadetest.Options{Start: at("21:00"), Devices: filmDevices()})
+	h.Set(LivingTV.On, true)
+	h.ExpectValue(LivingSpot.Brightness, 15.0)
+	h.ExpectValue(LivingLamp.Brightness, 70.0)
+}

@@ -182,8 +182,9 @@ func (s *apiServer) rulesStatus(rules []wire.RuleInfo, paused []string) []api.Ru
 func (s *apiServer) scenesStatus(rules []wire.RuleInfo, paused []string) []api.Scene {
 	s.srv.mu.Lock()
 	var said map[string]signalSaid
+	var stopped map[string]string
 	if sess := s.srv.session; sess != nil {
-		said = maps.Clone(sess.said)
+		said, stopped = maps.Clone(sess.said), maps.Clone(sess.stopped)
 	}
 	s.srv.mu.Unlock()
 	out := []api.Scene{}
@@ -191,8 +192,15 @@ func (s *apiServer) scenesStatus(rules []wire.RuleInfo, paused []string) []api.S
 		if r.Kind != wire.KindScene {
 			continue
 		}
+		var why []string
+		for _, w := range rules {
+			if w.Kind == wire.KindWrite && slices.Contains(w.Scenes, r.Name) && stopped[w.Name] != "" {
+				why = append(why, control.RuleRef(w.Name).String()+": "+stopped[w.Name])
+			}
+		}
 		sc := api.Scene{
 			Signal: s.signalStatus(r.Name, said[r.Name]), Paused: slices.Contains(paused, r.Name), Safety: r.Safety,
+			Stopped: why,
 		}
 		if saved, ok := s.srv.signals.Get(key(r.Name)); ok {
 			sc.Latched = saved.Latched
@@ -523,6 +531,15 @@ func (s *apiServer) pause(ctx context.Context, req api.Request) api.Response {
 	i := slices.IndexFunc(rules, func(r wire.RuleInfo) bool { return r.Name == rule })
 	uses, in := usesOf(rules, rule)
 	held := s.srv.engine.RuleClaims()
+	// With no rules to say, as in an emergency with no process, the claims held say which writes are
+	// the scene's.
+	if scene, ok := strings.CutPrefix(rule, string(ident.Scene)+"/"); ok {
+		for _, key := range slices.Sorted(maps.Keys(held)) {
+			if chain, ok := control.SceneUse(key); ok && slices.Contains(chain, scene) && !slices.Contains(uses, key) {
+				uses = append(uses, key)
+			}
+		}
+	}
 	safety := func(r string) bool { return held[r] == control.Safety }
 	switch {
 	case known && i < 0:

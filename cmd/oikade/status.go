@@ -585,6 +585,9 @@ func printScene(out *cli.Printer, st *api.Status, ref string, now time.Time) boo
 	if len(s.In) > 0 {
 		out.Println("It's in " + andList(s.In) + ".")
 	}
+	for _, why := range s.Stopped {
+		out.Println("Stopped " + why)
+	}
 	return true
 }
 
@@ -600,7 +603,7 @@ func sceneLine(s api.Scene, now time.Time) string {
 	for _, said := range []struct {
 		yes  bool
 		what string
-	}{{s.Safety, "Safety"}, {s.Paused, "paused"}, {s.Latched, "latched"}} {
+	}{{s.Safety, "Safety"}, {s.Paused, "paused"}, {s.Latched, "latched"}, {len(s.Stopped) > 0, "stopped"}} {
 		if said.yes {
 			line += "  " + said.what
 		}

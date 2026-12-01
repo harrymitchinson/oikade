@@ -12,7 +12,7 @@ warm := home.Look("warm-living").Set(living.On.To(true), living.Brightness.To(40
 `home.Look` takes a name, and its `Set` takes writes and other looks: a device's, a [group's or a room's](automations.md#groups-and-rooms). A look does nothing on its own: it's used in scenes and in the list's `Default`.
 
 - **A room's write reaches each device in the room that has the capability,** of the kinds `home.Room` names, with one set to each device.
-- **The first part that writes a capability wins,** so to tweak a look, write the tweak before it.
+- **The first part that writes a capability wins,** so to tweak a look, write the tweak before it. A room's lights and its plugs are different writes, so a look can turn off one and on the other.
 
 ## Scenes
 
@@ -100,7 +100,7 @@ A room's decision can't give way to the list, as the list may set its devices on
 
 - A look or a scene inside itself, directly or through others.
 - A look or a scene that writes nothing, and a scene the list doesn't reach.
-- Two looks or scenes with one name, `home.Scenes` called twice, and a capability in two override calls or two `Limits`.
+- Two looks or scenes with one name, `home.Scenes` called twice, a capability in two override calls or two `Limits`, and a call that names a capability nothing in the list writes.
 - A write twice in one look or scene, a read-only capability, and a group's write to a capability no member has.
 
 ## Pausing a scene
@@ -114,7 +114,7 @@ Paused scene/lock-up, in scene/away and scene/night, and ended its claims on har
 
 `oikade resume scene/lock-up` starts it again. A scene in `Safety` needs `--allow-safety`, as a [safety line](automations.md#safety-lines) does.
 
-`oikade status` lists each look and scene, whether it applies and whether it's paused, and `oikade status scene/NAME` says why and which scenes it's in. A value a scene set says where it's from:
+`oikade status` lists each look and scene, whether it applies and whether it's paused, and `oikade status scene/NAME` says why, which scenes it's in, and any of its writes that stopped, such as a room's write when no device there has reported the capability. A value a scene set says where it's from:
 
 ```console
 CAPABILITY  VALUE  WHY

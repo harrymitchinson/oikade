@@ -458,6 +458,9 @@ type Scene struct {
 	Safety bool `json:"safety,omitempty"`
 	// In are the scenes it's in, by ref.
 	In []string `json:"in,omitempty"`
+	// Stopped are its writes your automations can't work out, each as its ref and why, such as
+	// "scene/film/rank/room/living/brightness: no device in room living has brightness".
+	Stopped []string `json:"stopped,omitempty"`
 }
 
 // Plugin is a plugin the host knows of: one the running version imports, one that's running, or one

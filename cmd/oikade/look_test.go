@@ -166,7 +166,8 @@ func aStatus(now time.Time) *api.Status {
 			},
 			{
 				Name: "scene/warm-living", Ref: "scene/warm-living", Value: &on, Since: &gone,
-				In: []string{"scene/evening", "scene/film"},
+				In:      []string{"scene/evening", "scene/film"},
+				Stopped: []string{"scene/warm-living/in/evening/rank/room/hall/on: no device in room hall has reported on"},
 			},
 			{Name: "scene/lock-up", Ref: "scene/lock-up", Value: &off, Since: &gone, Paused: true},
 		},

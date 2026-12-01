@@ -108,9 +108,12 @@ func (e *Engine) initSignals() {
 	}
 }
 
-// releaseSignal ends a latched signal's latch at its next look, and reports whether there's a signal
-// of that name. Call with e.mu held.
+// releaseSignal ends a scene's latch at its next look, and reports whether there's a scene of that
+// name. A plain signal has no latch, so its name isn't one a release takes. Call with e.mu held.
 func (e *Engine) releaseSignal(name string) bool {
+	if !strings.HasPrefix(name, string(ident.Scene)+"/") {
+		return false
+	}
 	i := slices.IndexFunc(e.signals.list, func(s *signalState) bool { return s.Name == name })
 	if i < 0 {
 		return false

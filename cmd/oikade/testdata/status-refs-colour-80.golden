@@ -46,8 +46,9 @@ brightness  15%    from scene/film
 
 [2mNo events of hardware/hue/0x2 in the host's event log.[0m
 
-scene/warm-living  applies since 12:25
+scene/warm-living  applies since 12:25  stopped
 It's in scene/evening and scene/film.
+Stopped scene/warm-living/in/evening/rank/room/hall/on: no device in room hall has reported on
 
 [2mNo events of scene/warm-living in the host's event log.[0m
 
