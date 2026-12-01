@@ -328,11 +328,11 @@ func declareByHardware(h *oikade.Home) {
 		h.Decide(light.On).Case("someone-in", true, cuisine.Occupied.Any()).Default(false)
 	case "film":
 		living := oikade.Room("living")
-		oikade.Device[oikade.DimmableLight](sim("living-lamp"), living)
+		lamp := oikade.Device[oikade.DimmableLight](sim("living-lamp"), living)
 		tv := oikade.Device[oikade.OnOffPlugInUnit](sim("living-tv"), living)
 		lights := h.Room(living, oikade.Lights)
 		warm := h.Look("warm-living").Set(lights.On.To(true), lights.Brightness.To(40))
-		film := h.Scene("film", tv.On).Set(lights.Brightness.To(15), warm)
+		film := h.Scene("film", tv.On).Set(lamp.Brightness.To(15), warm)
 		h.Scenes().Rank(film).Default(h.Look("living-off").Set(lights.On.To(false)))
 	}
 }

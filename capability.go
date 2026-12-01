@@ -131,7 +131,7 @@ func (h handle) changes() []engine.Change {
 
 // set is a write of v to the device, the group's members that have the capability, or the room's.
 func (h handle) set(v any) Write {
-	s := Write{device: h.device, capability: h.capability, value: raw(v)}
+	s := Write{device: h.device, capability: h.capability, value: raw(v), at: calledFrom(2)}
 	if g := h.g; g != nil {
 		s.device, s.group = "", g
 		if g.room != "" {
