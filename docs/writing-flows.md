@@ -85,7 +85,8 @@ r.Set(ReadingLamp.On.To(true), ReadingLamp.Brightness.To(40), Heater.On.To(true)
 ```
 
 - **Each device gets its part as one message.**
-- **All of it is checked before anything's written.** A part that's refused, such as a claim on a decision with no `Flows` line for the flow, refuses the whole step, and so does a group's part that a member refuses. A room's members are read as it's written, so one [left out](automations.md#triggers-and-writes) then doesn't stop the rest.
+- **A look is a claim of its writes:** `r.Set(party.For(2 * time.Hour))` claims each of them, ranked where the [scene list](scenes.md#looks-in-flows) names the flow.
+- **All of it is checked before anything's written.** A part that's refused, such as a claim on a decision with no `Flows` line for the flow, or on a capability the scene list writes and doesn't name the flow for, refuses the whole step, and so does a group's part that a member refuses. A room's members are read as it's written, so one [left out](automations.md#triggers-and-writes) then doesn't stop the rest.
 - **Where two parts write one capability, the first wins.**
 - **The claims are made together.** Each `For` starts at the same moment, and after a crash the step replays with the claims it made.
 
@@ -112,11 +113,11 @@ A flow that's more than 10 minutes late gives up and logs it, rather than turn t
 
 - **A run is late** if it wakes past the end of a wait, or comes back from a crash that long after its last step.
 - **A time in `At` that passed** while no process was running still fires when one starts, within `Late`. After that it's skipped, logged and counted as `missed`. Only the latest missed time counts.
-- **A flow a decision ranks above its override line** never gives up and always fires, however late, so a leak response still acts. Its `Set`s there are Safety claims, and pausing it needs `--allow-safety`. See [Claims from flows](automations.md#claims-from-flows).
+- **A flow a decision ranks above its override line, or the scene list in `Safety`,** never gives up and always fires, however late, so a leak response still acts. Its `Set`s there are Safety claims, and pausing it needs `--allow-safety`. See [Claims from flows](automations.md#claims-from-flows).
 
 ## Changing a flow
 
-A deploy or a restart replays a waiting flow against the code that's there now. Each step is compared with its record, including its arguments, and a run that no longer matches is dropped and logged. The next trigger starts it fresh.
+A deploy or a restart replays a waiting flow against the code that's there now. Each step is compared with its record, including its arguments and the writes of a look it set, and a run that no longer matches is dropped and logged. The next trigger starts it fresh.
 
 Only steps up to where the run had got to can be compared. A change after that point just takes effect, and the run carries on with the new code.
 

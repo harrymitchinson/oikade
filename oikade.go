@@ -20,7 +20,6 @@
 package oikade
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -457,8 +456,8 @@ type FlowRun struct {
 	run *flow.Run
 	// name is the flow's, which a decision may rank on its own.
 	name string
-	// decided are the home's decisions, which say where a Set's claims rank.
-	decided []compiledDecision
+	// owners are the home's decisions and scene list, which say where a Set's claims rank.
+	owners owners
 	// failed are the steps that failed, which make the run fail when it ends.
 	failed []error
 	// options are the home's, which a condition is checked against when the flow uses it.
@@ -527,7 +526,8 @@ func (r *FlowRun) WaitFor(c Condition, timeout time.Duration) bool {
 // never toggle one.
 //
 // All of it is checked before anything is written or claimed, and a part that's refused, as one on a
-// decision with no Flows line for this flow, refuses the step. Where two parts write one capability,
+// decision with no Flows line for this flow, or on a capability the scene list writes and doesn't
+// rank this flow for, refuses the step. Where two parts write one capability,
 // the first wins. Every For starts at once. A step that fails, refused or on a device that doesn't
 // answer, is logged, and the run carries on and ends as failed.
 //
@@ -555,32 +555,53 @@ func (r *FlowRun) sets(parts []flowPart) (engine.Sets, error) {
 			continue
 		}
 		c := p.claim()
-		w := c.write
-		targets := []Write{w}
-		if w.group != nil && w.group.room == "" {
-			if len(w.devices) == 0 {
-				errs = append(errs, fmt.Errorf("no member of %s has %s", w.group.what(), w.capability))
-			}
-			targets = targets[:0]
-			for _, dev := range w.devices {
-				one := w
-				one.device, one.devices, one.group = dev, nil, nil
-				targets = append(targets, one)
-			}
+		if len(c.writes) == 0 {
+			errs = append(errs, errors.New("a part writes nothing"))
 		}
-		for _, t := range targets {
-			at := cmp.Or(t.device, t.room)
-			if err := needsFlowsLine(r.decided, r.name, at, t.capability); err != nil {
+		for _, t := range c.targets() {
+			if t.err != nil {
+				errs = append(errs, t.err)
+				continue
+			}
+			priority, err := r.owners.rank(r.name, t.Write)
+			if err != nil {
 				errs = append(errs, err)
 				continue
 			}
 			sets = append(sets, engine.Set{
 				Device: t.device, Room: t.room, DeviceTypes: t.types, Capability: t.capability, Value: t.value,
-				For: c.claimFor, Until: c.until, Priority: claimPriority(r.decided, r.name, at, t.capability),
+				For: c.claimFor, Until: c.until, Priority: priority,
 			})
 		}
 	}
 	return sets, errors.Join(errs...)
+}
+
+// target is a write to one device or room that a claim's writes reach, or why one reaches none.
+type target struct {
+	Write
+	err error
+}
+
+// targets are the devices and rooms the claim's writes reach, in order: a group's write reaches each
+// member with the capability.
+func (c Claim) targets() []target {
+	var out []target
+	for _, w := range c.writes {
+		if w.group == nil || w.group.room != "" {
+			out = append(out, target{Write: w})
+			continue
+		}
+		if len(w.devices) == 0 {
+			out = append(out, target{err: fmt.Errorf("no member of %s has %s", w.group.what(), w.capability)})
+		}
+		for _, dev := range w.devices {
+			one := w
+			one.device, one.devices, one.group = dev, nil, nil
+			out = append(out, target{Write: one})
+		}
+	}
+	return out
 }
 
 // Release ends a rule's claims, and its latch if it's a case: "<device's key> <capability> <case>"
@@ -661,12 +682,13 @@ func (w Write) UntilReleased() Claim { return w.claim().UntilReleased() }
 // UntilNext is a claim that ends when the value without it next changes.
 func (w Write) UntilNext() Claim { return w.claim().UntilNext() }
 
-func (w Write) claim() Claim { return Claim{write: w} }
+func (w Write) claim() Claim { return Claim{writes: []Write{w}} }
 
-// Claim is a Write held until its For, UntilReleased or UntilNext ends it, which a flow's Set makes
-// on a capability a decision decides, ranked where the decision's Flows line puts the flow.
+// Claim is a Write, or a look's writes, held until its For, UntilReleased or UntilNext ends it, which
+// a flow's Set makes on a capability a decision or the scene list sets, ranked where the decision's
+// Flows line or the list puts the flow.
 type Claim struct {
-	write    Write
+	writes   []Write
 	claimFor time.Duration
 	until    engine.Until
 }
@@ -696,7 +718,8 @@ func (c Claim) endUntil(u engine.Until) Claim {
 	return c
 }
 
-// flowPart is a Write or a Claim, which a flow's Set takes.
+// flowPart is a Write or a Claim, which a flow's Set takes. A look is one only as a Claim, through its
+// For, UntilReleased or UntilNext.
 type flowPart interface {
 	claim() Claim
 }
@@ -907,7 +930,7 @@ func (h *Home) compile() ([]*engine.Compiled, map[string]*flow.Flow, error) {
 				errs = append(errs, err)
 			}
 		}
-		f := r.toFlow(name(r.name), h.options, decided)
+		f := r.toFlow(name(r.name), h.options, owners{decided, scenes.owned})
 		flows[r.name] = f
 		c, err := engine.NewFlow(f.Key, r.toEngine(f))
 		add(r.name, c, errors.Join(err, r.once.err(), nilChange(r.on), h.checkSignalChanges(r.on),
@@ -973,7 +996,9 @@ func (h *Home) manifest() wire.Manifest {
 	m.Rules = append(m.Rules, scenes.rules...)
 	m.Warnings = append(m.Warnings, scenes.warnings...)
 	for _, r := range h.flows {
-		m.Rules = append(m.Rules, wire.RuleInfo{Name: r.name, Kind: wire.KindFlow, Safety: flowSafety(decided, r.name)})
+		m.Rules = append(m.Rules, wire.RuleInfo{
+			Name: r.name, Kind: wire.KindFlow, Safety: owners{decided, scenes.owned}.safety(r.name),
+		})
 	}
 	for _, s := range h.signals {
 		m.Signals = append(m.Signals, s.name)
@@ -1034,13 +1059,13 @@ func nilChange(on []Change) error {
 	return errors.Join(errs...)
 }
 
-// toFlow is the flow as the runner takes it. A flow that a decision ranks above its override line
-// makes Safety claims, so it acts however late it is.
-func (r *Flow) toFlow(key ident.ID, o Options, decided []compiledDecision) *flow.Flow {
-	f := &flow.Flow{Key: key, Late: r.late, Safety: flowSafety(decided, r.name)}
+// toFlow is the flow as the runner takes it. A flow that a decision ranks above its override line, or
+// the scene list in Safety, makes Safety claims, so it acts however late it is.
+func (r *Flow) toFlow(key ident.ID, o Options, own owners) *flow.Flow {
+	f := &flow.Flow{Key: key, Late: r.late, Safety: own.safety(r.name)}
 	if r.run != nil {
 		f.Body = func(run *flow.Run) (err error) {
-			fr := &FlowRun{run: run, name: r.name, decided: decided, options: o}
+			fr := &FlowRun{run: run, name: r.name, owners: own, options: o}
 			defer func() {
 				if p := recover(); p != nil {
 					if _, ok := p.(failure); !ok {

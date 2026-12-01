@@ -58,6 +58,10 @@ func TestCheckOfScenes(t *testing.T) {
 			away := h.Scene("away", Not(lamp.On)).Set(dark)
 			h.Scenes().Rank(h.Scene("holiday", Daily("00:00", "23:59")).Set(away))
 		}},
+		{"a flow twice in the list", func(h *Home) {
+			party := h.Flow("party-time", func(*FlowRun) {}).When(lamp.On.Becomes(true))
+			h.Scenes().Safety(party).Rank(party, h.Scene("evening", nightTime).Set(lamp.On.To(true)))
+		}},
 		{"a look and a scene that write nothing", func(h *Home) {
 			h.Scenes().Rank(h.Scene("night", nightTime)).Default(h.Look("bare"))
 		}},

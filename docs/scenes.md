@@ -68,8 +68,8 @@ A home has one list, and it says which scene wins, for each capability of each d
 
 | Section | |
 |---|---|
-| `Safety(…)` | Looks and scenes a tap in the Home app, a wall switch or `oikade set` can't beat. |
-| `Rank(…)` | Looks and scenes a tap beats, for the capability it changes. |
+| `Safety(…)` | Looks, scenes and [flows](#looks-in-flows) a tap in the Home app, a wall switch or `oikade set` can't beat. |
+| `Rank(…)` | Looks, scenes and flows a tap beats, for the capability it changes. |
 | `Default(…)` | Looks, for what applies when nothing above does. |
 
 - **The first that applies wins,** for each capability, and one that doesn't write it is skipped for it. Within a section, the order is the order of the arguments, and a second call adds to the end. The order of the calls doesn't matter.
@@ -104,6 +104,26 @@ A capability that nothing in the list applies to has no winner: nothing writes i
 Warning: hardware/overkiz/io-0000001/position is set only by scene/film, so once it stops nothing sets it, and it stays as it was left: a look in home.Scenes' Default is what it is then
 ```
 
+## Looks in flows
+
+```go
+party := home.Look("party").Set(living.Brightness.To(100), LivingShutter.Position.To(100))
+partyTime := home.Flow("party-time", func(r *oikade.FlowRun) {
+	r.Set(party.For(2 * time.Hour))
+}).At(oikade.Clock("20:00"))
+
+home.Scenes().
+	OverrideFor(time.Hour).
+	Rank(partyTime, film, evening).
+	Default(livingOff)
+```
+
+A look's `For`, `UntilNext` and `UntilReleased` claim its writes in a flow's [`Set`](writing-flows.md#setting-several-at-once), and the list ranks the flow where it names it, on each capability the list writes. At 20:00 the living room's lights go to 100 and the shutter closes, and they stay so if the TV goes on, as the flow is above `film`. At 22:00 the claims end together, so each lamp gets the film's look or the evening's in one set.
+
+- **A flow in `Safety` beats a tap,** as a leak flow that shuts the mains valve should. Its claims there are Safety claims, and it [acts however late it is](writing-flows.md#running-late).
+- **A flow the list doesn't name can't set what the list writes.** Its step is refused, and the run fails. On anything else, its `Set` is as it would be with no list.
+- **A step's record is the writes it claimed,** so editing the look drops a run that set it and is waiting, at the next deploy or restart, as [editing the flow](writing-flows.md#changing-a-flow) does.
+
 ## Who sets a capability
 
 Each device's capability is set by the list or by decisions:
@@ -113,6 +133,7 @@ Each device's capability is set by the list or by decisions:
 | several places in the list | The first that applies. |
 | the list, and a decision: the device's own, a group's or its room's | Refused by `oikade check`. |
 | a room's write in the list, and the device's own or a group's decision | The decision: the room's write skips the device. |
+| the list, and a flow's claim | The flow, where the list names it. A flow it doesn't name fails its run. |
 
 A room's decision can't give way to the list, as the list may set its devices only some of the time. Move it into the list instead: its cases as scenes, in `Rank`, and its `Default` as a look in the list's `Default`. `oikade check`'s refusal says so.
 
@@ -120,7 +141,7 @@ A room's decision can't give way to the list, as the list may set its devices on
 
 - A look or a scene inside itself, directly or through others, and a scene with `LatchUntil` inside another.
 - A look or a scene that writes nothing, and a scene the list doesn't reach.
-- Two looks or scenes with one name, `home.Scenes` called twice, a capability in two override calls or two `Limits`, and a call that names a capability nothing in the list writes.
+- Two looks or scenes with one name, `home.Scenes` called twice, a flow named twice in the list, a capability in two override calls or two `Limits`, and a call that names a capability nothing in the list writes.
 - A write twice in one look or scene, a read-only capability, and a group's write to a capability no member has.
 
 ## Pausing a scene
