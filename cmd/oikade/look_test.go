@@ -160,15 +160,15 @@ func aStatus(now time.Time) *api.Status {
 			{Name: "upstairs", Ref: "signal/upstairs", Value: &off, Since: &since},
 		},
 		Scenes: []api.Scene{
-			{Signal: api.Signal{
+			{
 				Name: "scene/film", Ref: "scene/film", Value: &on, Since: &since,
 				Why: "its conditions are true: device/hue/0x7/on is true",
-			}},
-			{
-				Signal: api.Signal{Name: "scene/warm-living", Ref: "scene/warm-living", Value: &on, Since: &gone},
-				In:     []string{"scene/evening", "scene/film"},
 			},
-			{Signal: api.Signal{Name: "scene/lock-up", Ref: "scene/lock-up", Value: &off, Since: &gone}, Paused: true},
+			{
+				Name: "scene/warm-living", Ref: "scene/warm-living", Value: &on, Since: &gone,
+				In: []string{"scene/evening", "scene/film"},
+			},
+			{Name: "scene/lock-up", Ref: "scene/lock-up", Value: &off, Since: &gone, Paused: true},
 		},
 		Plugins: []api.Plugin{
 			{Name: "ewelink-lan", Ref: "plugin/ewelink-lan", Devices: []string{"ewelink-lan/1000ddeeff"}},

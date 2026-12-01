@@ -56,11 +56,12 @@ func SceneKey(name string) string { return scenePrefix + name }
 // such as scene/warm-lounge/in/film, then the list's section it's in and what it writes, such as
 // rank/room/lounge/on.
 func SceneUseKey(chain []string, section, target, capability string) string {
-	key := SceneKey(chain[0])
+	var key strings.Builder
+	key.WriteString(SceneKey(chain[0]))
 	for _, outer := range chain[1:] {
-		key += "/in/" + outer
+		key.WriteString("/in/" + outer)
 	}
-	return key + "/" + section + "/" + target + "/" + capability
+	return key.String() + "/" + section + "/" + target + "/" + capability
 }
 
 // SceneUse reads a write's key, or ref, in a look or a scene: the scenes it's in, innermost first,

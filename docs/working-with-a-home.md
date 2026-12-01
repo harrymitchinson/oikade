@@ -25,6 +25,7 @@ oikade set hardware/ewelink-lan/1000a1b2c3/on off             # turn it off
 oikade pause case/ewelink-lan/1000a1b2c3/on/humid             # stop a case, by its ref
 oikade resume case/ewelink-lan/1000a1b2c3/on/humid
 oikade pause flow/bedtime                                     # or a flow
+oikade pause scene/lock-up                                    # or a look or a scene, everywhere it's used
 ```
 
 A device is its hardware's ref, `hardware/PLUGIN/ID`, as `oikade list devices` shows it, beside the app's name and the room. What's on record is in [Devices](devices.md#listing-devices).
@@ -83,6 +84,7 @@ A ref, and `--json`, leave them out.
 | `room/utility` | The room's devices, a line each, by the name its `oikade.Room` gives it |
 | `case/toshiba/5f1c0c2e/on/too-warm`, `flow/morning` | The rule's line, and for a case the capability it decides |
 | `signal/anyone-home` | The [signal](#signals)'s value, why, when its `Delay` or `Linger` ends, the dead devices it leaves out, and its last 10 events |
+| `scene/film` | Whether the [look or scene](scenes.md) applies, why, whether it's paused, the scenes it's in, and its last 10 events |
 | `plugin/overkiz` | The plugin's problem, whether it needs setup, and its devices |
 | `matter` | The Matter bridge: whether it's serving, its pairing codes, and its controllers |
 
@@ -138,6 +140,17 @@ It leaves out hardware/hue/0xb: offline, or quiet past its MaxAge.
 
 `oikade list signals` lists them, in the order your code made them. A signal the host has no saved state for yet, as just after a deploy adds one, is `not worked out yet`.
 
+### Scenes
+
+`oikade status` lists each [look and scene](scenes.md) after the signals: whether it applies and since when, and whether it's in `Safety`, paused or latched. `oikade status scene/NAME` adds why, and the scenes a look is in:
+
+```text
+scene/warm-living  applies since 19:00
+It's in scene/evening and scene/film.
+```
+
+A value a scene set says where it's from in WHY, innermost first: `from scene/warm-living, in scene/film`.
+
 ### In CI
 
 `oikade status --check` prints the same, and exits 1 if something a command fixes is wrong, so a CI job can fail after a deploy. That's any of the [lines above](#whats-left-to-set-up) but a bridge with no controller, and automations that are down too.
@@ -187,6 +200,7 @@ A history with nothing in it says so, and whether the host has such a thing on r
 | `room/hall` | The devices in the room now |
 | `case/hue/0x2/on/dusk`, `flow/morning` | The rule's runs, pauses and outside calls, and the writes it made |
 | `signal/anyone-home` | The signal's changes, as the host saved them. A new or renamed signal's first value isn't one |
+| `scene/film` | When the scene started and stopped applying, its pauses, and the writes it made, its looks' in it included |
 | `plugin/overkiz` | The plugin's own problems, such as a refused login |
 | `matter` | The Matter bridge: its pairing window, controllers pairing and leaving, and what controllers wrote |
 
@@ -229,7 +243,7 @@ If something holds the capability at another value, `set` fails, with exit 1, an
 
 ## Pausing a rule
 
-`oikade pause` takes a rule's [ref](devices.md#refs), as a claim's `source` in `oikade status --json` gives it. A rule's name on its own, or a case as three words, are refused, with the ref to use.
+`oikade pause` takes a rule's [ref](devices.md#refs), as a claim's `source` in `oikade status --json` gives it, or a look's or a scene's, which [pauses it everywhere it's used](scenes.md#pausing-a-scene). A rule's name on its own, or a case as three words, are refused, with the ref to use.
 
 ```console
 $ oikade pause flow/bedtime
@@ -240,7 +254,7 @@ A pause is state, like tapping a light: the host keeps it, it needs no Git, and 
 
 - **A paused rule stops at once.** A flow doesn't start, a flow's run in progress ends, and a case stops working out whether it applies and leaves its device as it is. Times that pass during a pause aren't caught up.
 - **Its claims end,** except a safety line's, which end only with a release, so a pause can't reopen a valve. `oikade pause` names the claims it ended, and the Safety ones it kept.
-- **Some pauses need `--allow-safety`:** a [safety line](automations.md#safety-lines), since that stops its protection, a rule holding a Safety claim, and anything while no process is connected and no deployed version says what it is.
+- **Some pauses need `--allow-safety`:** a [safety line](automations.md#safety-lines) or a scene in the scene list's `Safety`, since that stops its protection, a rule holding a Safety claim, and anything while no process is connected and no deployed version says what it is.
 - **A Safety claim made by a flow you paused** stays until something releases it, because the run that would have is gone.
 
 ## Output for scripts

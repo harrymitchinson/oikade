@@ -7,7 +7,7 @@ How you write what your home does: decisions, the conditions and times of day th
 - **Decisions** say what a capability should be, as a list of cases read top to bottom. Oikade works out from the clock and the devices' state which case applies, so a decision stays right across a restart.
 - **[Flows](writing-flows.md)** do something when a trigger fires: a capability changes, or a time of day comes. A flow is ordinary Go, with real `if` and `for`, and it can wait for hours and survive a crash.
 
-Use a decision when something should stay true, and a flow when something should happen. A capability with a decision is **arbitrated**: its cases, flows, Matter controllers and the device itself make claims, the device takes the winner, and `oikade status` says why. Any other capability is last-write-wins.
+Use a decision when something should stay true, and a flow when something should happen. To set several capabilities at once, as a film sets the lights and the shutter, use [scenes](scenes.md). A capability with a decision is **arbitrated**: its cases, flows, Matter controllers and the device itself make claims, the device takes the winner, and `oikade status` says why. Any other capability is last-write-wins.
 
 ## Devices in your code
 
@@ -475,7 +475,7 @@ A room with no devices in it, or none of the read's kinds, stops the condition t
 
 ## Composing a home
 
-`oikade.NewHome` makes a home from its `oikade.Options`, and everything else is added to it: `home.Decide` adds a decision, `home.Flow` a flow and `home.Plugin` a plugin, and its devices are the ones the program [declares with `oikade.Device`](devices.md#declaring-devices-in-code). `home.Run()` runs it. An ordinary Go function can take the home and add to it, so what belongs together stays together and can move between files:
+`oikade.NewHome` makes a home from its `oikade.Options`, and everything else is added to it: `home.Decide` adds a decision, `home.Flow` a flow, `home.Scenes` the [scene list](scenes.md#the-scene-list) and `home.Plugin` a plugin, and its devices are the ones the program [declares with `oikade.Device`](devices.md#declaring-devices-in-code). `home.Run()` runs it. An ordinary Go function can take the home and add to it, so what belongs together stays together and can move between files:
 
 ```go
 func home() *oikade.Home {

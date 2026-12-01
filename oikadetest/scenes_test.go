@@ -12,8 +12,8 @@ import (
 // is OIK-22's.
 
 var (
-	Living, Hallway, Cuisine, Chambre = oikade.Room("living"), oikade.Room("hallway"), oikade.Room("cuisine"),
-		oikade.Room("chambre")
+	Living, Hallway, Cuisine, Chamber = oikade.Room("living"), oikade.Room("hallway"), oikade.Room("cuisine"),
+		oikade.Room("chamber")
 
 	LivingLamp    = oikade.Device[oikade.DimmableLight]("living-lamp", Living)
 	LivingSpot    = oikade.Device[oikade.DimmableLight]("living-spot", Living)
@@ -24,12 +24,12 @@ var (
 	BackLock      = oikade.Device[oikade.DoorLock]("back-lock", Cuisine)
 	CuisineSpots  = oikade.Device[oikade.DimmableLight]("cuisine-spots", Cuisine)
 	CuisineStrip  = oikade.Device[oikade.DimmableLight]("cuisine-strip", Cuisine)
-	ChambreAC     = oikade.Device[oikade.RoomAirConditioner]("chambre-ac", Chambre)
-	ChambreWindow = oikade.Device[oikade.ContactSensor]("chambre-window", Chambre)
+	ChambreAC     = oikade.Device[oikade.RoomAirConditioner]("chamber-ac", Chamber)
+	ChambreWindow = oikade.Device[oikade.ContactSensor]("chamber-window", Chamber)
 	ChambreSensor = oikade.Device[struct {
 		oikade.OccupancySensor
 		Temperature oikade.Number
-	}]("chambre-sensor", Chambre)
+	}]("chamber-sensor", Chamber)
 )
 
 // at is a time on the day the examples run, in UTC.
@@ -122,7 +122,9 @@ func downstairsDevices() []oikadetest.Device {
 		}
 	}
 	lock := func(name, room string) oikadetest.Device {
-		return oikadetest.Device{Name: name, Room: room, Capabilities: []string{locked}, Values: map[string]any{locked: false}}
+		return oikadetest.Device{
+			Name: name, Room: room, Capabilities: []string{locked}, Values: map[string]any{locked: false},
+		}
 	}
 	return []oikadetest.Device{
 		light("hallway-lamp", "hallway"), light("cuisine-spots", "cuisine"), light("cuisine-strip", "cuisine"),
@@ -241,12 +243,12 @@ func acDevices() []oikadetest.Device {
 	open, occupied := string(oikade.Open), string(oikade.Occupied)
 	return []oikadetest.Device{
 		{
-			Name: "chambre-ac", Room: "chambre", Capabilities: []string{on, setpoint, mode},
+			Name: "chamber-ac", Room: "chamber", Capabilities: []string{on, setpoint, mode},
 			Values: map[string]any{on: false, setpoint: 25.0, mode: string(oikade.ModeHeat)},
 		},
-		{Name: "chambre-window", Room: "chambre", Capabilities: []string{open}, Values: map[string]any{open: false}},
+		{Name: "chamber-window", Room: "chamber", Capabilities: []string{open}, Values: map[string]any{open: false}},
 		{
-			Name: "chambre-sensor", Room: "chambre", Capabilities: []string{occupied, temperature},
+			Name: "chamber-sensor", Room: "chamber", Capabilities: []string{occupied, temperature},
 			Values: map[string]any{occupied: true, temperature: 24.0},
 		},
 	}
@@ -368,4 +370,41 @@ func TestExample8UntilNextTheNightEndsTheTap(t *testing.T) {
 	h.ExpectValue(HallwayLamp.On, true)
 	until(h, "23:30")
 	h.ExpectValue(HallwayLamp.On, false)
+}
+
+// windowOpenedHome keeps the air conditioner off once the window has opened, until someone comes in
+// or the TV turning on releases it.
+func windowOpenedHome() *oikade.Home {
+	home := oikade.NewHome(oikade.Options{})
+	opened := home.Scene("window-opened", ChambreWindow.Open).
+		LatchUntil(ChambreSensor.Occupied).
+		Set(ChambreAC.On.To(false))
+	home.Scenes().Rank(opened).Default(home.Look("ac-on").Set(ChambreAC.On.To(true)))
+	home.Flow("reset", func(r *oikade.FlowRun) { r.Release("scene/window-opened") }).When(LivingTV.On.Becomes(true))
+	return home
+}
+
+func TestALatchedSceneAppliesUntilItsConditionOrARelease(t *testing.T) {
+	devices := append(acDevices(), oikadetest.Device{
+		Name: "living-tv", Room: "living", DeviceType: oikade.OnOffPlugInUnit{}, Capabilities: []string{on},
+		Values: map[string]any{on: false},
+	})
+	devices[2].Values[string(oikade.Occupied)] = false
+	h := oikadetest.New(t, windowOpenedHome(), oikadetest.Options{Start: at("14:00"), Devices: devices})
+	h.ExpectValue(ChambreAC.On, true)
+
+	h.Set(ChambreWindow.Open, true)
+	h.ExpectValue(ChambreAC.On, false)
+	h.Set(ChambreWindow.Open, false)
+	h.Advance(time.Hour)
+	h.ExpectValue(ChambreAC.On, false)
+	h.Set(ChambreSensor.Occupied, true)
+	h.ExpectValue(ChambreAC.On, true)
+
+	h.Set(ChambreSensor.Occupied, false)
+	h.Set(ChambreWindow.Open, true)
+	h.Set(ChambreWindow.Open, false)
+	h.ExpectValue(ChambreAC.On, false)
+	h.Set(LivingTV.On, true)
+	h.ExpectValue(ChambreAC.On, true)
 }

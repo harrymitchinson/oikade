@@ -136,13 +136,21 @@ func (s *apiServer) status() api.Response {
 	}
 	rules, _ := s.rulesInfo()
 	st.Signals = s.signalsStatus()
+	st.Scenes = s.scenesStatus(rules, paused)
+	st.Rules = s.rulesStatus(rules, paused)
+	return api.Response{Status: st}
+}
+
+// rulesStatus are the running version's cases and flows, and the paused rules it doesn't have. A
+// scene's writes are its own, which scenesStatus says.
+func (s *apiServer) rulesStatus(rules []wire.RuleInfo, paused []string) []api.Rule {
 	s.srv.mu.Lock()
 	var stopped, whyNot map[string]string
 	if sess := s.srv.session; sess != nil {
 		stopped, whyNot = maps.Clone(sess.stopped), maps.Clone(sess.whyNot)
 	}
 	s.srv.mu.Unlock()
-	st.Scenes = s.scenesStatus(rules, paused)
+	out := []api.Rule{}
 	for _, r := range rules {
 		if r.Kind == wire.KindScene || r.Kind == wire.KindWrite {
 			continue
@@ -158,15 +166,15 @@ func (s *apiServer) status() api.Response {
 				rule.WhyNot = whyNot[r.Name]
 			}
 		}
-		st.Rules = append(st.Rules, rule)
+		out = append(out, rule)
 	}
 	for _, rule := range paused {
 		if !slices.ContainsFunc(rules, func(r wire.RuleInfo) bool { return r.Name == rule }) {
-			st.Rules = append(st.Rules, api.Rule{Name: rule, Ref: control.RuleRef(rule).String(), Paused: true})
+			out = append(out, api.Rule{Name: rule, Ref: control.RuleRef(rule).String(), Paused: true})
 		}
 	}
-	slices.SortFunc(st.Rules, func(a, b api.Rule) int { return strings.Compare(a.Name, b.Name) })
-	return api.Response{Status: st}
+	slices.SortFunc(out, func(a, b api.Rule) int { return strings.Compare(a.Name, b.Name) })
+	return out
 }
 
 // scenesStatus are the running version's looks and scenes, from its rules: whether each applies, as
@@ -183,7 +191,9 @@ func (s *apiServer) scenesStatus(rules []wire.RuleInfo, paused []string) []api.S
 		if r.Kind != wire.KindScene {
 			continue
 		}
-		sc := api.Scene{Signal: s.signalStatus(r.Name, said[r.Name]), Paused: slices.Contains(paused, r.Name), Safety: r.Safety}
+		sc := api.Scene{
+			Signal: s.signalStatus(r.Name, said[r.Name]), Paused: slices.Contains(paused, r.Name), Safety: r.Safety,
+		}
 		if saved, ok := s.srv.signals.Get(key(r.Name)); ok {
 			sc.Latched = saved.Latched
 		}
