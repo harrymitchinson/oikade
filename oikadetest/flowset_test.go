@@ -9,6 +9,11 @@ import (
 )
 
 var (
+	DeskLamp  = oikade.Device[oikade.OnOffLight]("desk-lamp")
+	ShelfLamp = oikade.Device[oikade.OnOffLight]("shelf-lamp")
+)
+
+var (
 	lamp       = oikade.Bool{Device: "lamp", Capability: oikade.On}
 	lampLevel  = oikade.Number{Device: "lamp", Capability: oikade.Brightness}
 	heaterOn   = oikade.Bool{Device: "heater", Capability: oikade.On}
@@ -26,6 +31,8 @@ func stepDevices() []oikadetest.Device {
 		{Name: "button", Capabilities: []string{on}, Values: map[string]any{on: false}},
 		{Name: "glare", Capabilities: []string{on}, Values: map[string]any{on: false}},
 		{Name: "fan", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Name: "desk-lamp", Capabilities: []string{on}, Values: map[string]any{on: true}},
+		{Name: "shelf-lamp", Capabilities: []string{on}, Values: map[string]any{on: true}},
 	}
 }
 
@@ -86,6 +93,25 @@ func TestAStepWithARefusedPartDoesNothing(t *testing.T) {
 		}
 	}
 	h.ExpectValue(heaterOn, false)
+	h.ExpectValue(fan, false)
+}
+
+// A group's part is refused whole when a member refuses it, here one whose decision has no Flows
+// line for the flow, and refuses the step with it: a group is declared, so that's a mistake in the
+// code, where a room's member is read as it's written.
+func TestAGroupsPartIsRefusedWithItsMember(t *testing.T) {
+	home := oikade.NewHome(oikade.Options{})
+	lamps := home.Group("study-lamps", DeskLamp, ShelfLamp)
+	home.Flow("study-off", func(r *oikade.FlowRun) {
+		r.Set(lamps.On.To(false), fan.To(true))
+	}).When(button.Becomes(true))
+	home.Decide(ShelfLamp.On).Default(true)
+	h := oikadetest.New(t, home, oikadetest.Options{Devices: stepDevices()})
+	h.Set(button, true)
+	if h.Finished("study-off") {
+		t.Error("the run succeeded")
+	}
+	h.ExpectValue(DeskLamp.On, true)
 	h.ExpectValue(fan, false)
 }
 

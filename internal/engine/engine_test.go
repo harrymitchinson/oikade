@@ -580,7 +580,7 @@ func TestRoomActionPartialFailure(t *testing.T) {
 		t.Fatalf("calls = %v, want %v", got, want)
 	}
 	if !slices.ContainsFunc(logs, func(l string) bool {
-		return strings.Contains(l, `device=device/lamp-a`) && strings.Contains(l, `capabilities=[on]`)
+		return strings.Contains(l, `device=device/lamp-a`) && strings.Contains(l, `rooms=[living-room]`)
 	}) {
 		t.Fatalf("no failure log naming lamp-a in %q", logs)
 	}

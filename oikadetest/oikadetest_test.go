@@ -75,7 +75,6 @@ func setting(writes ...oikade.Write) func(*oikade.FlowRun) {
 	}
 }
 
-// claiming is a flow's body that makes claim.
 func claiming(claim oikade.Claim) func(*oikade.FlowRun) {
 	return func(r *oikade.FlowRun) { r.Set(claim) }
 }

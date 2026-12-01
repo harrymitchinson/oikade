@@ -531,8 +531,10 @@ func (r *FlowRun) WaitFor(c Condition, timeout time.Duration) bool {
 // the first wins. Every For starts at once. A step that fails, refused or on a device that doesn't
 // answer, is logged, and the run carries on and ends as failed.
 //
-// A group's write is one to each member with the capability, ranked by its own decision, and a
-// member that doesn't answer doesn't stop the others.
+// A group's write is one to each member with the capability, ranked by its own decision: a member
+// that refuses it refuses the step, and one that doesn't answer doesn't stop the others. A room's
+// members are read as it's written, so a member left out then, as one a decision decides when the
+// write has no end, doesn't stop the rest.
 func (r *FlowRun) Set(p flowPart, more ...flowPart) {
 	replayed := r.run.Replaying()
 	sets, err := r.sets(append([]flowPart{p}, more...))

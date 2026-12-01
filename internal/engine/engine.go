@@ -886,21 +886,26 @@ func (e *Engine) actSets(ctx context.Context, key ident.ID, sets []action) (ok b
 	if ctx.Err() != nil {
 		return true, nil
 	}
-	b, w := &claimBatch{}, &batchWrite{}
-	batch := withBatch(ctx, b, w)
+	b := &claimBatch{}
+	batch := withBatch(ctx, b, &batchWrite{})
 	now := e.Clock.Now()
 	type target struct {
 		dev  ident.ID
 		name string
 	}
 	taken := map[target]bool{}
-	plain := map[ident.ID][]driver.Write{}
+	plain := deviceWrites{}
+	// rooms are the rooms whose sets reached each device, for the log.
+	rooms := map[ident.ID][]string{}
 	var others []string
 	set := func(dev ident.ID, a action, arbitrates bool) {
 		if t := (target{dev, a.capability}); !taken[t] {
 			taken[t] = true
+			if a.room != "" && !slices.Contains(rooms[dev], a.room) {
+				rooms[dev] = append(rooms[dev], a.room)
+			}
 			if !arbitrates || !e.claim(batch, key, dev, a.capability, e.setClaim(key, a, now)) {
-				plain[dev] = append(plain[dev], driver.Write{Capability: a.capability, Value: a.value, By: ruleSource(key.Name)})
+				plain.add(dev, driver.Write{Capability: a.capability, Value: a.value, By: ruleSource(key.Name)}, nil)
 			}
 		}
 	}
@@ -930,22 +935,20 @@ func (e *Engine) actSets(ctx context.Context, key ident.ID, sets []action) (ok b
 		}
 	}
 	e.reportSkipped(key, others)
-	e.commit(ctx, b)
-	ok = !w.failed
-	for _, dev := range slices.SortedFunc(maps.Keys(plain), func(a, b ident.ID) int { return cmp.Compare(a.Name, b.Name) }) {
-		if ctx.Err() != nil {
-			return ok, arbitrated
-		}
-		writes := plain[dev]
-		if err := e.Setter.Set(ctx, dev, writes...); err != nil {
-			names := make([]string, len(writes))
-			for i, w := range writes {
-				names[i] = w.Capability
-			}
-			e.Log.Error("Failed to run Rule action", "err", err, "rule", e.ruleRef(key), "device", ref(dev), "capabilities", names)
-			ok = false
+	// A claim written instead joins the device's plain writes, so the device still gets one set.
+	writes := e.commit(ctx, b)
+	for dev, s := range plain {
+		for _, w := range s.writes {
+			writes.add(dev, w, nil)
 		}
 	}
+	ok = e.send(ctx, writes, func(dev ident.ID, capabilities []string, err error) {
+		args := []any{"err", err, "rule", e.ruleRef(key), "device", ref(dev), "capabilities", capabilities}
+		if len(rooms[dev]) > 0 {
+			args = append(args, "rooms", rooms[dev])
+		}
+		e.Log.Error("Failed to run Rule action", args...)
+	})
 	return ok, arbitrated
 }
 

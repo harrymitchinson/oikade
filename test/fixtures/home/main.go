@@ -246,7 +246,6 @@ func failing(r *oikade.FlowRun) {
 	r.Fail(errors.New("this flow fails on purpose"))
 }
 
-// nothing is a flow that does nothing.
 func nothing(*oikade.FlowRun) {}
 
 // automations says whether this is the automations process, rather than check mode or a plugin.

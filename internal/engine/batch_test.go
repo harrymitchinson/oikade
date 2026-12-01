@@ -133,3 +133,27 @@ func TestAClaimWrittenInsteadIsTriedAgain(t *testing.T) {
 	r.at("2026-10-21 20:01 BST")
 	r.wrote(2, "the write again at the retry")
 }
+
+// A step's claim the host doesn't arbitrate is written in the same set as the step's plain write
+// to that device.
+func TestAStepsClaimWrittenInsteadJoinsItsSet(t *testing.T) {
+	r := startRigWith(t, rigOptions{
+		now:         local("2026-10-21 20:00 BST"),
+		arbitration: &unarbitrating{},
+		values: map[string]map[string]any{
+			"hall-motion": {capability.Occupied: false},
+			"hall-light":  {capability.On: false, capability.Brightness: 100.0},
+		},
+		control: map[string][]control.Entry{"hall-light": {entry(capability.Brightness, "100", control.NameOverride, "1h")}},
+	}, holdRule(t, "evening", Hold{Device: "hall-light", Capability: capability.On, Value: true, When: isTrue("hall-motion", capability.Occupied)}))
+	err := r.e.Apply(t.Context(), ident.ID{Name: "evening"}, Sets{
+		{Device: "hall-light", Capability: capability.On, Value: true},
+		{Device: "hall-light", Capability: capability.Brightness, Value: 40.0, For: time.Hour},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := r.sets(), "[[{hall-light brightness 40} {hall-light on true}]]"; got != want {
+		t.Errorf("sets %s, want %s", got, want)
+	}
+}

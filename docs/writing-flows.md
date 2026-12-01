@@ -85,7 +85,7 @@ r.Set(ReadingLamp.On.To(true), ReadingLamp.Brightness.To(40), Heater.On.To(true)
 ```
 
 - **Each device gets its part as one message.**
-- **All of it is checked before anything's written.** A part that's refused, such as a claim on a decision with no `Flows` line for the flow, refuses the whole step.
+- **All of it is checked before anything's written.** A part that's refused, such as a claim on a decision with no `Flows` line for the flow, refuses the whole step, and so does a group's part that a member refuses. A room's members are read as it's written, so one [left out](automations.md#triggers-and-writes) then doesn't stop the rest.
 - **Where two parts write one capability, the first wins.**
 - **The claims are made together.** Each `For` starts at the same moment, and after a crash the step replays with the claims it made.
 
