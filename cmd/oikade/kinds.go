@@ -73,6 +73,14 @@ var kinds = []kind{
 		{Name: "oikade history signal/NAME", Summary: "When it changed."},
 		{Name: "oikade tail signal/NAME", Summary: happening},
 	}},
+	{"scene", "A scene is scene/NAME, a look or a scene in your home's scene list, as oikade status lists them.",
+		[]cli.Command{
+			{Name: "oikade status scene/NAME", Summary: "Whether it applies, why, the scenes it's in, and its last 10 events."},
+			{Name: "oikade history scene/NAME", Summary: "When it applied, and its pauses."},
+			{Name: "oikade tail scene/NAME", Summary: happening},
+			{Name: "oikade pause scene/NAME", Summary: "Stop it, in every scene it's in, so its writes let go."},
+			{Name: "oikade resume scene/NAME", Summary: "Start it again."},
+		}},
 	{"plugin", "A plugin is plugin/NAME, or its name alone for setup, which takes a plugin first.", []cli.Command{
 		{Name: "oikade list plugins", Summary: "Each with its problem, and whether it needs setup."},
 		{Name: "oikade status plugin/NAME", Summary: "Its problem, whether it needs setup, and its devices."},

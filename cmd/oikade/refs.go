@@ -86,11 +86,11 @@ func eventRefs(command string, args []string) ([]named, error) {
 	for _, n := range refs {
 		switch {
 		case n.kind == ident.Device && len(n.parts) > 0, n.kind == ident.Room, n.kind == ident.Case, n.kind == ident.Flow,
-			n.kind == ident.Signal, n.kind == ident.Plugin, n.kind == ident.Matter:
+			n.kind == ident.Signal, n.kind == ident.Scene, n.kind == ident.Plugin, n.kind == ident.Matter:
 		default:
 			return nil, cli.UsageErrorf("%s has no events", n.ref).
-				WithHint("oikade %s takes a device, a capability, a room, a case, a flow, a signal, a plugin or matter",
-					command)
+				WithHint("oikade %s takes a device, a capability, a room, a case, a flow, a signal, a scene, a plugin or "+
+					"matter", command)
 		}
 	}
 	return refs, nil
@@ -115,16 +115,17 @@ func capabilityOf(arg string) (device, name string, err error) {
 func ruleOf(command, arg string) error {
 	k, _, err := ident.ParseRef(arg)
 	switch {
-	case err == nil && (k == ident.Case || k == ident.Flow):
+	case err == nil && (k == ident.Case || k == ident.Flow || k == ident.Scene):
 		return nil
 	case err != nil && !strings.Contains(arg, "/"):
 		// A rule's name on its own: the host knows if a rule has it, and answers with its ref.
 		return nil
-	case err != nil && (strings.HasPrefix(arg, string(ident.Case)+"/") || strings.HasPrefix(arg, string(ident.Flow)+"/")):
+	case err != nil && (strings.HasPrefix(arg, string(ident.Case)+"/") || strings.HasPrefix(arg, string(ident.Flow)+"/") ||
+		strings.HasPrefix(arg, string(ident.Scene)+"/")):
 		return cli.UsageErrorf("%s", err)
 	}
 	return cli.UsageErrorf("%s isn't a rule's ref: oikade %s takes a case's, case/PLUGIN/ID/CAPABILITY/CASE, "+
-		"or a flow's, flow/FLOW", arg, command)
+		"a flow's, flow/FLOW, or a scene's, scene/SCENE", arg, command)
 }
 
 // valueOf is the value raw, as it was typed, gives the capability, or why it can't take it, in the

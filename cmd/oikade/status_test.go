@@ -183,7 +183,7 @@ func TestStatusJSONKeepsItsShape(t *testing.T) {
 		return got, strings.Join(slices.Sorted(maps.Keys(got)), " ")
 	}
 	_, whole := keys()
-	if whole != "devices home matter plugins rules signals" {
+	if whole != "devices home matter plugins rules scenes signals" {
 		t.Errorf("status --json has %s", whole)
 	}
 	got, narrowed := keys("room/hall")

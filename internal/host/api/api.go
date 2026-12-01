@@ -209,6 +209,8 @@ type Response struct {
 	// the capability's ref, such as device/fan/on.
 	Ended []string `json:"ended,omitempty"`
 	Kept  []string `json:"kept,omitempty"`
+	// In are the scenes a paused or resumed look or scene is in, by ref, where the pause stops it too.
+	In []string `json:"in,omitempty"`
 	// DeviceChanges are a deploy's or a rollback's: what the version's device declarations changed,
 	// a line each, and Unseen the hardware it declares that hasn't reported, by key.
 	DeviceChanges []string `json:"deviceChanges,omitempty"`
@@ -403,6 +405,7 @@ type Status struct {
 	Devices []Device `json:"devices"`
 	Rules   []Rule   `json:"rules"`
 	Signals []Signal `json:"signals"`
+	Scenes  []Scene  `json:"scenes"`
 	Plugins []Plugin `json:"plugins"`
 	// Matter is the Matter bridge, or nil if the host has Matter turned off.
 	Matter *Matter `json:"matter"`
@@ -442,6 +445,19 @@ type Signal struct {
 	Why string `json:"why,omitempty"`
 	// Dead are the devices it leaves out, as offline or quiet past its MaxAge, by ref.
 	Dead []string `json:"dead,omitempty"`
+}
+
+// Scene is a look or a scene: whether it applies, as a Signal says it, and where it's used.
+type Scene struct {
+	Signal
+	// Latched is a scene that applies until its LatchUntil, or a release, ends it.
+	Latched bool `json:"latched,omitempty"`
+	// Paused is a look or a scene oikade pause stopped, which writes nothing anywhere it's used.
+	Paused bool `json:"paused,omitempty"`
+	// Safety is one in the scene list's Safety section, which a tap can't beat.
+	Safety bool `json:"safety,omitempty"`
+	// In are the scenes it's in, by ref.
+	In []string `json:"in,omitempty"`
 }
 
 // Plugin is a plugin the host knows of: one the running version imports, one that's running, or one
@@ -514,7 +530,8 @@ type Claim struct {
 
 type Rule struct {
 	Name string `json:"name"`
-	// Ref is the rule's ref, a case's or a flow's, which oikade pause and resume take.
+	// Ref is the rule's ref, a case's or a flow's, which oikade pause and resume take, as they take a
+	// scene's.
 	Ref string `json:"ref"`
 	// Kind is case or flow. Empty is a paused rule no running code names.
 	Kind string `json:"kind,omitempty"`

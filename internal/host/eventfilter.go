@@ -58,7 +58,7 @@ func newEventMatcher(f api.EventFilter, rooms func(room string) []ident.ID) (*ev
 			m.rule(parts[0])
 		case kind == ident.Case:
 			m.rule(control.CaseKey(key, rest[0], rest[1]))
-		case kind == ident.Plugin, kind == ident.Signal:
+		case kind == ident.Plugin, kind == ident.Signal, kind == ident.Scene:
 			m.refs[ident.NewRef(kind, parts...).String()] = true
 		case kind == ident.Matter:
 			m.matter = true

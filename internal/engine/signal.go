@@ -26,7 +26,7 @@ const VarSignals = "signals"
 // When reads the home without the devices that are offline, or, with a MaxAge, haven't reported for
 // that long, as if they had never reported. Zero MaxAge means no limit.
 //
-// A scene's state is a signal too, named by its ref, which may latch and be paused.
+// A scene's state is a signal too, named by its ref, which may latch.
 type Signal struct {
 	Name              string
 	When              Condition
@@ -87,8 +87,6 @@ type signals struct {
 	saving map[string]*SignalState
 	// offline are the devices last heard going offline, so a repeat doesn't look again.
 	offline map[string]bool
-	// paused are the signals paused, which read false and keep their state until they're resumed.
-	paused map[string]bool
 }
 
 // initSignals loads the signals' saved states, so a flow resumed before the first look reads them.
@@ -106,25 +104,7 @@ func (e *Engine) initSignals() {
 		s.saved, s.fresh = e.SignalStates.Get(ident.ID{Name: sig.Name})
 		s.fresh = !s.fresh
 		e.signals.list = append(e.signals.list, s)
-		e.signals.values[sig.Name] = s.saved.Value && !e.signals.paused[sig.Name]
-	}
-}
-
-// PauseSignal pauses a signal, which then reads false and keeps its state, or resumes it, which
-// looks at it again at once.
-func (e *Engine) PauseSignal(name string, paused bool) {
-	e.mu.Lock()
-	if e.signals.paused == nil {
-		e.signals.paused = map[string]bool{}
-	}
-	was := e.signals.paused[name]
-	e.signals.paused[name] = paused
-	if was != paused {
-		e.signals.next = time.Time{}
-	}
-	e.mu.Unlock()
-	if was != paused {
-		e.signal()
+		e.signals.values[sig.Name] = s.saved.Value
 	}
 }
 
@@ -175,13 +155,6 @@ func (e *Engine) lookAtSignals(now time.Time, devices *home) (changed []string) 
 	// On the minute, so a signal of a time of day changes on its edge.
 	next := now.Truncate(whenEvery).Add(whenEvery)
 	for _, s := range e.signals.list {
-		if e.signals.paused[s.Name] {
-			if prev := e.signals.values[s.Name]; prev {
-				changed = append(changed, s.Name)
-			}
-			done[s.Name] = false
-			continue
-		}
 		view, left, aged := devices.forSignal(s.MaxAge, now)
 		next = soonest(next, aged)
 		vars := e.conditionVars(now, view)
@@ -198,13 +171,11 @@ func (e *Engine) lookAtSignals(now time.Time, devices *home) (changed []string) 
 		}
 		st := e.stepSignal(s, on, ended, now)
 		if st.Value != s.saved.Value && !s.fresh {
+			changed = append(changed, s.Name)
 			e.Log.Info("Changed Signal", "signal", signalRef(s.Name), "value", st.Value)
 			if e.OnSignal != nil {
 				e.OnSignal(s.Name, st)
 			}
-		}
-		if st.Value != e.signals.values[s.Name] && !s.fresh {
-			changed = append(changed, s.Name)
 		}
 		if st != s.saved || s.fresh {
 			s.saved, s.fresh = st, false

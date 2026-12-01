@@ -48,7 +48,7 @@ func TestErrorsReadAsSentences(t *testing.T) {
 		{
 			[]string{"pause", ac + "/on"},
 			"Error: " + ac + "/on isn't a rule's ref: oikade pause takes a case's, case/PLUGIN/ID/CAPABILITY/CASE, " +
-				"or a flow's, flow/FLOW\n",
+				"a flow's, flow/FLOW, or a scene's, scene/SCENE\n",
 			2,
 		},
 		{[]string{"resume", ac + "/on"}, "Error: " + ac + "/on isn't a rule's ref: oikade resume takes", 2},

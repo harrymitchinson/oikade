@@ -44,7 +44,9 @@ func (s *apiServer) unknownRules() string {
 }
 
 func (s *apiServer) status() api.Response {
-	st := &api.Status{Devices: []api.Device{}, Rules: []api.Rule{}, Signals: []api.Signal{}, Plugins: []api.Plugin{}}
+	st := &api.Status{
+		Devices: []api.Device{}, Rules: []api.Rule{}, Signals: []api.Signal{}, Scenes: []api.Scene{}, Plugins: []api.Plugin{},
+	}
 	v, ok, busy := s.deploys.state()
 	if ok {
 		st.Home.Version = v.ID
@@ -140,7 +142,11 @@ func (s *apiServer) status() api.Response {
 		stopped, whyNot = maps.Clone(sess.stopped), maps.Clone(sess.whyNot)
 	}
 	s.srv.mu.Unlock()
+	st.Scenes = s.scenesStatus(rules, paused)
 	for _, r := range rules {
+		if r.Kind == wire.KindScene || r.Kind == wire.KindWrite {
+			continue
+		}
 		rule := api.Rule{
 			Name: r.Name, Ref: control.RuleRef(r.Name).String(), Kind: r.Kind, Safety: r.Safety,
 			Paused: slices.Contains(paused, r.Name),
@@ -163,6 +169,32 @@ func (s *apiServer) status() api.Response {
 	return api.Response{Status: st}
 }
 
+// scenesStatus are the running version's looks and scenes, from its rules: whether each applies, as
+// the host last saved it, and what it last said of itself.
+func (s *apiServer) scenesStatus(rules []wire.RuleInfo, paused []string) []api.Scene {
+	s.srv.mu.Lock()
+	var said map[string]signalSaid
+	if sess := s.srv.session; sess != nil {
+		said = maps.Clone(sess.said)
+	}
+	s.srv.mu.Unlock()
+	out := []api.Scene{}
+	for _, r := range rules {
+		if r.Kind != wire.KindScene {
+			continue
+		}
+		sc := api.Scene{Signal: s.signalStatus(r.Name, said[r.Name]), Paused: slices.Contains(paused, r.Name), Safety: r.Safety}
+		if saved, ok := s.srv.signals.Get(key(r.Name)); ok {
+			sc.Latched = saved.Latched
+		}
+		for _, in := range r.In {
+			sc.In = append(sc.In, control.RuleRef(in).String())
+		}
+		out = append(out, sc)
+	}
+	return out
+}
+
 // signalsStatus are the running version's signals, from its process, or with none connected, from
 // its manifest.
 func (s *apiServer) signalsStatus() []api.Signal {
@@ -178,6 +210,9 @@ func (s *apiServer) signalsStatus() []api.Signal {
 	}
 	out := make([]api.Signal, 0, len(signals))
 	for _, name := range signals {
+		if strings.HasPrefix(name, string(ident.Scene)+"/") {
+			continue // A look's or a scene's state, which scenesStatus says.
+		}
 		out = append(out, s.signalStatus(name, said[name]))
 	}
 	return out
@@ -185,7 +220,7 @@ func (s *apiServer) signalsStatus() []api.Signal {
 
 // signalStatus is a signal's state, as the host last saved it, and what it last said of itself.
 func (s *apiServer) signalStatus(name string, said signalSaid) api.Signal {
-	sig := api.Signal{Name: name, Ref: ident.NewRef(ident.Signal, name).String(), Why: said.why}
+	sig := api.Signal{Name: name, Ref: engine.SignalRef(name).String(), Why: said.why}
 	if saved, ok := s.srv.signals.Get(key(name)); ok {
 		value := saved.Value
 		sig.Value = &value
@@ -476,6 +511,9 @@ func (s *apiServer) pause(ctx context.Context, req api.Request) api.Response {
 		return api.Response{Error: err.Error()}
 	}
 	i := slices.IndexFunc(rules, func(r wire.RuleInfo) bool { return r.Name == rule })
+	uses, in := usesOf(rules, rule)
+	held := s.srv.engine.RuleClaims()
+	safety := func(r string) bool { return held[r] == control.Safety }
 	switch {
 	case known && i < 0:
 		return api.Response{Error: noRule(req.Rule).Error()}
@@ -485,16 +523,32 @@ func (s *apiServer) pause(ctx context.Context, req api.Request) api.Response {
 		return api.Response{NeedsAllowSafety: true, Error: fmt.Sprintf("can't tell what %s is: %s", req.Rule, s.unknownRules())}
 	case rules[i].Safety:
 		return api.Response{NeedsAllowSafety: true, Error: fmt.Sprintf("%s is a safety line, so pausing it stops that protection", req.Rule)}
-	case s.srv.engine.RuleClaims()[rule] == control.Safety:
+	case safety(rule) || slices.ContainsFunc(uses, safety):
 		// As a deploy's check: a rule an older version declared can hold a Safety claim this one's
 		// declaration doesn't show, and a pause would leave that claim with no run to release it.
 		return api.Response{NeedsAllowSafety: true, Error: fmt.Sprintf("%s holds a Safety claim, which a pause would strand", req.Rule)}
 	}
-	ended, kept := s.claimsOf(rule)
-	if err := s.srv.setPaused(ctx, rule, true); err != nil {
+	ended, kept := s.claimsOf(append([]string{rule}, uses...)...)
+	if err := s.srv.setPaused(ctx, rule, true, uses...); err != nil {
 		return api.Response{Error: err.Error()}
 	}
-	return api.Response{Ended: ended, Kept: kept}
+	return api.Response{Ended: ended, Kept: kept, In: in}
+}
+
+// usesOf are the writes a look or a scene is used by, which its pause stops too, by key, and the
+// scenes it's in, by ref.
+func usesOf(rules []wire.RuleInfo, scene string) (uses, in []string) {
+	for _, r := range rules {
+		switch {
+		case r.Kind == wire.KindWrite && slices.Contains(r.Scenes, scene):
+			uses = append(uses, r.Name)
+		case r.Kind == wire.KindScene && r.Name == scene:
+			for _, o := range r.In {
+				in = append(in, control.RuleRef(o).String())
+			}
+		}
+	}
+	return uses, in
 }
 
 // ruleKey is the key the host keeps a rule under, from the ref a pause or a resume names it by. A
@@ -507,7 +561,8 @@ func (s *apiServer) ruleKey(ref string, rules func() []wire.RuleInfo) (string, e
 	}
 	if !strings.Contains(ref, "/") {
 		// Not every kind of ref there is: a rule's is one of two.
-		err = fmt.Errorf("%s isn't a rule's ref: give a case's, case/PLUGIN/ID/CAPABILITY/CASE, or a flow's, flow/FLOW", ref)
+		err = fmt.Errorf("%s isn't a rule's ref: give a case's, case/PLUGIN/ID/CAPABILITY/CASE, a flow's, flow/FLOW, or "+
+			"a scene's, scene/SCENE", ref)
 	}
 	_, paused := s.srv.paused.Get(key(ref))
 	if !paused && !slices.ContainsFunc(rules(), func(r wire.RuleInfo) bool { return r.Name == ref }) {
@@ -520,14 +575,17 @@ func (s *apiServer) ruleKey(ref string, rules func() []wire.RuleInfo) (string, e
 	return "", err
 }
 
-// claimsOf lists the capabilities a rule claims, by their refs: the claims a pause ends, and the
+// claimsOf lists the capabilities rules claim, by their refs: the claims a pause ends, and the
 // Safety ones it keeps.
-func (s *apiServer) claimsOf(rule string) (ended, kept []string) {
-	source := control.SourceRule + rule
+func (s *apiServer) claimsOf(rules ...string) (ended, kept []string) {
+	sources := make([]string, len(rules))
+	for i, rule := range rules {
+		sources[i] = control.SourceRule + rule
+	}
 	for dev := range s.srv.devices.List() {
 		for _, held := range s.srv.engine.ControlOf(dev) {
 			for _, c := range held.Claims {
-				if c.Source != source || c.Reverted {
+				if !slices.Contains(sources, c.Source) || c.Reverted {
 					continue
 				}
 				ref := ident.CapabilityRef(dev.Name, held.Capability).String()
@@ -541,7 +599,7 @@ func (s *apiServer) claimsOf(rule string) (ended, kept []string) {
 	}
 	slices.Sort(ended)
 	slices.Sort(kept)
-	return ended, kept
+	return slices.Compact(ended), slices.Compact(kept)
 }
 
 func (s *apiServer) resume(ctx context.Context, req api.Request) api.Response {
@@ -558,7 +616,9 @@ func (s *apiServer) resume(ctx context.Context, req api.Request) api.Response {
 	if err := s.srv.setPaused(ctx, rule, false); err != nil {
 		return api.Response{Error: err.Error()}
 	}
-	return api.Response{}
+	rules, _ := s.rulesInfo()
+	_, in := usesOf(rules, rule)
+	return api.Response{In: in}
 }
 
 // deviceNamed is the key of the live device of that name, as a person names it.
@@ -590,8 +650,9 @@ func noRule(ref string) error {
 }
 
 // setPaused saves a rule's pause and tells the process. A paused rule's claims end, but for Safety
-// ones: they end only by a release, so a pause can't reopen a valve.
-func (s *server) setPaused(ctx context.Context, rule string, paused bool) error {
+// ones: they end only by a release, so a pause can't reopen a valve. A look's or a scene's pause ends
+// the claims of the writes in it, uses, as well.
+func (s *server) setPaused(ctx context.Context, rule string, paused bool, uses ...string) error {
 	m, what := wire.Message{Type: wire.TypeResume, Rule: rule}, "resumed"
 	var err error
 	if paused {
@@ -612,8 +673,10 @@ func (s *server) setPaused(ctx context.Context, rule string, paused bool) error 
 	s.log.Info("Changed rule pause", "rule", control.RuleRef(rule), "paused", paused)
 	s.emit(api.Event{Time: time.Now(), Type: api.EventPause, Rule: rule, Message: what})
 	if paused {
-		if err := s.engine.ReleaseRule(ctx, key(rule)); err != nil {
-			return errors.Join(errors.New("paused, but its claims didn't end"), err)
+		for _, r := range append([]string{rule}, uses...) {
+			if err := s.engine.ReleaseRule(ctx, key(r)); err != nil {
+				return errors.Join(errors.New("paused, but its claims didn't end"), err)
+			}
 		}
 	}
 	return nil

@@ -979,7 +979,7 @@ func (s *server) answer(m wire.Message) wire.Message {
 				at = time.Now()
 			}
 			s.emit(api.Event{
-				Time: at, Type: api.EventSignal, Ref: ident.NewRef(ident.Signal, m.Rule).String(),
+				Time: at, Type: api.EventSignal, Ref: engine.SignalRef(m.Rule).String(),
 				Value: m.Signal.Value, Previous: was.Value,
 			})
 		}
