@@ -1,6 +1,7 @@
 package oikade
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -814,6 +815,38 @@ func needsFlowsLine(decided []compiledDecision, flowName, device, capability str
 		}
 	}
 	return nil
+}
+
+// owners are who sets each capability, the home's decisions and its scene list, which say where a
+// flow's Set ranks.
+type owners struct {
+	decided []compiledDecision
+	list    listOwned
+}
+
+// rank is the level of a flow's Set of w, or why it can't set it: a decision with no Flows line for
+// the flow, or a scene list that doesn't rank it.
+func (o owners) rank(flowName string, w Write) (engine.Priority, error) {
+	at := cmp.Or(w.device, w.room)
+	if err := needsFlowsLine(o.decided, flowName, at, w.capability); err != nil {
+		return "", err
+	}
+	switch writes, ranked, safety := o.list.rank(flowName, w); {
+	case writes && !ranked:
+		return "", fmt.Errorf("%s %s is set by home.Scenes, which doesn't rank %s: add it to Safety or Rank", at,
+			w.capability, flowName)
+	case safety:
+		return engine.PrioritySafety, nil
+	case writes:
+		return "", nil
+	}
+	return claimPriority(o.decided, flowName, at, w.capability), nil
+}
+
+// safety says whether a decision or the scene list ranks the flow above a tap, so that it makes Safety
+// claims, and acts however late it is.
+func (o owners) safety(flowName string) bool {
+	return flowSafety(o.decided, flowName) || o.list.flows[flowName]
 }
 
 // flowSafety says whether any decision ranks the flow on a safety line, so that it makes Safety

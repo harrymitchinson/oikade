@@ -51,7 +51,7 @@ func TestTheConstantsAreTheRegistrys(t *testing.T) {
 // stepOf is a flow named f's step of parts, as the engine's sets.
 func stepOf(t *testing.T, decided []compiledDecision, parts ...flowPart) engine.Sets {
 	t.Helper()
-	sets, err := (&FlowRun{name: "f", decided: decided}).sets(parts)
+	sets, err := (&FlowRun{name: "f", owners: owners{decided: decided}}).sets(parts)
 	if err != nil {
 		t.Fatal(err)
 	}

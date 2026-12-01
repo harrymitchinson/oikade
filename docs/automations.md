@@ -285,7 +285,7 @@ home.Decide(MainsValve.On).
 	Default(true)
 ```
 
-A `Set` on a decision with no `Flows` line for its flow fails the run, and that's logged, and so does every other part of that `Set`. `oikade check` can't see that, because a flow's `Set`s are only known as it runs.
+A `Set` on a decision with no `Flows` line for its flow fails the run, and that's logged, and so does every other part of that `Set`. The [scene list](scenes.md#looks-in-flows) ranks a flow the same way, by naming it in `Safety` or `Rank`. `oikade check` can't see that, because a flow's `Set`s are only known as it runs.
 
 A claim must say when it ends:
 

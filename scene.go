@@ -64,8 +64,16 @@ func (*Scene) inScene() {}
 func (Write) inLook()   {}
 func (*Look) inLook()   {}
 
-// ranked is a *Look or a *Scene, which the scene list ranks.
-type ranked interface{ scene() *made }
+// ranked is a *Look, a *Scene or a *Flow, which the scene list ranks, and nested a *Look or a
+// *Scene, which a look or a scene holds.
+type (
+	ranked interface{ inList() }
+	nested interface{ scene() *made }
+)
+
+func (*Look) inList()  {}
+func (*Scene) inList() {}
+func (*Flow) inList()  {}
 
 func (l *Look) scene() *made {
 	if l == nil {
@@ -99,6 +107,43 @@ func (l *Look) Set(parts ...lookPart) *Look {
 
 // String is its ref, such as scene/warm-lounge.
 func (l *Look) String() string { return l.scene().ref() }
+
+// For claims the look's writes for d, in a flow's Set, ranked where the scene list names the flow:
+//
+//	r.Set(party.For(2 * time.Hour))
+func (l *Look) For(d time.Duration) Claim { return l.claimed().For(d) }
+
+// UntilReleased claims the look's writes until a Release of the flow.
+func (l *Look) UntilReleased() Claim { return l.claimed().UntilReleased() }
+
+// UntilNext claims the look's writes, each until the value without it next changes.
+func (l *Look) UntilNext() Claim { return l.claimed().UntilNext() }
+
+// claimed is a claim of the look's writes with no end, named so that a look isn't a flowPart: a flow
+// claims a look with an end.
+func (l *Look) claimed() Claim {
+	if l == nil {
+		return Claim{err: errors.New("a part is a nil look")}
+	}
+	return Claim{writes: l.flat(nil)}
+}
+
+// flat is a look's writes, and its looks' in turn, in order. seen keeps from going round a loop,
+// which check refuses.
+func (m *made) flat(seen []*made) []Write {
+	var out []Write
+	for _, p := range m.parts {
+		switch p := p.(type) {
+		case Write:
+			out = append(out, p)
+		case nested:
+			if l := p.scene(); l != nil && !slices.Contains(seen, l) {
+				out = append(out, l.flat(append(seen, m))...)
+			}
+		}
+	}
+	return out
+}
 
 // Scene adds a scene to the home, which applies while every condition is true. Its name is unique
 // among the home's looks and scenes, and oikade status, pause and resume name it by it, as
@@ -209,14 +254,17 @@ func (h *Home) Scenes() *SceneList {
 	return l
 }
 
-// Safety adds looks and scenes that a tap in the Home app can't beat, such as a window that turns the
-// air conditioner off.
+// Safety adds looks, scenes and flows that a tap in the Home app can't beat, such as a window that
+// turns the air conditioner off, or a leak flow that shuts the mains valve. A flow ranks at its place
+// on each capability the list writes.
 func (l *SceneList) Safety(r ...ranked) *SceneList {
 	l.safety = append(l.safety, r...)
 	return l
 }
 
-// Rank adds looks and scenes below Safety, which a tap beats for its override time.
+// Rank adds looks, scenes and flows below Safety, which a tap beats for its override time. A flow
+// ranks at its place on each capability the list writes, and a flow the list doesn't rank can't set
+// one.
 func (l *SceneList) Rank(r ...ranked) *SceneList {
 	l.rank = append(l.rank, r...)
 	return l
@@ -331,9 +379,27 @@ func (w Write) named() string { return handle{w.device, w.capability, w.group}.n
 type compiledScenes struct {
 	signals  []engine.Signal
 	uses     []sceneUse
+	flows    []listFlow
+	owned    listOwned
 	control  []wire.DeviceControl
 	rules    []wire.RuleInfo
 	warnings []string
+}
+
+// listFlow is a flow the list ranks, at its place.
+type listFlow struct {
+	flow    *Flow
+	section string
+	order   int
+}
+
+// listOwned are the capabilities the list writes, each device's, with the types of each room's
+// devices it writes, and the flows it ranks, with whether each is in Safety, which alone may set
+// them.
+type listOwned struct {
+	devices map[roomCap]bool
+	rooms   map[roomCap][][]devicetype.Type
+	flows   map[string]bool
 }
 
 // compileScenes checks the home's looks, scenes and list against its decisions, and compiles them.
@@ -382,13 +448,33 @@ func (h *Home) compileScenes(decided []compiledDecision) (compiledScenes, error)
 		items []ranked
 	}{{sectionSafety, l.safety}, {sectionRank, l.rank}, {sectionDefault, looksRanked(l.def)}}
 	keys := map[string]bool{}
+	ranks := map[string]bool{}
+	order := 0
 	for _, sec := range sections {
 		seen := map[*made]bool{}
 		for _, r := range sec.items {
-			m := r.scene()
+			var m *made
+			switch r := r.(type) {
+			case *Flow:
+				switch {
+				case r == nil:
+					bad("home.Scenes: %s has a nil flow", sectionCall(sec.name))
+				case !slices.Contains(h.flows, r):
+					bad("home.Scenes: %s is a flow this home doesn't have", ident.NewRef(ident.Flow, r.name))
+				case ranks[r.name]:
+					bad("home.Scenes: %s is in the list twice: rank it once", ident.NewRef(ident.Flow, r.name))
+				default:
+					ranks[r.name] = true
+					out.flows = append(out.flows, listFlow{flow: r, section: sec.name, order: order})
+					order++
+				}
+				continue
+			case nested:
+				m = r.scene()
+			}
 			switch {
 			case m == nil:
-				bad("home.Scenes: %s has a nil look or scene", sectionCall(sec.name))
+				bad("home.Scenes: %s has a nil look, scene or flow", sectionCall(sec.name))
 				continue
 			case !slices.Contains(h.scenes, m):
 				bad("home.Scenes: %s is another home's", m.ref())
@@ -399,7 +485,11 @@ func (h *Home) compileScenes(decided []compiledDecision) (compiledScenes, error)
 			}
 			seen[m] = true
 			reached[m] = true
-			out.uses = append(out.uses, expand(sec.name, []*made{m}, reached, keys, bad)...)
+			for _, u := range expand(sec.name, []*made{m}, reached, keys, bad) {
+				u.order = order
+				order++
+				out.uses = append(out.uses, u)
+			}
 		}
 	}
 	for _, m := range h.scenes {
@@ -415,14 +505,11 @@ func (h *Home) compileScenes(decided []compiledDecision) (compiledScenes, error)
 	if len(errs) > 0 {
 		return out, errors.Join(errs...)
 	}
-	for i := range out.uses {
-		out.uses[i].order = i
-	}
-	lines, err := lineUp(out.uses, decided, l)
+	lines, err := lineUp(out.uses, out.flows, decided, l)
 	if err != nil {
 		return out, err
 	}
-	out.control = lines.control
+	out.control, out.owned = lines.control, lines.owned
 	out.warnings = lines.warnings
 	for i := range out.uses {
 		out.uses[i].write.except = lines.except[out.uses[i].key]
@@ -534,7 +621,7 @@ func expand(section string, chain []*made, reached map[*made]bool, keys map[stri
 			keys[u.key] = true
 			written = append(written, p)
 			out = append(out, u)
-		case ranked:
+		case nested:
 			l := p.scene()
 			if l == nil {
 				bad("%s has a nil %s", m.ref(), kindOf(p))
@@ -561,8 +648,8 @@ func expand(section string, chain []*made, reached map[*made]bool, keys map[stri
 	return out
 }
 
-// kindOf is what a ranked is, for a mistake.
-func kindOf(r ranked) string {
+// kindOf is what a nested is, for a mistake.
+func kindOf(r nested) string {
 	if _, ok := r.(*Look); ok {
 		return "look"
 	}
@@ -577,7 +664,7 @@ func insideItself(scenes []*made, bad func(string, ...any)) {
 	walk = func(path []*made) {
 		m := path[len(path)-1]
 		for _, p := range m.parts {
-			r, ok := p.(ranked)
+			r, ok := p.(nested)
 			if !ok || r.scene() == nil {
 				continue
 			}
@@ -621,7 +708,7 @@ func writes(m *made, seen []*made) bool {
 		switch p := p.(type) {
 		case Write:
 			return true
-		case ranked:
+		case nested:
 			if l := p.scene(); l != nil && writes(l, append(seen, m)) {
 				return true
 			}
@@ -698,6 +785,7 @@ func (u sceneUse) hold() engine.Hold {
 type listLines struct {
 	control  []wire.DeviceControl
 	except   map[string][]string
+	owned    listOwned
 	warnings []string
 }
 
@@ -711,7 +799,7 @@ type reach struct {
 
 // lineUp works out who owns each capability the list writes, as docs/scenes.md says, and the lines
 // of each one's arbitration, in the list's order: Safety, the override line, Rank and Default.
-func lineUp(uses []sceneUse, decided []compiledDecision, l *SceneList) (listLines, error) {
+func lineUp(uses []sceneUse, flows []listFlow, decided []compiledDecision, l *SceneList) (listLines, error) {
 	out := listLines{except: map[string][]string{}}
 	var errs []error
 	h := declaredHome()
@@ -744,7 +832,7 @@ func lineUp(uses []sceneUse, decided []compiledDecision, l *SceneList) (listLine
 		return out, errors.Join(errs...)
 	}
 	for _, r := range reaches {
-		e, err := l.entry(r.device, "", r.capability, h.roomOf[r.device], h.typesOf[r.device], r.uses)
+		e, err := l.entry(r.device, "", r.capability, h.roomOf[r.device], h.typesOf[r.device], r.uses, flows)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", ident.CapabilityRef(r.device, r.capability), err))
 			continue
@@ -753,7 +841,7 @@ func lineUp(uses []sceneUse, decided []compiledDecision, l *SceneList) (listLine
 	}
 	for _, rc := range rooms {
 		for _, typed := range roomEntries(roomUses[rc]) {
-			e, err := l.entry("", rc.room, rc.capability, "", typed.types, typed.uses)
+			e, err := l.entry("", rc.room, rc.capability, "", typed.types, typed.uses, flows)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("room %s %s: %w", rc.room, rc.capability, err))
 				continue
@@ -763,7 +851,57 @@ func lineUp(uses []sceneUse, decided []compiledDecision, l *SceneList) (listLine
 	}
 	errs = append(errs, l.checkCalls(reaches, h.roomOf, h.typesOf))
 	out.warnings = undefaulted(uses, h.roomOf, h.typesOf)
+	out.owned = h.owned(reaches, rooms, roomUses, out.except, flows)
 	return out, errors.Join(errs...)
+}
+
+// owned is what the list writes, of the devices it reaches and the declared devices its room writes
+// reach, and the flows it ranks.
+func (h declaredSet) owned(reaches []*reach, rooms []roomCap, roomUses map[roomCap][]sceneUse,
+	except map[string][]string, flows []listFlow,
+) listOwned {
+	o := listOwned{devices: map[roomCap]bool{}, rooms: map[roomCap][][]devicetype.Type{}, flows: map[string]bool{}}
+	own := func(device, capability string) {
+		if k := (roomCap{device, capability}); !o.devices[k] {
+			o.devices[k] = true
+			if room := h.roomOf[device]; room != "" {
+				o.rooms[roomCap{room, capability}] = append(o.rooms[roomCap{room, capability}], h.typesOf[device])
+			}
+		}
+	}
+	for _, r := range reaches {
+		own(r.device, r.capability)
+	}
+	for _, rc := range rooms {
+		ru := roomUses[rc]
+		for _, d := range h.devices {
+			if h.roomOf[d.key] == rc.room && !slices.Contains(except[ru[0].key], d.key) &&
+				slices.Contains(d.capabilities, rc.capability) &&
+				slices.ContainsFunc(ru, func(u sceneUse) bool { return devicetype.Any(h.typesOf[d.key], u.write.types) }) {
+				own(d.key, rc.capability)
+			}
+		}
+	}
+	for _, f := range flows {
+		o.flows[f.flow.name] = f.section == sectionSafety
+	}
+	return o
+}
+
+// rank is where the list ranks a flow's Set of w: whether the list writes it, on a device, or on a
+// room's device of w's types, and if so, whether it ranks the flow, and in Safety.
+func (o listOwned) rank(flowName string, w Write) (writes, ranked, safety bool) {
+	if w.device == "" {
+		if !slices.ContainsFunc(o.rooms[roomCap{w.room, w.capability}], func(types []devicetype.Type) bool {
+			return devicetype.Any(types, w.types)
+		}) {
+			return false, false, false
+		}
+	} else if !o.devices[roomCap{w.device, w.capability}] {
+		return false, false, false
+	}
+	safety, ranked = o.flows[flowName]
+	return true, ranked, safety
 }
 
 // namedOnly adds to reaches the devices' capabilities that an override call or Limits names, a
@@ -985,7 +1123,7 @@ func roomEntries(uses []sceneUse) []typedUses {
 // entry is the arbitration of a capability the list writes, on a device or a room: its lines in the
 // list's order, its override call's and its limits, and no default.
 func (l *SceneList) entry(device, room, capability, deviceRoom string, types []devicetype.Type,
-	uses []sceneUse,
+	uses []sceneUse, flows []listFlow,
 ) (control.Entry, error) {
 	e := control.Entry{Capability: capability}
 	o := l.overrideOf(device, room, capability, deviceRoom, types)
@@ -997,14 +1135,24 @@ func (l *SceneList) entry(device, room, capability, deviceRoom string, types []d
 	default:
 		e.External, e.OverrideHold = control.NameOverride, o.overFor.String()
 	}
-	uses = slices.Clone(uses)
-	slices.SortFunc(uses, func(a, b sceneUse) int { return cmp.Compare(a.order, b.order) })
-	over := false
+	type listLine struct {
+		order           int
+		section, source string
+	}
+	lines := make([]listLine, 0, len(uses)+len(flows))
 	for _, u := range uses {
-		if u.section != sectionSafety && !over && e.External == control.NameOverride {
+		lines = append(lines, listLine{u.order, u.section, u.key})
+	}
+	for _, f := range flows {
+		lines = append(lines, listLine{f.order, f.section, f.flow.name})
+	}
+	slices.SortFunc(lines, func(a, b listLine) int { return cmp.Compare(a.order, b.order) })
+	over := false
+	for _, ln := range lines {
+		if ln.section != sectionSafety && !over && e.External == control.NameOverride {
 			e.Lines, over = append(e.Lines, control.LineOverride), true
 		}
-		e.Lines = append(e.Lines, control.SourceRule+u.key)
+		e.Lines = append(e.Lines, control.SourceRule+ln.source)
 	}
 	if !over && e.External == control.NameOverride {
 		e.Lines = append(e.Lines, control.LineOverride)

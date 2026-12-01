@@ -58,6 +58,10 @@ func TestCheckOfScenes(t *testing.T) {
 			away := h.Scene("away", Not(lamp.On)).Set(dark)
 			h.Scenes().Rank(h.Scene("holiday", Daily("00:00", "23:59")).Set(away))
 		}},
+		{"a flow twice in the list", func(h *Home) {
+			party := h.Flow("party-time", func(*FlowRun) {}).When(lamp.On.Becomes(true))
+			h.Scenes().Safety(party).Rank(party, h.Scene("evening", nightTime).Set(lamp.On.To(true)))
+		}},
 		{"a look and a scene that write nothing", func(h *Home) {
 			h.Scenes().Rank(h.Scene("night", nightTime)).Default(h.Look("bare"))
 		}},
@@ -167,5 +171,14 @@ func TestAPauseOfASceneIsItsWrites(t *testing.T) {
 		if got := inScene(tc.rule, tc.name); got != tc.want {
 			t.Errorf("a pause of %s reaches %s: %t, want %t", tc.rule, tc.name, got, tc.want)
 		}
+	}
+}
+
+// A nil look in a flow's Set says so.
+func TestANilLookInAFlowSaysSo(t *testing.T) {
+	var party *Look
+	_, err := (&FlowRun{name: "party-time"}).sets([]flowPart{party.For(time.Hour)})
+	if err == nil || !strings.Contains(err.Error(), "a part is a nil look") {
+		t.Fatalf("got %v", err)
 	}
 }
