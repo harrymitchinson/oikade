@@ -40,6 +40,8 @@ const (
 	Plugin Kind = "plugin"
 	Client Kind = "client"
 	Signal Kind = "signal"
+	// Scene is a look's or a scene's: they share one kind, and so their names.
+	Scene Kind = "scene"
 )
 
 const MaxName = 63

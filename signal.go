@@ -268,6 +268,9 @@ func (h *Home) checkSignalReads() error {
 	for _, s := range h.signals {
 		refuse("signal "+s.name, s.when)
 	}
+	for _, m := range h.scenes {
+		refuse(m.ref(), append(slices.Clone(m.when), m.until))
+	}
 	return errors.Join(errs...)
 }
 

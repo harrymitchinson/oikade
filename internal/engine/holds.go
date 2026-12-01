@@ -1019,7 +1019,11 @@ func (e *Engine) release(key ident.ID) bool {
 	defer e.mu.Unlock()
 	s := e.rules[key]
 	if s == nil {
-		return false
+		if !e.releaseSignal(key.Name) {
+			return false
+		}
+		e.signal()
+		return true
 	}
 	if s.hold == nil {
 		e.Log.Info("Released no hold; the Rule has none", "rule", e.ruleRef(key))

@@ -645,9 +645,11 @@ type Write struct {
 	// devices are a group's members that the write goes to, and group the group, if it's one's.
 	devices []string
 	group   *group
-	// types limits a room's write to devices of these types.
-	types []devicetype.Type
-	value any
+	// types limits a room's write to devices of these types, and except leaves out the devices with
+	// decisions of their own, as the scene list works out.
+	types  []devicetype.Type
+	except []string
+	value  any
 }
 
 // For is a claim that ends after d.
@@ -763,6 +765,10 @@ type Home struct {
 	flows    []*Flow
 	signals  []*madeSignal
 	plugins  []*Plugin
+	// scenes are the home's looks and scenes, in the order they were made, and lists its scene lists,
+	// of which it has one.
+	scenes []*made
+	lists  []*SceneList
 }
 
 // NewHome makes an empty home with options o: add to it, then call Run.
@@ -871,7 +877,8 @@ func (h *Home) compile() ([]*engine.Compiled, map[string]*flow.Flow, error) {
 	}
 	decided, err := h.compileDecisions()
 	_, signalled := h.compileSignals()
-	errs = append(errs, err, signalled, h.checkSignalReads(), h.options.check(), h.checkGroups(decided),
+	scenes, sceneErr := h.compileScenes(decided)
+	errs = append(errs, err, signalled, sceneErr, h.checkSignalReads(), h.options.check(), h.checkGroups(decided),
 		h.checkInventory())
 	errs = append(errs, h.mistakes...)
 	for _, d := range decided {
@@ -888,6 +895,11 @@ func (h *Home) compile() ([]*engine.Compiled, map[string]*flow.Flow, error) {
 			}
 			add(c.key, r, err)
 		}
+	}
+	for _, u := range scenes.uses {
+		key := name(u.key)
+		r, err := engine.NewHold(key, u.hold())
+		add(u.key, r, err)
 	}
 	for _, r := range h.flows {
 		if r.name != "" {
@@ -920,10 +932,20 @@ func (h *Home) compile() ([]*engine.Compiled, map[string]*flow.Flow, error) {
 	return rules, flows, errors.Join(errs...)
 }
 
-// settings checks the home's decisions and turns them into what the host takes.
+// settings checks the home's decisions and scene list and turns them into what the host takes.
 func (h *Home) settings() ([]wire.DeviceControl, error) {
 	decided, err := h.compileDecisions()
-	return settingsOf(decided), err
+	scenes, sceneErr := h.compileScenes(decided)
+	return append(settingsOf(decided), scenes.control...), errors.Join(err, sceneErr)
+}
+
+// engineSignals are the home's signals, then a signal for the state of each of its looks and scenes,
+// which read the signals.
+func (h *Home) engineSignals() []engine.Signal {
+	signals, _ := h.compileSignals()
+	decided, _ := h.compileDecisions()
+	scenes, _ := h.compileScenes(decided)
+	return append(signals, scenes.signals...)
 }
 
 // manifest describes the home to the host, which judges a new version by it.
@@ -931,6 +953,7 @@ func (h *Home) manifest() wire.Manifest {
 	m := wire.Manifest{Protocol: wire.Version}
 	// A home with a mistake in its decisions doesn't compile, and never gets this far.
 	decided, _ := h.compileDecisions()
+	scenes, _ := h.compileScenes(decided)
 	for _, d := range decided {
 		for _, c := range d.cases {
 			info := wire.RuleInfo{
@@ -947,6 +970,8 @@ func (h *Home) manifest() wire.Manifest {
 		}
 		m.Warnings = append(m.Warnings, d.warnings...)
 	}
+	m.Rules = append(m.Rules, scenes.rules...)
+	m.Warnings = append(m.Warnings, scenes.warnings...)
 	for _, r := range h.flows {
 		m.Rules = append(m.Rules, wire.RuleInfo{Name: r.name, Kind: wire.KindFlow, Safety: flowSafety(decided, r.name)})
 	}
@@ -956,7 +981,7 @@ func (h *Home) manifest() wire.Manifest {
 	for _, p := range h.plugins {
 		m.Plugins = append(m.Plugins, p.name)
 	}
-	m.Control = settingsOf(decided)
+	m.Control = append(settingsOf(decided), scenes.control...)
 	m.Inventory = inventory()
 	m.Vars = hostVars.names()
 	m.HiddenFromMatter = h.hiddenFromMatter()
