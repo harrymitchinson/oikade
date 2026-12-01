@@ -7,7 +7,7 @@ Four ways to find out what your home will do before it does it. `oikade check` f
 `oikade check` finds what's wrong before anything runs, in three passes:
 
 1. **The compiler.** A misspelt device, a capability the device doesn't have, or a value of the wrong type doesn't build, because each [device in your code](devices.md#devices-in-your-code) has a typed handle for each of its capabilities.
-2. **The source checks.** These find a flow that [wouldn't replay](writing-flows.md#what-a-crash-does) after a crash, and an `oikade` value that's built and thrown away: a `Set`, a condition, or a chained method whose result isn't used, such as `HallLamp.On.To(true)` without `r.Set`.
+2. **The source checks.** These find a flow that [wouldn't replay](writing-flows.md#what-a-crash-does) after a crash, and an `oikade` value that's built and thrown away: a `Write` or a `Claim`, a condition, or a chained method whose result isn't used, such as `HallLamp.On.To(true)` without `r.Set`.
 3. **Your home's own checks,** which a deploy makes too. These are the mistakes [Automations](automations.md) and [Devices](devices.md) say it refuses, such as a capability decided twice, a time that isn't one, or a name a device can't have.
 
 ```console

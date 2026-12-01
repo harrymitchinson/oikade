@@ -1,6 +1,6 @@
 // Package discardcheck rejects a call that builds an oikade value and throws it away. Everything
 // in package oikade that returns one of its own types is a constructor or a chained method: it makes
-// a value and does nothing else, and the value only acts once it's passed on, as a Set to r.Set or a
+// a value and does nothing else, and the value only acts once it's passed on, as a Write to r.Set or a
 // condition to a case. Left as a statement, it's lost, and nothing else would say so.
 package discardcheck
 
@@ -19,7 +19,7 @@ const oikadePath = "oikade.dev"
 // returns.
 var Analyzer = &analysis.Analyzer{
 	Name: "discardcheck",
-	Doc:  "reject an oikade value, such as a Set or a rule, that's built and thrown away",
+	Doc:  "reject an oikade value, such as a Write or a rule, that's built and thrown away",
 	Run:  run,
 }
 
@@ -92,8 +92,8 @@ func why(sig *types.Signature, result *types.Named) string {
 		return fmt.Sprintf("%s's methods return a new value", name)
 	}
 	switch name {
-	case "Set":
-		return "a Set does nothing until r.Set takes it"
+	case "Write", "Claim":
+		return fmt.Sprintf("a %s does nothing until r.Set takes it", name)
 	case "Home":
 		return "a Home does nothing until its Run runs it"
 	case "Condition", "Hours", "Dates":

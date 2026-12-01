@@ -494,7 +494,9 @@ func (e *Engine) startWrites(ctx context.Context) {
 			for i, w := range group {
 				finish[i] = w.run(withBatch(ctx, b, &batchWrite{}))
 			}
-			e.commit(ctx, b)
+			e.send(ctx, e.commit(ctx, b), func(dev ident.ID, capabilities []string, err error) {
+				e.Log.Error("Failed to write hold", "err", err, "device", ref(dev), "capabilities", capabilities)
+			})
 			for _, f := range finish {
 				f()
 			}

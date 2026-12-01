@@ -44,6 +44,8 @@ type action struct {
 	claimFor time.Duration
 	until    Until
 	priority Priority
+	// sets are a step of several sets, made as one.
+	sets []action
 }
 
 // matches reports whether a capability change to value on a device, currently in room and of types,

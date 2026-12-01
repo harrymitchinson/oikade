@@ -112,7 +112,7 @@ func (c Choice) String() string { return c.handle().ref() }
 // T, which a decision and oikadetest's helpers take.
 type Ref[T Value] interface {
 	// To is a write of v to the device, or to the group's members.
-	To(v T) Set
+	To(v T) Write
 	handle() handle
 }
 
@@ -130,8 +130,8 @@ func (h handle) changes() []engine.Change {
 }
 
 // set is a write of v to the device, the group's members that have the capability, or the room's.
-func (h handle) set(v any) Set {
-	s := Set{device: h.device, capability: h.capability, value: raw(v)}
+func (h handle) set(v any) Write {
+	s := Write{device: h.device, capability: h.capability, value: raw(v)}
 	if g := h.g; g != nil {
 		s.device, s.group = "", g
 		if g.room != "" {
@@ -144,13 +144,13 @@ func (h handle) set(v any) Set {
 }
 
 // To is a write of v to the device, or the group's members: a flow's Set.
-func (b Bool) To(v bool) Set { return b.handle().set(v) }
+func (b Bool) To(v bool) Write { return b.handle().set(v) }
 
 // To is a write of v to the device, or the group's members: a flow's Set.
-func (n Number) To(v float64) Set { return n.handle().set(v) }
+func (n Number) To(v float64) Write { return n.handle().set(v) }
 
 // To is a write of v to the device, or the group's members: a flow's Set.
-func (c Choice) To(v ClimateMode) Set { return c.handle().set(v) }
+func (c Choice) To(v ClimateMode) Write { return c.handle().set(v) }
 
 func (b Bool) handle() handle   { return handle{b.Device, string(b.Capability), b.g} }
 func (n Number) handle() handle { return handle{n.Device, string(n.Capability), n.g} }

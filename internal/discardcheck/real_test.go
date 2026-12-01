@@ -10,7 +10,7 @@ import (
 // The analyzer's tests use a stand-in package oikade, so this ties it to the real one: a move would
 // otherwise leave it checking nothing.
 func TestItNamesTheRealFramework(t *testing.T) {
-	if got := reflect.TypeFor[oikade.Set]().PkgPath(); got != oikadePath {
+	if got := reflect.TypeFor[oikade.Write]().PkgPath(); got != oikadePath {
 		t.Fatalf("the analyzer looks in %s, and the package is %s", oikadePath, got)
 	}
 	// A decision and a flow are the exceptions, by name.
@@ -20,7 +20,8 @@ func TestItNamesTheRealFramework(t *testing.T) {
 	if got := reflect.TypeFor[oikade.Flow]().Name(); got != "Flow" {
 		t.Fatalf("a flow is %s", got)
 	}
-	var _ = oikade.Set.For
+	var _ = oikade.Write.For
+	var _ = oikade.Claim.UntilNext
 	// why names these, by what takes each.
 	var _ = (*oikade.FlowRun).Set
 	var _ = (*oikade.Home).Run

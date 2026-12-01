@@ -270,7 +270,7 @@ func flowsHome() *oikade.Home {
 	leak := home.Flow("leak", func(r *oikade.FlowRun) {
 		r.Set(mainsValve.To(false).UntilReleased())
 	}).When(sinkHumidity).If(sinkHumidity.Above(90))
-	home.Flow("night-off", setting(mainsValve.To(false).For(8*time.Hour))).At(oikade.Clock("23:00"))
+	home.Flow("night-off", claiming(mainsValve.To(false).For(8*time.Hour))).At(oikade.Clock("23:00"))
 	home.Decide(mainsValve).
 		Flows(leak). // this flow beats a switch
 		OverrideFor(time.Hour).

@@ -69,12 +69,25 @@ Everything that happens outside the flow, or varies between runs, is a step on i
 | `r.Get(Hallway.Occupied)` | Reads a `Bool`, a `Number` or a `Choice` now. A value nobody has reported yet ends the run as failed |
 | `r.Is(cond)` | Whether a [condition](automations.md#conditions) is true now, such as `oikade.Daily(oikade.Sunset(0), oikade.Sunrise(0))` for whether it's dark. One that reads a value nobody has reported yet is false |
 | `r.WaitFor(cond, timeout)` | Waits until a condition is true and returns true, or returns false at the timeout. Zero means no limit |
-| `r.Set(Hallway.On.To(true))` | Writes a capability. On an arbitrated one it's a [claim](automations.md#claims-from-flows), which needs `.For(d)`, `.UntilReleased()` or `.UntilNext()`. `Hallway.On.To(true)` alone writes nothing, and fails `oikade check` |
+| `r.Set(Hallway.On.To(true))` | Writes a capability. On an arbitrated one it's a [claim](automations.md#claims-from-flows), which needs `.For(d)`, `.UntilReleased()` or `.UntilNext()`. `Hallway.On.To(true)` alone writes nothing, and fails `oikade check`. [Several at once](#setting-several-at-once) are one step |
 | `r.Release(rule)` | Ends a rule's claims, and a case's latch: a flow's name, or a case's device's `Key`, capability and name, as `r.Release(Valve.Key + " on leak")` |
 | `r.Do(name, call)` | Makes an outside call, a `func(context.Context) (T, error)`, and records and returns its result, or the zero value and its error |
 | `r.Fail(err)` | Ends the run as failed, there and then, even if the flow recovers from it |
 
 A `Set` or a `Release` that fails, such as on a device that doesn't answer or a rule your home doesn't have, is logged, and the run carries on and ends as failed. So a flow doesn't stop at a dead bulb, and `r.Fail` is for when it should stop.
+
+### Setting several at once
+
+`r.Set` takes several writes and claims, as one step, so a lamp comes on at its brightness rather than on and then dimmed (OIK-401):
+
+```go
+r.Set(ReadingLamp.On.To(true), ReadingLamp.Brightness.To(40), Heater.On.To(true).For(time.Hour))
+```
+
+- **Each device gets its part as one message.**
+- **All of it is checked before anything's written.** A part that's refused, such as a claim on a decision with no `Flows` line for the flow, refuses the whole step, and so does a group's part that a member refuses. A room's members are read as it's written, so one [left out](automations.md#triggers-and-writes) then doesn't stop the rest.
+- **Where two parts write one capability, the first wins.**
+- **The claims are made together.** Each `For` starts at the same moment, and after a crash the step replays with the claims it made.
 
 ## What a crash does
 

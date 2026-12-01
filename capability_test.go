@@ -48,10 +48,20 @@ func TestTheConstantsAreTheRegistrys(t *testing.T) {
 	}
 }
 
-func TestASetReachesTheEngineWhole(t *testing.T) {
+// stepOf is a flow named f's step of parts, as the engine's sets.
+func stepOf(t *testing.T, decided []compiledDecision, parts ...flowPart) engine.Sets {
+	t.Helper()
+	sets, err := (&FlowRun{name: "f", decided: decided}).sets(parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sets
+}
+
+func TestAWriteReachesTheEngineWhole(t *testing.T) {
 	heater := Bool{Device: "heater", Capability: On}
 	for name, tc := range map[string]struct {
-		set  Set
+		part flowPart
 		want engine.Set
 	}{
 		"a write": {heater.To(true), engine.Set{Device: "heater", Capability: "on", Value: true}},
@@ -75,7 +85,7 @@ func TestASetReachesTheEngineWhole(t *testing.T) {
 			},
 		},
 	} {
-		if got := tc.set.toEngine(nil, "f"); !reflect.DeepEqual(got, tc.want) {
+		if got := stepOf(t, nil, tc.part); !reflect.DeepEqual(got, engine.Sets{tc.want}) {
 			t.Errorf("%s: got %+v, want %+v", name, got, tc.want)
 		}
 	}
@@ -108,12 +118,12 @@ func TestTheModesAreTheRegistrys(t *testing.T) {
 // A mode is its name to the engine, and a ClimateMode again to the home that reads it.
 func TestAModeIsItsNameToTheEngine(t *testing.T) {
 	ac := Choice{Device: "bedroom-ac", Capability: Mode}
-	want := engine.Set{Device: "bedroom-ac", Capability: "mode", Value: "dry"}
-	if got := ac.To(ModeDry).toEngine(nil, "f"); !reflect.DeepEqual(got, want) {
+	want := engine.Sets{{Device: "bedroom-ac", Capability: "mode", Value: "dry"}}
+	if got := stepOf(t, nil, ac.To(ModeDry)); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
-	if got := room("bedroom").Mode.To(ModeFan).toEngine(nil, "f"); !reflect.DeepEqual(got,
-		engine.Set{Room: "bedroom", Capability: "mode", Value: "fan"}) {
+	if got := stepOf(t, nil, room("bedroom").Mode.To(ModeFan)); !reflect.DeepEqual(got,
+		engine.Sets{{Room: "bedroom", Capability: "mode", Value: "fan"}}) {
 		t.Errorf("a room's mode: got %+v", got)
 	}
 	if got := ac.changes(); !reflect.DeepEqual(got, []engine.Change{{Device: "bedroom-ac", Capability: "mode"}}) {
@@ -183,15 +193,15 @@ func TestASetRanksAtItsDecisionsFlowsLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		set  Set
+		part flowPart
 		want engine.Priority
 	}{
 		{heater.To(true).For(time.Hour), engine.PrioritySafety},
 		{lamp.To(true).For(time.Hour), ""},
 		{Bool{Device: "fan", Capability: On}.To(true), ""},
 	} {
-		if got := tc.set.toEngine(decided, "f").(engine.Set).Priority; got != tc.want {
-			t.Errorf("%s: got %q, want %q", tc.set.device, got, tc.want)
+		if got := stepOf(t, decided, tc.part)[0]; got.Priority != tc.want {
+			t.Errorf("%s: got %q, want %q", got.Device, got.Priority, tc.want)
 		}
 	}
 }

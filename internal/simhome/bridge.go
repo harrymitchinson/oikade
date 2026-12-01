@@ -6,9 +6,9 @@ import "oikade.dev/internal/devicetype"
 // form is internal, and nothing outside it can reach that without being in its public API.
 var FromHome func(home any) (Home, error)
 
-// FromSet reads an oikade.Set as one device's value, for a test to report, and fails for a room's
-// or one with a claim's options. Package oikade fills it in, as it does FromHome.
-var FromSet func(set any) (device, capability string, value any, err error)
+// FromWrite reads an oikade.Write as one device's value, for a test to report, and fails for a
+// room's or a group's. Package oikade fills it in, as it does FromHome.
+var FromWrite func(write any) (device, capability string, value any, err error)
 
 // TypeOf is an oikade.DeviceType's name, or empty for nil. Package oikade fills it in, as it does
 // FromHome.

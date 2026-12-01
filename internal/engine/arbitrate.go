@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -820,9 +822,10 @@ func (e *Engine) releaseHere(dev ident.ID, name, source string) bool {
 // commit makes a batch's claims and ends together, so every arbiter they touch settles before any
 // device is written. A claim for a rule that has gone meanwhile isn't made: its end has been. A
 // claim on a capability that turns out not to be arbitrated, as when its device's claims can't be
-// read, is written instead, as a single claim would be, and a hold write whose write fails is told,
-// so it tries again.
-func (e *Engine) commit(ctx context.Context, b *claimBatch) {
+// read, is returned as a write instead, as a single claim would be written, for the caller to send
+// with its own.
+func (e *Engine) commit(ctx context.Context, b *claimBatch) deviceWrites {
+	sets := deviceWrites{}
 	e.mu.Lock()
 	var changes []ClaimChange
 	var writes []*batchWrite
@@ -833,7 +836,7 @@ func (e *Engine) commit(ctx context.Context, b *claimBatch) {
 	}
 	if len(changes) == 0 {
 		e.mu.Unlock()
-		return
+		return sets
 	}
 	var unarbitrated []int
 	if e.Arbitration == nil {
@@ -845,35 +848,64 @@ func (e *Engine) commit(ctx context.Context, b *claimBatch) {
 		var err error
 		if unarbitrated, err = e.Arbitration.Claims(ctx, changes); err != nil {
 			// The session has ended, and the next process starts from what's on disk.
-			return
+			return sets
 		}
 	}
-	// By device, each capability once: the batch's first claim on it, at the highest level.
-	sets := map[ident.ID][]driver.Write{}
-	owners := map[ident.ID][]*batchWrite{}
+	// The batch's first claim on a capability is at the highest level.
 	for _, i := range unarbitrated {
-		c := changes[i]
-		if c.Claim == nil || slices.ContainsFunc(sets[c.Device], func(w driver.Write) bool { return w.Capability == c.Capability }) {
-			continue
+		if c := changes[i]; c.Claim != nil {
+			sets.add(c.Device, driver.Write{Capability: c.Capability, Value: ValueOf(c.Capability, c.Claim.Value), By: c.Claim.Source}, writes[i])
 		}
-		w := driver.Write{Capability: c.Capability, Value: ValueOf(c.Capability, c.Claim.Value), By: c.Claim.Source}
-		sets[c.Device] = append(sets[c.Device], w)
-		owners[c.Device] = append(owners[c.Device], writes[i])
 	}
-	for dev, set := range sets {
-		err := e.Setter.Set(ctx, dev, set...)
+	return sets
+}
+
+// deviceWrites are writes by device, each capability once, with the hold or flow writes each is for.
+type deviceWrites map[ident.ID]*deviceSet
+
+type deviceSet struct {
+	writes []driver.Write
+	owners []*batchWrite
+}
+
+// add adds w for owner, unless the device's set already has its capability.
+func (d deviceWrites) add(dev ident.ID, w driver.Write, owner *batchWrite) {
+	s := d[dev]
+	if s == nil {
+		s = &deviceSet{}
+		d[dev] = s
+	}
+	if !slices.ContainsFunc(s.writes, func(had driver.Write) bool { return had.Capability == w.Capability }) {
+		s.writes, s.owners = append(s.writes, w), append(s.owners, owner)
+	}
+}
+
+// send sends each device its writes as one set, in the order of their refs, and tells the owners
+// of a set that fails. It reports whether every set went, and failed hears each that didn't.
+func (e *Engine) send(ctx context.Context, d deviceWrites, failed func(dev ident.ID, capabilities []string, err error)) bool {
+	ok := true
+	for _, dev := range slices.SortedFunc(maps.Keys(d), func(a, b ident.ID) int { return cmp.Compare(a.Name, b.Name) }) {
+		if ctx.Err() != nil {
+			return ok
+		}
+		s := d[dev]
+		err := e.Setter.Set(ctx, dev, s.writes...)
 		if err == nil || ctx.Err() != nil {
 			continue
 		}
-		names := make([]string, len(set))
-		for i, w := range set {
+		ok = false
+		names := make([]string, len(s.writes))
+		for i, w := range s.writes {
 			names[i] = w.Capability
 		}
-		e.Log.Error("Failed to write hold", "err", err, "device", ref(dev), "capabilities", names)
-		for _, w := range owners[dev] {
-			w.failed = true
+		failed(dev, names, err)
+		for _, w := range s.owners {
+			if w != nil {
+				w.failed = true
+			}
 		}
 	}
+	return ok
 }
 
 // changeAll makes and ends claims, and returns those on capabilities that aren't arbitrated, by

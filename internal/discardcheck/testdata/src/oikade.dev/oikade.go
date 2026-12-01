@@ -1,11 +1,19 @@
 // Package oikade stands in for the real one, which analysistest can't load from the module.
 package oikade
 
-type Set struct{}
+type Write struct{}
 
-func (s Set) UntilNext() Set                   { return s }
-func (s Set) For(d int) Set                    { return s }
+func (w Write) For(d int) Claim { return Claim{} }
+func (w Write) part()           {}
+
+type Claim struct{}
+
+func (c Claim) UntilNext() Claim               { return c }
+func (c Claim) For(d int) Claim                { return c }
+func (c Claim) part()                          {}
 func (r *FlowRun) Do(name string) (int, error) { return 0, nil }
+
+type flowPart interface{ part() }
 
 type Condition interface{ holds() bool }
 
@@ -13,7 +21,7 @@ type Change interface{ change() }
 
 type Bool struct{}
 
-func (b Bool) To(v bool) Set         { return Set{} }
+func (b Bool) To(v bool) Write       { return Write{} }
 func (b Bool) holds() bool           { return false }
 func (b Bool) Becomes(v bool) Change { return nil }
 
@@ -71,9 +79,9 @@ func Var(name string) string { return "" }
 
 type FlowRun struct{}
 
-func (r *FlowRun) Set(s Set)           {}
-func (r *FlowRun) WaitFor() bool       { return false }
-func (r *FlowRun) Release(rule string) {}
+func (r *FlowRun) Set(p flowPart, more ...flowPart) {}
+func (r *FlowRun) WaitFor() bool                    { return false }
+func (r *FlowRun) Release(rule string)              {}
 
 type Snapshot struct{}
 

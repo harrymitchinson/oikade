@@ -850,9 +850,8 @@ func otherType(dev ident.ID, snap hub.Snapshot) string {
 	return fmt.Sprintf("%s (%s, not one of the rule's device types)", dev.Name, cmp.Or(devicetype.Join(snap.DeviceTypes), "no device type"))
 }
 
-// act runs one action, and returns whether it worked, and the Room members it left out because
-// they arbitrate the capability and the set has no end.
-func (e *Engine) act(ctx context.Context, key ident.ID, a action) (ok bool, arbitrated []string) {
+// act runs a delay or a release, and returns whether it worked.
+func (e *Engine) act(ctx context.Context, key ident.ID, a action) bool {
 	switch {
 	case a.delay > 0:
 		timer := e.Clock.NewTimer(a.delay)
@@ -863,85 +862,106 @@ func (e *Engine) act(ctx context.Context, key ident.ID, a action) (ok bool, arbi
 			timer.Stop()
 		case <-timer.C():
 		}
-		return true, nil
+		return true
 	case ctx.Err() != nil:
-		return true, nil
-	case a.release != "":
-		loaded := e.release(ident.ID{Name: a.release})
-		_ = e.endClaims(ctx, ruleSource(a.release), allLevels)
-		if !loaded {
-			e.Log.Error("Failed to run Rule action", "err", fmt.Errorf(`no rule %q is loaded, and a case's is `+
-				`"<device's key> <capability> <case>"`, a.release), "rule", e.ruleRef(key))
-		}
-		return loaded, nil
-	case a.room != "":
-		ok, others, arbitrated := e.setRoom(ctx, key, a)
-		e.reportSkipped(key, others)
-		return ok, arbitrated
+		return true
 	}
-	// Apply has refused a set with no end on an arbitrated capability.
-	dev := ident.ID{Name: a.device}
-	if e.arbitrated(dev, a.capability) && e.claim(ctx, key, dev, a.capability, e.setClaim(key, a)) {
-		return true, nil
+	loaded := e.release(ident.ID{Name: a.release})
+	_ = e.endClaims(ctx, ruleSource(a.release), allLevels)
+	if !loaded {
+		e.Log.Error("Failed to run Rule action", "err", fmt.Errorf(`no rule %q is loaded, and a case's is `+
+			`"<device's key> <capability> <case>"`, a.release), "rule", e.ruleRef(key))
 	}
-	if err := e.Setter.Set(ctx, dev, driver.Write{Capability: a.capability, Value: a.value, By: ruleSource(key.Name)}); err != nil {
-		e.Log.Error("Failed to run Rule action", "err", err, "rule", e.ruleRef(key), "device", ident.DeviceRef(a.device), "capability", a.capability)
-		return false, nil
-	}
-	return true, nil
+	return loaded
 }
 
-// setRoom sets a capability on every discovered device in a room that reports it, in key order.
-// Membership is read now, not when the run started. It tries every device and reports whether
-// all of them succeeded. A member that arbitrates the capability gets a claim, or, when the set
-// has no end, is left out and returned in arbitrated. A member of another type is left out and
-// returned in others.
-func (e *Engine) setRoom(ctx context.Context, key ident.ID, a action) (ok bool, others, arbitrated []string) {
-	log := e.Log.With("rule", e.ruleRef(key))
-	ok, matched := true, false
-	for _, dev := range e.Store.Room(a.room) {
-		snap, found := e.Store.Get(dev)
-		if !found || !snap.Discovered || !slices.Contains(snap.Info.Capabilities, a.capability) {
+// actSets makes a step's sets as one: the first that sets a device's capability wins, the claims are
+// one batch whose For starts now, and each device's plain writes are one set, sent once the claims
+// are made. A room's set reaches every discovered device in it that reports the capability, read
+// now, not when the run started: a member that arbitrates it gets a claim or, when the set has no
+// end, is left out and returned in arbitrated, and one of another type is left out and logged.
+// Apply has refused a device's set with no end on an arbitrated capability. actSets reports whether
+// every write worked.
+func (e *Engine) actSets(ctx context.Context, key ident.ID, sets []action) (ok bool, arbitrated []string) {
+	if ctx.Err() != nil {
+		return true, nil
+	}
+	b := &claimBatch{}
+	batch := withBatch(ctx, b, &batchWrite{})
+	now := e.Clock.Now()
+	type target struct {
+		dev  ident.ID
+		name string
+	}
+	taken := map[target]bool{}
+	plain := deviceWrites{}
+	// rooms are the rooms whose sets reached each device, for the log.
+	rooms := map[ident.ID][]string{}
+	var others []string
+	set := func(dev ident.ID, a action, arbitrates bool) {
+		if t := (target{dev, a.capability}); !taken[t] {
+			taken[t] = true
+			if a.room != "" && !slices.Contains(rooms[dev], a.room) {
+				rooms[dev] = append(rooms[dev], a.room)
+			}
+			if !arbitrates || !e.claim(batch, key, dev, a.capability, e.setClaim(key, a, now)) {
+				plain.add(dev, driver.Write{Capability: a.capability, Value: a.value, By: ruleSource(key.Name)}, nil)
+			}
+		}
+	}
+	for _, a := range sets {
+		if a.room == "" {
+			dev := ident.ID{Name: a.device}
+			set(dev, a, e.arbitrated(dev, a.capability))
 			continue
 		}
-		if !snap.OfTypes(a.types) {
-			others = append(others, otherType(dev, snap))
-			continue
-		}
-		if ctx.Err() != nil {
-			return ok, others, arbitrated
-		}
-		matched = true
-		if snap.Controls(a.capability) {
-			if !a.ends() {
+		matched := false
+		for _, dev := range e.Store.Room(a.room) {
+			snap, found := e.Store.Get(dev)
+			switch {
+			case !found || !snap.Discovered || !slices.Contains(snap.Info.Capabilities, a.capability):
+			case !snap.OfTypes(a.types):
+				others = append(others, otherType(dev, snap))
+			case snap.Controls(a.capability) && !a.ends():
+				matched = true
 				arbitrated = append(arbitrated, arbitrates(dev, a.capability))
-				continue
-			}
-			if e.claim(ctx, key, dev, a.capability, e.setClaim(key, a)) {
-				continue
+			default:
+				matched = true
+				set(dev, a, snap.Controls(a.capability))
 			}
 		}
-		if err := e.Setter.Set(ctx, dev, driver.Write{Capability: a.capability, Value: a.value, By: ruleSource(key.Name)}); err != nil {
-			log.Error("Failed to run Rule action", "err", err, "device", ref(dev), "room", a.room, "capability", a.capability)
-			ok = false
+		if !matched {
+			e.Log.Debug("Matched no Devices in Room", "rule", e.ruleRef(key), "room", a.room, "capability", a.capability)
 		}
 	}
-	if !matched {
-		log.Debug("Matched no Devices in Room", "room", a.room, "capability", a.capability)
+	e.reportSkipped(key, others)
+	// A claim written instead joins the device's plain writes, so the device still gets one set.
+	writes := e.commit(ctx, b)
+	for dev, s := range plain {
+		for _, w := range s.writes {
+			writes.add(dev, w, nil)
+		}
 	}
-	return ok, others, arbitrated
+	ok = e.send(ctx, writes, func(dev ident.ID, capabilities []string, err error) {
+		args := []any{"err", err, "rule", e.ruleRef(key), "device", ref(dev), "capabilities", capabilities}
+		if len(rooms[dev]) > 0 {
+			args = append(args, "rooms", rooms[dev])
+		}
+		e.Log.Error("Failed to run Rule action", args...)
+	})
+	return ok, arbitrated
 }
 
 // ends reports whether a set has an end, which a set on an arbitrated capability needs.
 func (a action) ends() bool { return a.claimFor > 0 || a.until != "" }
 
-func (e *Engine) setClaim(key ident.ID, a action) control.Claim {
+func (e *Engine) setClaim(key ident.ID, a action, now time.Time) control.Claim {
 	c := control.Claim{
 		Source: ruleSource(key.Name), Level: claimLevel(a.priority), Value: capability.Float(a.value),
 		UntilNext: a.until == UntilNext,
 	}
 	if a.claimFor > 0 {
-		c.Expires = e.Clock.Now().Add(a.claimFor)
+		c.Expires = now.Add(a.claimFor)
 	}
 	return c
 }
