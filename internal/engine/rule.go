@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"oikade.dev/internal/capability"
@@ -185,7 +187,7 @@ func (s SunTime) timer() (timeTrigger, error) {
 	return t, errors.Join(checkSunOffset(s.Offset), checkDays(s.Days))
 }
 
-// Action is what a flow applies: Set, Delay or Release.
+// Action is what a flow applies: Set, Sets, Delay or Release.
 type Action interface {
 	action() (action, error)
 }
@@ -236,6 +238,28 @@ func (s Set) action() (action, error) {
 		device: s.Device, room: s.Room, types: slices.Clone(s.DeviceTypes), capability: s.Capability, value: v,
 		claimFor: s.For, until: s.Until, priority: s.Priority,
 	}, nil
+}
+
+// Sets is a step of several sets, made as one. Every set is checked before any is made, and one
+// that fails refuses them all. The first that sets a device's capability wins, their claims are made
+// together and their For starts at one time, and each device gets its writes as one set.
+type Sets []Set
+
+func (s Sets) action() (action, error) {
+	if len(s) == 0 {
+		return action{}, errors.New("a set needs a write")
+	}
+	a := action{sets: make([]action, 0, len(s))}
+	var errs []error
+	for _, set := range s {
+		one, err := set.action()
+		if err != nil && len(s) > 1 {
+			err = fmt.Errorf("%s %s: %w", cmp.Or(set.Device, set.Room), set.Capability, err)
+		}
+		errs = append(errs, err)
+		a.sets = append(a.sets, one)
+	}
+	return a, errors.Join(errs...)
 }
 
 // checkTypes checks a room rule's device types: only a room takes them, and each is one a device
@@ -372,17 +396,33 @@ func (e *Engine) Apply(ctx context.Context, key ident.ID, a Action) error {
 	if err != nil {
 		return err
 	}
-	if act.device != "" && !act.ends() && e.arbitrated(ident.ID{Name: act.device}, act.capability) {
-		return fmt.Errorf("%s %s is arbitrated, so a set needs for or until", act.device, act.capability)
+	sets := act.sets
+	if act.device != "" || act.room != "" {
+		sets = []action{act}
 	}
-	ok, arbitrated := e.act(ctx, key, act)
+	var refused []error
+	for _, s := range sets {
+		if s.device != "" && !s.ends() && e.arbitrated(ident.ID{Name: s.device}, s.capability) {
+			refused = append(refused, fmt.Errorf("%s %s is arbitrated, so a set needs for or until", s.device, s.capability))
+		}
+	}
+	if len(refused) > 0 {
+		return errors.Join(refused...)
+	}
+	var ok bool
+	var arbitrated []string
+	if len(sets) > 0 {
+		ok, arbitrated = e.actSets(ctx, key, sets)
+	} else {
+		ok = e.act(ctx, key, act)
+	}
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case !ok:
 		return errors.New("the action failed, and the log says why")
 	case len(arbitrated) > 0:
-		return fmt.Errorf("left out %v: they arbitrate %s, so a set needs for or until", arbitrated, act.capability)
+		return fmt.Errorf("left out %s", strings.Join(arbitrated, ", "))
 	}
 	return nil
 }

@@ -234,7 +234,7 @@ func TestEndlessSetsSkipArbitratedDevices(t *testing.T) {
 	// bath rail.
 	r.expect(call{"bath-rail", capability.On, false}, call{"bath-fan", capability.On, true},
 		call{"bath-fan", capability.On, true}, call{"bath-rail", capability.On, true})
-	for _, want := range []string{"left out [bath-rail (arbitrates on", "towel-rail on is arbitrated"} {
+	for _, want := range []string{"left out bath-rail (arbitrates on", "towel-rail on is arbitrated"} {
 		if !r.logs.Has("Failed step of flow run", want) {
 			t.Errorf("no failed step %q in the log", want)
 		}

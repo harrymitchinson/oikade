@@ -246,14 +246,8 @@ func failing(r *oikade.FlowRun) {
 	r.Fail(errors.New("this flow fails on purpose"))
 }
 
-// setting is a flow that sets each of sets.
-func setting(sets ...oikade.Set) func(*oikade.FlowRun) {
-	return func(r *oikade.FlowRun) {
-		for _, s := range sets {
-			r.Set(s)
-		}
-	}
-}
+// nothing is a flow that does nothing.
+func nothing(*oikade.FlowRun) {}
 
 // automations says whether this is the automations process, rather than check mode or a plugin.
 func automations() bool { return len(os.Args) > 1 && os.Args[1] == "automations" }
@@ -380,19 +374,21 @@ func home() *oikade.Home {
 		r.Release(valveHandle + " on " + leakShutoff)
 		r.Release(sim("siren") + " on leak-alarm")
 	}).When(open("reset"))
-	h.Flow(claimMoment, setting(on("claimed").To(false).For(time.Hour))).When(open("claim-go"))
-	h.Flow("study-setback", setting(studyHeater.To(18))).When(open("study-go"))
-	h.Flow("bedroom-dry-out", setting(bedroomAC.To(oikade.ModeDry).For(time.Hour))).When(open("bedroom-damp"))
+	h.Flow(claimMoment, func(r *oikade.FlowRun) { r.Set(on("claimed").To(false).For(time.Hour)) }).When(open("claim-go"))
+	h.Flow("study-setback", func(r *oikade.FlowRun) { r.Set(studyHeater.To(18)) }).When(open("study-go"))
+	h.Flow("bedroom-dry-out", func(r *oikade.FlowRun) {
+		r.Set(bedroomAC.To(oikade.ModeDry).For(time.Hour))
+	}).When(open("bedroom-damp"))
 	// A time of day comes from the test, which seeds when it was last accounted for.
 	if at := os.Getenv("OIKADE_TEST_AT"); at != "" {
-		h.Flow("timed", setting(on("timed-out").To(true))).At(oikade.Clock(at))
+		h.Flow("timed", func(r *oikade.FlowRun) { r.Set(on("timed-out").To(true)) }).At(oikade.Clock(at))
 	}
 	if variant == "badcheck" {
-		h.Flow("twice", setting()).When(open("reset"))
-		h.Flow("twice", setting()).When(open("reset"))
+		h.Flow("twice", nothing).When(open("reset"))
+		h.Flow("twice", nothing).When(open("reset"))
 	}
 	if plugins {
-		h.Flow("quiet-heard", setting(on("quiet-heard").To(true))).When(on(quiet))
+		h.Flow("quiet-heard", func(r *oikade.FlowRun) { r.Set(on("quiet-heard").To(true)) }).When(on(quiet))
 	}
 
 	// A change here gets an answer, so a test knows when the process has caught up. It's a case,

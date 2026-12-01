@@ -279,17 +279,15 @@ func init() {
 		}
 		return h.simulated()
 	}
-	simhome.FromSet = func(set any) (string, string, any, error) {
-		s, ok := set.(Set)
+	simhome.FromWrite = func(write any) (string, string, any, error) {
+		w, ok := write.(Write)
 		switch {
 		case !ok:
-			return "", "", nil, fmt.Errorf("%T isn't an oikade.Set", set)
-		case s.device == "":
-			return "", "", nil, errors.New("a room's Set can't be reported: give a device's")
-		case s.claimFor != 0 || s.until != "":
-			return "", "", nil, fmt.Errorf("device %s's Set has a claim's options, which a report has none of", s.device)
+			return "", "", nil, fmt.Errorf("%T isn't an oikade.Write", write)
+		case w.device == "":
+			return "", "", nil, errors.New("a room's or a group's Write can't be reported: give a device's")
 		}
-		return s.device, s.capability, s.value, nil
+		return w.device, w.capability, w.value, nil
 	}
 	simhome.TypeOf = func(t any) devicetype.Type {
 		typ, _ := t.(DeviceType)

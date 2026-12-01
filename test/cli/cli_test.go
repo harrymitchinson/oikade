@@ -468,7 +468,7 @@ func late(r *oikade.FlowRun) {
 }
 `
 
-// discarded makes a Set and a Bool's change, and does nothing with either.
+// discarded makes a claim and a write, and does nothing with either.
 const discarded = `package main
 
 import (
@@ -477,8 +477,8 @@ import (
 	"oikade.dev"
 )
 
-func discard(s oikade.Set) {
-	s.For(time.Minute)
+func discard(w oikade.Write) {
+	w.For(time.Minute)
 }
 
 func thrownAway(g oikade.Bool) {

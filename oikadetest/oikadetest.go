@@ -126,8 +126,8 @@ func (h *Home) Now() time.Time { return h.sim.Now() }
 // waits for your automations to take it in.
 func (h *Home) Set[T oikade.Value](c oikade.Ref[T], value T) {
 	h.t.Helper()
-	// A Set is the value as the host holds it: a mode is its name.
-	device, name, v, err := simhome.FromSet(c.To(value))
+	// A Write is the value as the host holds it: a mode is its name.
+	device, name, v, err := simhome.FromWrite(c.To(value))
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func (h *Home) Set[T oikade.Value](c oikade.Ref[T], value T) {
 func (h *Home) names[T oikade.Value](c oikade.Ref[T]) (device, name string) {
 	h.t.Helper()
 	var zero T
-	device, name, _, err := simhome.FromSet(c.To(zero))
+	device, name, _, err := simhome.FromWrite(c.To(zero))
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -152,12 +152,12 @@ func (h *Home) names[T oikade.Value](c oikade.Ref[T]) (device, name string) {
 // they do on a real host:
 //
 //	h.Report(HallSensor.Humidity.To(72), HallSensor.Occupied.To(true))
-func (h *Home) Report(values ...oikade.Set) {
+func (h *Home) Report(values ...oikade.Write) {
 	h.t.Helper()
 	var device string
 	report := map[string]any{}
-	for _, set := range values {
-		dev, name, v, err := simhome.FromSet(set)
+	for _, w := range values {
+		dev, name, v, err := simhome.FromWrite(w)
 		if err != nil {
 			h.t.Fatal(err)
 		}

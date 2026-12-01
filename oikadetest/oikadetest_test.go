@@ -66,13 +66,18 @@ func TestACaseFollowsADeviceAndTheClock(t *testing.T) {
 	}
 }
 
-// setting is a flow's body that sets each of sets.
-func setting(sets ...oikade.Set) func(*oikade.FlowRun) {
+// setting is a flow's body that writes each of writes.
+func setting(writes ...oikade.Write) func(*oikade.FlowRun) {
 	return func(r *oikade.FlowRun) {
-		for _, s := range sets {
-			r.Set(s)
+		for _, w := range writes {
+			r.Set(w)
 		}
 	}
+}
+
+// claiming is a flow's body that makes claim.
+func claiming(claim oikade.Claim) func(*oikade.FlowRun) {
+	return func(r *oikade.FlowRun) { r.Set(claim) }
 }
 
 func bedtime() *oikade.Home {
@@ -638,7 +643,7 @@ func TestOneReportWritesOnlyTheSafetyValue(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		safety oikade.Condition
-		report oikade.Set
+		report oikade.Write
 		flow   bool
 	}{
 		// Humidity sorts before occupied, and temperature after it.
@@ -649,7 +654,7 @@ func TestOneReportWritesOnlyTheSafetyValue(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := oikade.NewHome(oikade.Options{})
 			if tc.flow {
-				home.Flow("welcome", setting(heater.To(true).For(time.Hour))).When(occupied)
+				home.Flow("welcome", claiming(heater.To(true).For(time.Hour))).When(occupied)
 			}
 			d := home.Decide(heater).
 				Case("cutoff", false, tc.safety).

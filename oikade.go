@@ -457,7 +457,7 @@ type FlowRun struct {
 	run *flow.Run
 	// name is the flow's, which a decision may rank on its own.
 	name string
-	// decided are the home's decisions, which say where a Set ranks.
+	// decided are the home's decisions, which say where a Set's claims rank.
 	decided []compiledDecision
 	// failed are the steps that failed, which make the run fail when it ends.
 	failed []error
@@ -521,41 +521,64 @@ func (r *FlowRun) WaitFor(c Condition, timeout time.Duration) bool {
 	return r.run.WaitFor(toEngine(c), timeout)
 }
 
-// Set writes a capability, such as Hallway.On.To(true), or claims it if a decision decides it,
-// which needs For, UntilReleased or UntilNext. It may run more than once, after a crash, so set a
-// value and never toggle one. A Set that fails, as on a device that doesn't answer or a decision with
-// no Flows line for this flow, is logged, and the run carries on and ends as failed.
+// Set writes capabilities, such as Hallway.On.To(true), and claims them, such as
+// Heater.On.To(true).For(time.Hour) on a capability a decision decides, as one step, so a light's on
+// and its brightness reach it together. It may run more than once, after a crash, so set a value and
+// never toggle one.
 //
-// A group's write is one to each member with the capability, ranked by its own decision, and one
-// that fails doesn't stop the others.
-func (r *FlowRun) Set(s Set) {
+// All of it is checked before anything is written or claimed, and a part that's refused, as one on a
+// decision with no Flows line for this flow, refuses the step. Where two parts write one capability,
+// the first wins. Every For starts at once. A step that fails, refused or on a device that doesn't
+// answer, is logged, and the run carries on and ends as failed.
+//
+// A group's write is one to each member with the capability, ranked by its own decision, and a
+// member that doesn't answer doesn't stop the others.
+func (r *FlowRun) Set(p flowPart, more ...flowPart) {
 	replayed := r.run.Replaying()
-	var err error
-	if s.group != nil && s.group.room == "" {
-		if len(s.devices) == 0 {
-			err = fmt.Errorf("no member of %s has %s", s.group.what(), s.capability)
-		}
-		for _, dev := range s.devices {
-			one := s
-			one.device, one.devices, one.group = dev, nil, nil
-			err = errors.Join(err, r.set(one))
-		}
-	} else {
-		err = r.set(s)
+	sets, err := r.sets(append([]flowPart{p}, more...))
+	if err == nil {
+		err = r.run.Apply(sets)
 	}
 	r.failedStep("set", err, replayed)
 }
 
-// set is a write to a device, or a room.
-func (r *FlowRun) set(s Set) error {
-	at := s.device
-	if s.room != "" {
-		at = s.room
+// sets is a step's parts as the engine's sets, one to each device, room or member of a group they
+// reach, or why the step is refused.
+func (r *FlowRun) sets(parts []flowPart) (engine.Sets, error) {
+	var sets engine.Sets
+	var errs []error
+	for _, p := range parts {
+		if p == nil {
+			errs = append(errs, errors.New("a part is nil"))
+			continue
+		}
+		c := p.claim()
+		w := c.write
+		targets := []Write{w}
+		if w.group != nil && w.group.room == "" {
+			if len(w.devices) == 0 {
+				errs = append(errs, fmt.Errorf("no member of %s has %s", w.group.what(), w.capability))
+			}
+			targets = targets[:0]
+			for _, dev := range w.devices {
+				one := w
+				one.device, one.devices, one.group = dev, nil, nil
+				targets = append(targets, one)
+			}
+		}
+		for _, t := range targets {
+			at := cmp.Or(t.device, t.room)
+			if err := needsFlowsLine(r.decided, r.name, at, t.capability); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			sets = append(sets, engine.Set{
+				Device: t.device, Room: t.room, DeviceTypes: t.types, Capability: t.capability, Value: t.value,
+				For: c.claimFor, Until: c.until, Priority: claimPriority(r.decided, r.name, at, t.capability),
+			})
+		}
 	}
-	if err := needsFlowsLine(r.decided, r.name, at, s.capability); err != nil {
-		return err
-	}
-	return r.run.Apply(s.toEngine(r.decided, r.name))
+	return sets, errors.Join(errs...)
 }
 
 // Release ends a rule's claims, and its latch if it's a case: "<device's key> <capability> <case>"
@@ -610,51 +633,68 @@ func (r *FlowRun) Do[T any](name string, call func(context.Context) (T, error)) 
 	return result, nil
 }
 
-// Set writes a capability, from a Bool's or a Number's To, a device's or a group's. For,
-// UntilReleased and UntilNext make it a claim on an arbitrated capability, which needs one of them:
+// Write is a value for a capability, from a Bool's, a Number's or a Choice's To, a device's or a
+// group's, which a flow's Set writes. For, UntilReleased and UntilNext make it a Claim, which a
+// capability a decision decides needs:
 //
-//	Heater.On.To(true).For(time.Hour)
-type Set struct {
+//	r.Set(Hallway.On.To(true), Heater.On.To(true).For(time.Hour))
+type Write struct {
 	device, room, capability string
 	// devices are a group's members that the write goes to, and group the group, if it's one's.
 	devices []string
 	group   *group
 	// types limits a room's write to devices of these types.
-	types    []devicetype.Type
-	value    any
+	types []devicetype.Type
+	value any
+}
+
+// For is a claim that ends after d.
+func (w Write) For(d time.Duration) Claim { return w.claim().For(d) }
+
+// UntilReleased is a claim that ends at a Release.
+func (w Write) UntilReleased() Claim { return w.claim().UntilReleased() }
+
+// UntilNext is a claim that ends when the value without it next changes.
+func (w Write) UntilNext() Claim { return w.claim().UntilNext() }
+
+func (w Write) claim() Claim { return Claim{write: w} }
+
+// Claim is a Write held until its For, UntilReleased or UntilNext ends it, which a flow's Set makes
+// on a capability a decision decides, ranked where the decision's Flows line puts the flow.
+type Claim struct {
+	write    Write
 	claimFor time.Duration
 	until    engine.Until
 }
 
-// For ends the claim after d.
-func (s Set) For(d time.Duration) Set {
-	s.claimFor = d
-	return s
+// For ends the claim after d, or at its UntilNext if that comes first.
+func (c Claim) For(d time.Duration) Claim {
+	c.claimFor = d
+	return c
 }
 
-// UntilReleased ends the claim at a Release. It can't be combined with UntilNext.
-func (s Set) UntilReleased() Set { return s.endUntil(engine.UntilReleased) }
+// UntilReleased ends the claim at a Release. It can't be combined with For or UntilNext.
+func (c Claim) UntilReleased() Claim { return c.endUntil(engine.UntilReleased) }
 
 // UntilNext ends the claim when the value without it next changes.
-func (s Set) UntilNext() Set { return s.endUntil(engine.UntilNext) }
+func (c Claim) UntilNext() Claim { return c.endUntil(engine.UntilNext) }
 
-// bothUntils is the engine's error for a Set given both: an until it doesn't know.
+func (c Claim) claim() Claim { return c }
+
+// bothUntils is the engine's error for a claim given both: an until it doesn't know.
 const bothUntils engine.Until = "UntilReleased or UntilNext, not both"
 
-func (s Set) endUntil(u engine.Until) Set {
-	if s.until != "" && s.until != u {
+func (c Claim) endUntil(u engine.Until) Claim {
+	if c.until != "" && c.until != u {
 		u = bothUntils
 	}
-	s.until = u
-	return s
+	c.until = u
+	return c
 }
 
-// toEngine is the engine's Set, ranked where the capability's decision puts the flow.
-func (s Set) toEngine(decided []compiledDecision, flowName string) engine.Action {
-	return engine.Set{
-		Device: s.device, Room: s.room, DeviceTypes: s.types, Capability: s.capability, Value: s.value, For: s.claimFor,
-		Until: s.until, Priority: claimPriority(decided, flowName, cmp.Or(s.device, s.room), s.capability),
-	}
+// flowPart is a Write or a Claim, which a flow's Set takes.
+type flowPart interface {
+	claim() Claim
 }
 
 // Options are the settings of the whole home, which NewHome takes. The zero Options is a home with

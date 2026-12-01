@@ -14,7 +14,7 @@ Use a decision when something should stay true, and a flow when something should
 Each device is a value your home [declares with `oikade.Device`](devices.md#declaring-devices-in-code), in `devices.go`, which [`oikade types`](devices.md#devices-in-your-code) adds your real devices to. `PorchLight.Key` is the device's hardware, and each of its capabilities is a field: `PorchLight.On` is an `oikade.Bool`, `Bathroom.Humidity` an `oikade.Number`, and an air conditioner's `BedroomAC.Mode` an `oikade.Choice`. Your editor lists what each device can do, and a capability the device doesn't have, or a value of the wrong type, doesn't compile.
 
 - **A `Bool` is a [condition](#conditions),** true while the capability is, and a `Number` makes one, as `Bathroom.Humidity.Above(70)` does.
-- **`To` makes a write,** such as `BedroomAC.Mode.To(oikade.ModeDry)`, which a flow's `r.Set` takes.
+- **`To` makes a `Write`,** such as `BedroomAC.Mode.To(oikade.ModeDry)`, and its `For`, `UntilReleased` or `UntilNext` makes it a [`Claim`](#claims-from-flows). A flow's `r.Set` takes them, several at once.
 - **Each is a change,** which can [trigger a flow](writing-flows.md#triggers).
 
 A [group or a room](#groups-and-rooms) has the same fields.
@@ -257,7 +257,7 @@ A case's claim is `case/<device>/<capability>/<case>`, and a flow's `flow/<flow>
 
 ## Claims from flows
 
-A flow's `Set` on a decided capability is a claim at the decision's `Flows()` line:
+A flow's `Set` on a decided capability needs a `Claim`, a `Write` with an end, and claims it at the decision's `Flows()` line:
 
 ```go
 home.Decide(TowelRail.On).
@@ -285,7 +285,7 @@ home.Decide(MainsValve.On).
 	Default(true)
 ```
 
-A `Set` on a decision with no `Flows` line for its flow fails the run, and that's logged. `oikade check` can't see that, because a flow's `Set`s are only known as it runs.
+A `Set` on a decision with no `Flows` line for its flow fails the run, and that's logged, and so does every other part of that `Set`. `oikade check` can't see that, because a flow's `Set`s are only known as it runs.
 
 A claim must say when it ends:
 
@@ -294,7 +294,7 @@ A claim must say when it ends:
 - **Both** end it at whichever comes first. The boost ends after an hour, unless what the other lines want changes sooner.
 - **`UntilReleased()`** ends it at an `r.Release` of its rule in a flow, its own or another's: a flow's name, or a case's device's `Key`, capability and name, as in [Latches](#latches).
 
-Of two claims on one line, the later wins. A `Set` with none of these on a decided capability of a single device is an error when it runs. A `Set` on a capability with no decision is a plain write, and none of this applies to it. [Writing flows](writing-flows.md#a-flows-claims) says what happens to a flow's claims when a run ends badly.
+Of two claims on one line, the later wins. A plain `Write` on a decided capability of a single device is an error when it runs. A `Write` on a capability with no decision is a plain write, and none of this applies to it. [Writing flows](writing-flows.md#a-flows-claims) says what happens to a flow's claims when a run ends badly.
 
 ## Latches
 
