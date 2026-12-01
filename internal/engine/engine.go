@@ -927,14 +927,14 @@ func (e *Engine) actSets(ctx context.Context, key ident.ID, sets []action) (ok b
 			case !found || !snap.Discovered || !slices.Contains(snap.Info.Capabilities, a.capability):
 			case !snap.OfTypes(a.types):
 				others = append(others, otherType(dev, snap))
+			case !snap.Ranks(a.capability, ruleSource(key.Name)):
+				// Its own decision has no line for the rule, so it's left to that, as the scene list's
+				// room writes leave it, with an end or without.
+				matched = true
+				others = append(others, unranked(dev, a.capability))
 			case snap.Controls(a.capability) && !a.ends():
 				matched = true
 				arbitrated = append(arbitrated, arbitrates(dev, a.capability))
-			case !snap.Ranks(a.capability, ruleSource(key.Name)):
-				// Its own decision has no line for the rule, so it's left to that, as the scene list's
-				// room writes leave it.
-				matched = true
-				others = append(others, unranked(dev, a.capability))
 			default:
 				matched = true
 				set(dev, a, snap.Controls(a.capability))

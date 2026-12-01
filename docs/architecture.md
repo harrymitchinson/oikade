@@ -388,7 +388,7 @@ Flows start when a trigger fires and the condition holds, and run in `internal/f
 - **A room target resolves to its members** when the trigger or `Set` runs, not when the rule loads, so a device added to a room is covered at once.
 - **A flow's `Set` ranks** at its own `Flows(f)` line in the decision, `Rule/<flow>` in the entry's `lines`, or else at `flows` (`claimPriority`). A flow any decision ranks above its override line is Safety (`flowSafety`).
 - **A flow's `Set` is one step** (`engine.Sets`, OIK-401): `Apply` checks every part before any is made, and `actSets` gives each device's capability to the first part that sets it, makes the claims as one batch whose `For` starts at one time, and sends each device its plain writes as one set once they're made. Its journal entry is the whole step.
-- **A flow's `Set` on a room of device types** leaves the other types out as written, and logs them once. A member it leaves out because it arbitrates the capability, with no `For` or `Until`, is the step's error. One whose own entry has no line for the flow (`hub.Meta.Ranks`) is left out and logged, as the scene list's room writes leave it, rather than claimed for its arbiter to refuse.
+- **A flow's `Set` on a room of device types** leaves the other types out as written, and logs them once. A member it leaves out because it arbitrates the capability, with no `For` or `Until`, is the step's error. One whose own entry has no line for the flow (`hub.Meta.Ranks`) is left out and logged, with an end or without, as the scene list's room writes leave it, rather than claimed for its arbiter to refuse.
 
 ### Rolling averages
 

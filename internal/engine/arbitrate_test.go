@@ -241,8 +241,9 @@ func TestEndlessSetsSkipArbitratedDevices(t *testing.T) {
 	}
 }
 
-// A room's claim leaves a member to its own decision when that has no line for the rule, as the
-// scene list's room writes do, rather than make a claim its arbiter refuses. The step succeeds.
+// A room's Set leaves a member to its own decision when that has no line for the rule, as the scene
+// list's room writes do, rather than make a claim its arbiter refuses, or, with no end, fail the
+// step for want of one. The steps succeed.
 func TestARoomsClaimSkipsAMemberWhoseDecisionDoesntRankIt(t *testing.T) {
 	rail := entry(capability.On, "false", control.NameOverride, "1h")
 	rail.Lines = []string{control.SourceRule + "bath-rail/on/morning", control.LineOverride}
@@ -259,12 +260,15 @@ func TestARoomsClaimSkipsAMemberWhoseDecisionDoesntRankIt(t *testing.T) {
 	r.settle()
 	c := flowRule(t, "bathroom-on", steps{
 		Changes: []Change{{Device: "hall-motion", Capability: capability.Occupied}},
-		Do:      []Action{Set{Room: "bathroom", Capability: capability.On, Value: true, For: 10 * time.Minute}},
+		Do: []Action{
+			Set{Room: "bathroom", Capability: capability.On, Value: true},
+			Set{Room: "bathroom", Capability: capability.On, Value: true, For: 10 * time.Minute},
+		},
 	})
 	r.e.Load(c)
 	r.change("hall-motion", capability.Occupied, true)
-	r.wrote(2, "the run")
-	r.expect(call{"bath-rail", capability.On, false}, call{"bath-fan", capability.On, true})
+	r.wrote(3, "the run")
+	r.expect(call{"bath-rail", capability.On, false}, call{"bath-fan", capability.On, true}, call{"bath-fan", capability.On, true})
 	if r.logs.Has("Failed to claim") || r.logs.Has("Failed step of flow run") {
 		t.Error("the rail's decision refused the claim")
 	}
