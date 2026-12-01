@@ -38,6 +38,19 @@ It leaves out hardware/hue/0x9: offline, or quiet past its MaxAge.
 [1mWed 18 Nov, today[0m
 12:25:00  signal/anyone-home  true  [2mwas false[0m
 
+[1mhardware/hue/0x2[0m in living
+
+[1mCAPABILITY[0m  [1mVALUE[0m  [1mWHY[0m
+on          true   from scene/warm-living, in scene/film
+brightness  15%    from scene/film
+
+[2mNo events of hardware/hue/0x2 in the host's event log.[0m
+
+scene/warm-living  applies since 12:25
+It's in scene/evening and scene/film.
+
+[2mNo events of scene/warm-living in the host's event log.[0m
+
 [1mplugin/overkiz[0m: login refused: check overkiz.Local's Token
 [1mDEVICE[0m                                        [1mVALUES[0m                                          [1mSTATE[0m
 hardware/overkiz/io:%2F%2F0812-4471-2093%2F5  position 40%, target-position 40, moving false  went offline today 12:25

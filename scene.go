@@ -513,6 +513,7 @@ func expand(section string, chain []*made, reached map[*made]bool, keys map[stri
 
 // insideItself refuses a look inside itself, directly or through others, once for each loop.
 func insideItself(scenes []*made, bad func(string, ...any)) {
+	said := map[string]bool{}
 	var walk func(path []*made)
 	walk = func(path []*made) {
 		m := path[len(path)-1]
@@ -529,6 +530,11 @@ func insideItself(scenes []*made, bad func(string, ...any)) {
 				for _, c := range path {
 					loop = append(loop, c.ref())
 				}
+				members := strings.Join(slices.Sorted(slices.Values(loop)), " ")
+				if said[members] {
+					continue // The same loop, found from another of its looks.
+				}
+				said[members] = true
 				inner := m
 				if len(path) > 1 {
 					inner = path[1]
@@ -938,7 +944,7 @@ func (l *SceneList) checkCalls(reaches []*reach, roomOf map[string]string,
 		}
 	}
 	if every > 1 {
-		errs = append(errs, errors.New("home.Scenes: two override calls name no capability, and a capability has one"))
+		errs = append(errs, errors.New("home.Scenes: two override calls name no capability: keep one, as a capability has one override"))
 	}
 	for _, r := range reaches {
 		calls, limits := 0, 0
@@ -956,10 +962,10 @@ func (l *SceneList) checkCalls(reaches []*reach, roomOf map[string]string,
 		}
 		what := ident.CapabilityRef(r.device, r.capability)
 		if calls > 1 {
-			errs = append(errs, fmt.Errorf("home.Scenes: %s is in two override calls, and has one", what))
+			errs = append(errs, fmt.Errorf("home.Scenes: %s is in two override calls: name it in one", what))
 		}
 		if limits > 1 {
-			errs = append(errs, fmt.Errorf("home.Scenes: %s is in two Limits, and has one", what))
+			errs = append(errs, fmt.Errorf("home.Scenes: %s is in two Limits: give it one", what))
 		}
 	}
 	return errors.Join(errs...)
