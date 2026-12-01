@@ -49,6 +49,8 @@ type Instance struct {
 	getInterval time.Duration
 	// requested, if set, runs when a round of /get requests ends. Tests wait for it.
 	requested func()
+	// afterFunc runs f once d has passed. Nil is time.AfterFunc.
+	afterFunc func(d time.Duration, f func())
 
 	mu          sync.Mutex
 	ctx         context.Context
@@ -149,7 +151,8 @@ func (i *Instance) Set(ctx context.Context, dev ident.ID, values ...contract.Set
 	ieee := i.ieeeLocked(dev)
 	payload, keep, err := i.commandLocked(dev, ieee, values, now)
 	offBefore, wasOff := i.offSent[ieee]
-	if err == nil && onIn(values) == false {
+	off := err == nil && onIn(values) == false
+	if off {
 		// Before it's sent, so that the light's report of it can't come first.
 		if i.offSent == nil {
 			i.offSent = map[string]time.Time{}
@@ -164,9 +167,11 @@ func (i *Instance) Set(ctx context.Context, dev ident.ID, values ...contract.Set
 		// Address by IEEE: the friendly name is Zigbee2MQTT's own and may change at any time.
 		if err := i.Bus.Publish(ctx, i.BaseTopic+"/"+ieee+"/set", payload, false); err != nil {
 			i.mu.Lock()
-			if wasOff {
+			switch {
+			case !off:
+			case wasOff:
 				i.offSent[ieee] = offBefore
-			} else {
+			default:
 				delete(i.offSent, ieee)
 			}
 			i.mu.Unlock()
@@ -295,8 +300,9 @@ func (i *Instance) offPendingLocked(ieee string, now time.Time) bool {
 	return ok && now.Sub(sent) < settle
 }
 
-// sendKept sends what Set kept for a light that's come on, unless an off has gone to it since. It
-// runs apart from the handler that saw the light come on, which a publish mustn't block.
+// sendKept sends what Set kept for a light that's come on. If an off has gone to it that it hasn't
+// reported, it tries again once the off has had time to be. It runs apart from the handler that saw
+// the light come on, which a publish mustn't block.
 func (i *Instance) sendKept(dev ident.ID) {
 	i.sending.Lock()
 	defer i.sending.Unlock()
@@ -304,8 +310,18 @@ func (i *Instance) sendKept(dev ident.ID) {
 	i.mu.Lock()
 	ctx, ieee := i.ctx, i.ieeeLocked(dev)
 	p, unsent := i.paired[ieee], i.unsentLocked(ieee)
-	if ctx == nil || p == nil || len(unsent) == 0 || i.values[ieee][capability.On] != true || i.offPendingLocked(ieee, now) {
+	if ctx == nil || p == nil || len(unsent) == 0 || i.values[ieee][capability.On] != true {
 		i.mu.Unlock()
+		return
+	}
+	if i.offPendingLocked(ieee, now) {
+		wait := settle - now.Sub(i.offSent[ieee])
+		i.mu.Unlock()
+		after := i.afterFunc
+		if after == nil {
+			after = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
+		}
+		after(wait, func() { i.sendKept(dev) })
 		return
 	}
 	for c := range unsent {
@@ -687,7 +703,7 @@ func (i *Instance) takeState(name string, payload []byte, now time.Time) (dev id
 	if on == false {
 		delete(i.offSent, ieee)
 	}
-	return dev, updates, on == true && len(i.unsentLocked(ieee)) > 0 && !i.offPendingLocked(ieee, now), true
+	return dev, updates, on == true && len(i.unsentLocked(ieee)) > 0, true
 }
 
 // storeLocked keeps a device's value, and returns the update if it's changed.

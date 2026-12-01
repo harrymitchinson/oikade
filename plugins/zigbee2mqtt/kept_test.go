@@ -28,6 +28,13 @@ const (
 type clock struct {
 	mu  sync.Mutex
 	now time.Time
+	// later is what's waiting for the clock to pass a time.
+	later []timer
+}
+
+type timer struct {
+	at time.Time
+	f  func()
 }
 
 func (c *clock) Now() time.Time {
@@ -36,10 +43,34 @@ func (c *clock) Now() time.Time {
 	return c.now
 }
 
-func (c *clock) advance(d time.Duration) {
+func (c *clock) afterFunc(d time.Duration, f func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.later = append(c.later, timer{c.now.Add(d), f})
+}
+
+// advance moves the clock on, and runs what was waiting for it.
+func (c *clock) advance(d time.Duration) {
+	c.mu.Lock()
 	c.now = c.now.Add(d)
+	var due []timer
+	c.later = slices.DeleteFunc(c.later, func(t timer) bool {
+		if !t.at.After(c.now) {
+			due = append(due, t)
+			return true
+		}
+		return false
+	})
+	c.mu.Unlock()
+	for _, t := range due {
+		t.f()
+	}
+}
+
+func (c *clock) waiting() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.later)
 }
 
 // light is the IKEA LED1545G12 fixture's light, as lamp.
@@ -59,6 +90,7 @@ func light(t *testing.T) (*Instance, *mqtt.Memory, *recorder, *clock) {
 	clk := &clock{now: time.Date(2026, 12, 1, 21, 0, 0, 0, time.UTC)}
 	i := &Instance{
 		Key: dev("z2m"), BaseTopic: "z2m", Bus: bus, Sink: rec, Now: clk.Now, Log: logging.Discard(),
+		afterFunc: clk.afterFunc,
 		// No /get goes out.
 		getInterval: time.Hour,
 	}
@@ -247,6 +279,25 @@ func TestAnOffTheLightNeverReportsLapses(t *testing.T) {
 	want := []string{`{"state":"OFF"}`, `{"brightness":102}`, `{"brightness":152}`}
 	if sent := bus.Sent(lightSet); !slices.Equal(sent, want) {
 		t.Errorf("sent %v, want %v", sent, want)
+	}
+}
+
+// A light heard on while an off is pending, and then quiet, still gets its brightness once the off
+// has had time to be reported.
+func TestAnOnHeardWhileAnOffIsPendingIsTakenWhenItLapses(t *testing.T) {
+	i, bus, _, clk := light(t)
+	report(t, bus, `{"state":"ON","brightness":254}`)
+	set(t, i, setOff, setBrightness(40))
+
+	clk.advance(3 * time.Second)
+	report(t, bus, `{"state":"ON","brightness":254}`)
+	testkit.Eventually(t, "a wait for the off", func() bool { return clk.waiting() == 1 })
+	if sent := bus.Sent(lightSet); !slices.Equal(sent, []string{`{"state":"OFF"}`}) {
+		t.Errorf("an on heard while an off is pending sent %v", sent)
+	}
+	clk.advance(settle)
+	if sent := bus.Sent(lightSet); !slices.Equal(sent, []string{`{"state":"OFF"}`, `{"brightness":102}`}) {
+		t.Errorf("sent %v, want the brightness once the off lapsed", sent)
 	}
 }
 
