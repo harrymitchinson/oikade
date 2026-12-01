@@ -123,7 +123,7 @@ func (l *Look) UntilNext() Claim { return l.claimed().UntilNext() }
 // claims a look with an end.
 func (l *Look) claimed() Claim {
 	if l == nil {
-		return Claim{}
+		return Claim{err: errors.New("a part is a nil look")}
 	}
 	return Claim{writes: l.flat(nil)}
 }
@@ -393,11 +393,13 @@ type listFlow struct {
 	order   int
 }
 
-// listOwned are the capabilities the list writes, each device's and each room's with a device the list
-// writes, and the flows it ranks, with whether each is in Safety, which alone may set them.
+// listOwned are the capabilities the list writes, each device's, with the types of each room's
+// devices it writes, and the flows it ranks, with whether each is in Safety, which alone may set
+// them.
 type listOwned struct {
-	devices, rooms map[roomCap]bool
-	flows          map[string]bool
+	devices map[roomCap]bool
+	rooms   map[roomCap][][]devicetype.Type
+	flows   map[string]bool
 }
 
 // compileScenes checks the home's looks, scenes and list against its decisions, and compiles them.
@@ -858,18 +860,19 @@ func lineUp(uses []sceneUse, flows []listFlow, decided []compiledDecision, l *Sc
 func (h declaredSet) owned(reaches []*reach, rooms []roomCap, roomUses map[roomCap][]sceneUse,
 	except map[string][]string, flows []listFlow,
 ) listOwned {
-	o := listOwned{devices: map[roomCap]bool{}, rooms: map[roomCap]bool{}, flows: map[string]bool{}}
+	o := listOwned{devices: map[roomCap]bool{}, rooms: map[roomCap][][]devicetype.Type{}, flows: map[string]bool{}}
 	own := func(device, capability string) {
-		o.devices[roomCap{device, capability}] = true
-		if room := h.roomOf[device]; room != "" {
-			o.rooms[roomCap{room, capability}] = true
+		if k := (roomCap{device, capability}); !o.devices[k] {
+			o.devices[k] = true
+			if room := h.roomOf[device]; room != "" {
+				o.rooms[roomCap{room, capability}] = append(o.rooms[roomCap{room, capability}], h.typesOf[device])
+			}
 		}
 	}
 	for _, r := range reaches {
 		own(r.device, r.capability)
 	}
 	for _, rc := range rooms {
-		o.rooms[rc] = true
 		ru := roomUses[rc]
 		for _, d := range h.devices {
 			if h.roomOf[d.key] == rc.room && !slices.Contains(except[ru[0].key], d.key) &&
@@ -885,15 +888,16 @@ func (h declaredSet) owned(reaches []*reach, rooms []roomCap, roomUses map[roomC
 	return o
 }
 
-// rank is where the list ranks a flow's Set of w: whether the list writes it, and if so, whether it
-// ranks the flow, and in Safety.
+// rank is where the list ranks a flow's Set of w: whether the list writes it, on a device, or on a
+// room's device of w's types, and if so, whether it ranks the flow, and in Safety.
 func (o listOwned) rank(flowName string, w Write) (writes, ranked, safety bool) {
-	k := roomCap{w.device, w.capability}
 	if w.device == "" {
-		if !o.rooms[roomCap{w.room, w.capability}] {
+		if !slices.ContainsFunc(o.rooms[roomCap{w.room, w.capability}], func(types []devicetype.Type) bool {
+			return devicetype.Any(types, w.types)
+		}) {
 			return false, false, false
 		}
-	} else if !o.devices[k] {
+	} else if !o.devices[roomCap{w.device, w.capability}] {
 		return false, false, false
 	}
 	safety, ranked = o.flows[flowName]

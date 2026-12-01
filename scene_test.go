@@ -173,3 +173,12 @@ func TestAPauseOfASceneIsItsWrites(t *testing.T) {
 		}
 	}
 }
+
+// A nil look in a flow's Set says so.
+func TestANilLookInAFlowSaysSo(t *testing.T) {
+	var party *Look
+	_, err := (&FlowRun{name: "party-time"}).sets([]flowPart{party.For(time.Hour)})
+	if err == nil || !strings.Contains(err.Error(), "a part is a nil look") {
+		t.Fatalf("got %v", err)
+	}
+}

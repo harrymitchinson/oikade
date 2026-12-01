@@ -163,3 +163,20 @@ func TestAFlowTheListDoesntRankCantSetWhatItWrites(t *testing.T) {
 	}
 	h.ExpectValue(LivingLamp.Brightness, 40.0)
 }
+
+// A flow the list doesn't rank still sets a room's devices of kinds the list doesn't write.
+func TestAFlowTheListDoesntRankSetsWhatItDoesntWrite(t *testing.T) {
+	home := oikade.NewHome(oikade.Options{})
+	lights, plugs := home.Room(Living, oikade.Lights), home.Room(Living, oikade.Plugs)
+	home.Flow("plugs-on", func(r *oikade.FlowRun) { r.Set(plugs.On.To(true).For(time.Hour)) }).
+		When(button.Becomes(true))
+	evening := home.Scene("evening", oikade.Daily("19:00", "23:30")).Set(lights.On.To(true))
+	home.Scenes().Rank(evening).Default(home.Look("living-off").Set(lights.On.To(false)))
+	devices := append(filmDevices(), oikadetest.Device{
+		Name: "button", Capabilities: []string{on}, Values: map[string]any{on: false},
+	})
+	h := oikadetest.New(t, home, oikadetest.Options{Start: at("20:00"), Devices: devices})
+	h.Set(button, true)
+	h.ExpectFinished("plugs-on")
+	h.ExpectValue(LivingTV.On, true)
+}

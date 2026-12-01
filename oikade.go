@@ -555,7 +555,10 @@ func (r *FlowRun) sets(parts []flowPart) (engine.Sets, error) {
 			continue
 		}
 		c := p.claim()
-		if len(c.writes) == 0 {
+		switch {
+		case c.err != nil:
+			errs = append(errs, c.err)
+		case len(c.writes) == 0:
 			errs = append(errs, errors.New("a part writes nothing"))
 		}
 		for _, t := range c.targets() {
@@ -691,6 +694,7 @@ type Claim struct {
 	writes   []Write
 	claimFor time.Duration
 	until    engine.Until
+	err      error
 }
 
 // For ends the claim after d, or at its UntilNext if that comes first.
