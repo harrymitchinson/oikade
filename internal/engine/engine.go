@@ -845,6 +845,11 @@ func arbitrates(dev ident.ID, name string) string {
 	return fmt.Sprintf("%s (arbitrates %s, so the set needs for or until)", dev.Name, name)
 }
 
+// unranked is a Room member left out because its decision has no line for the rule.
+func unranked(dev ident.ID, name string) string {
+	return fmt.Sprintf("%s (its decision on %s has no line for the rule)", dev.Name, name)
+}
+
 // otherType is a Room member left out because it isn't one of the rule's device types.
 func otherType(dev ident.ID, snap hub.Snapshot) string {
 	return fmt.Sprintf("%s (%s, not one of the rule's device types)", dev.Name, cmp.Or(devicetype.Join(snap.DeviceTypes), "no device type"))
@@ -922,6 +927,11 @@ func (e *Engine) actSets(ctx context.Context, key ident.ID, sets []action) (ok b
 			case !found || !snap.Discovered || !slices.Contains(snap.Info.Capabilities, a.capability):
 			case !snap.OfTypes(a.types):
 				others = append(others, otherType(dev, snap))
+			case !snap.Ranks(a.capability, ruleSource(key.Name)):
+				// Its own decision has no line for the rule, so it's left to that, as the scene list's
+				// room writes leave it, with an end or without.
+				matched = true
+				others = append(others, unranked(dev, a.capability))
 			case snap.Controls(a.capability) && !a.ends():
 				matched = true
 				arbitrated = append(arbitrated, arbitrates(dev, a.capability))

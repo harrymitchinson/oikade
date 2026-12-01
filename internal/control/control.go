@@ -282,6 +282,12 @@ func (s Settings) isName(v float64) bool {
 	return v == math.Trunc(v) && v >= 0 && v < float64(s.Names)
 }
 
+// Ranked says a decision with these lines takes a claim from source: it has a line for it, or for
+// every flow, or no lines at all.
+func Ranked(lines []string, source string) bool {
+	return len(lines) == 0 || slices.Contains(lines, source) || slices.Contains(lines, LineFlows)
+}
+
 // Claim adds c, replacing any claim from the same source.
 func (a *Arbiter) Claim(c Claim) error {
 	if c.Source == "" {
@@ -293,7 +299,7 @@ func (a *Arbiter) Claim(c Claim) error {
 	if err := a.checkValue(c.Value); err != nil {
 		return err
 	}
-	if l := a.settings.Lines; len(l) > 0 && !slices.Contains(l, c.Source) && !slices.Contains(l, LineFlows) {
+	if !Ranked(a.settings.Lines, c.Source) {
 		return fmt.Errorf("%s isn't a line of the decision, which has no Flows line for it", c.Source)
 	}
 	c.External, c.Baseline, c.NoBaseline = false, 0, false

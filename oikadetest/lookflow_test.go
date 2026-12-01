@@ -180,3 +180,27 @@ func TestAFlowTheListDoesntRankSetsWhatItDoesntWrite(t *testing.T) {
 	h.ExpectFinished("plugs-on")
 	h.ExpectValue(LivingTV.On, true)
 }
+
+// A flow's room claim sets the room's other members and leaves one with its own decision, which has
+// no Flows line for the flow, to that decision. The step succeeds.
+func TestARoomsClaimLeavesAMemberToItsOwnDecision(t *testing.T) {
+	home := oikade.NewHome(oikade.Options{})
+	living := home.Room(Living, oikade.Lights)
+	bright := home.Look("bright").Set(living.Brightness.To(100))
+	home.Flow("brighten", func(r *oikade.FlowRun) { r.Set(bright.For(time.Hour)) }).When(button.Becomes(true))
+	home.Decide(LivingSpot.Brightness).Default(60)
+	devices := append(filmDevices(), oikadetest.Device{
+		Name: "button", Capabilities: []string{on}, Values: map[string]any{on: false},
+	})
+	h := oikadetest.New(t, home, oikadetest.Options{Start: at("20:00"), Devices: devices})
+	h.ExpectValue(LivingSpot.Brightness, 60.0)
+	h.Set(button, true)
+	h.ExpectFinished("brighten")
+	h.ExpectValue(LivingLamp.Brightness, 100.0)
+	h.ExpectValue(LivingSpot.Brightness, 60.0)
+	for _, c := range h.Claims(LivingSpot.Brightness) {
+		if c.Source == "flow/brighten" {
+			t.Errorf("the spot has the flow's claim: %+v", c)
+		}
+	}
+}
