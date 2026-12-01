@@ -158,7 +158,7 @@ Publish `online` when the device is reachable and `offline` when it isn't. Repub
 
 ### `<id>/set`
 
-Oikade sends one or more of a device's capabilities in one message, such as `{"mode":"cool","on":true,"setpoint":22}`, each once, already validated against the registry and the device's announced capabilities. Apply them as one change, then report the result through `<id>/state`. Don't retain anything on this topic. For now Oikade sends one capability per message, and a plugin takes several so that a light, say, comes on at its brightness rather than before it (OIK-401).
+Oikade sends one or more of a device's capabilities in one message, such as `{"mode":"cool","on":true,"setpoint":22}`, each once, already validated against the registry and the device's announced capabilities. Apply them as one change, then report the result through `<id>/state`. Don't retain anything on this topic. Oikade sends each device its part of a change as one message, with only what changed, so that a light, say, comes on at its brightness rather than before it (OIK-401).
 
 - **Where the platform has one command for them all, send that,** such as one Hue light command with its on and brightness.
 - **Otherwise apply them in the contract's order:** an `on` of false first, then the other capabilities by name, then an `on` of true. So a light goes off before it changes, and changes before it comes on. The Go SDK hands `Set` the values in that order.

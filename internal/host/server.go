@@ -221,7 +221,7 @@ func (s *server) handle(conn *wire.Conn, generation uint64) {
 		defer close(drained)
 		for m := range work {
 			s.send(sess, s.answer(m))
-			if m.Type == wire.TypeClaim {
+			if m.Type == wire.TypeClaim || m.Type == wire.TypeClaims {
 				fault.Hit(fault.HostClaimReplied)
 			}
 		}
@@ -677,6 +677,33 @@ func (s *server) claim(device, capability string, c control.Claim) (bool, error)
 	return arbitrated, err
 }
 
+// claims makes and ends claims for your process as one batch, so each device's part of it is one
+// set, with what claim and release do for each about the claims owed an end.
+func (s *server) claims(changes []wire.ClaimChange) ([]int, error) {
+	s.heldMu.Lock()
+	defer s.heldMu.Unlock()
+	batch := make([]engine.ClaimChange, len(changes))
+	for i, c := range changes {
+		batch[i] = engine.ClaimChange{Device: key(c.Device), Capability: c.Capability, Claim: c.Claim, Source: c.Source}
+		if c.Claim == nil {
+			delete(s.held, heldRelease{Device: c.Device, Capability: c.Capability, Source: c.Source})
+		}
+	}
+	unarbitrated, err := s.engine.Claims(s.ctx, batch)
+	for _, c := range changes {
+		if c.Claim == nil {
+			continue
+		}
+		r := heldRelease{Device: c.Device, Capability: c.Capability, Source: c.Claim.Source}
+		if _, owed := s.held[r]; owed {
+			if now, ok := s.engine.ClaimOf(key(c.Device), c.Capability, c.Claim.Source); ok && now.Value == c.Claim.Value {
+				delete(s.held, r)
+			}
+		}
+	}
+	return unarbitrated, err
+}
+
 // release ends a claim for your process, which is then no longer owed an end.
 func (s *server) release(device, capability, source string) (bool, error) {
 	s.heldMu.Lock()
@@ -911,8 +938,14 @@ func (s *server) answer(m wire.Message) wire.Message {
 		if !s.hold(m.Source, m.Below) {
 			err = s.engine.ReleaseClaims(s.ctx, m.Source, m.Below)
 		}
+	case wire.TypeClaims:
+		reply.Unarbitrated, err = s.claims(m.Claims)
 	case wire.TypeSet:
-		err = s.setter.Set(writtenByRule(s.ctx, m.Source), key(m.Device), m.Capability, m.Value)
+		writes := make([]driver.Write, len(m.Writes))
+		for i, w := range m.Writes {
+			writes[i] = driver.Write{Capability: w.Capability, Value: w.Value, By: ruleWriter(w.Source)}
+		}
+		err = s.setter.Set(s.ctx, key(m.Device), writes...)
 	case wire.TypeSaveHold:
 		if m.Hold == nil {
 			err = errors.New("saving a hold needs its state")

@@ -98,16 +98,16 @@ func TestAWriteIsLoggedWithWhoseItIs(t *testing.T) {
 	recorded := recordedSetter{emit: func(e api.Event) { events = append(events, e) }, setter: &writes{}}
 	srv := &server{ctx: t.Context(), setter: recorded}
 	for _, source := range []string{"Rule/fan on humid", "Rule/morning", control.SourceMatter, ""} {
-		m := wire.Message{Type: wire.TypeSet, Device: "fan", Capability: capability.On, Value: true, Source: source}
+		m := wire.Message{Type: wire.TypeSet, Device: "fan", Writes: []wire.Write{{Capability: capability.On, Value: true, Source: source}}}
 		if reply := srv.answer(m); reply.Error != "" {
 			t.Fatal(reply.Error)
 		}
 	}
 	bridge := &matterWrites{engine: eng, devices: devices, setter: recorded, restore: func(ident.ID, string, any) {}}
-	if err := bridge.Set(t.Context(), key("fan"), capability.On, false); err != nil {
+	if err := bridge.Set(t.Context(), key("fan"), driver.Write{Capability: capability.On, Value: false}); err != nil {
 		t.Fatal(err)
 	}
-	if err := recorded.Set(driver.WithWriter(t.Context(), control.SourceCommand), key("fan"), capability.On, true); err != nil {
+	if err := recorded.Set(t.Context(), key("fan"), driver.Write{Capability: capability.On, Value: true, By: control.SourceCommand}); err != nil {
 		t.Fatal(err)
 	}
 	by := make([]string, 0, len(events))

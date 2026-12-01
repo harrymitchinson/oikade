@@ -62,7 +62,7 @@ Both sides run the real `internal/engine`. The host's engine has no rules: it ru
 
 Your process is your binary, built from `oikade`, the public package at the module root. A home's `main` adds decisions, flows and plugins to an `oikade.Home` and calls its `Run`. Its exported API can't mention `internal/`, which `internal/apicheck` checks in a test.
 
-A write's context says whose it is (`driver.WithWriter`). The engine marks a rule's, the socket carries it as the set's `source`, and the host's `recordedSetter`, which every write to a device goes through, puts it in the event log as the write's `by`. A controller's write and `oikade set`'s are marked the same way.
+Each write in a set says whose it is (`driver.Write.By`). The engine marks a rule's, the socket carries it as the write's `source`, and the host's `recordedSetter`, which every write to a device goes through, puts it in the event log as the write's `by`. A controller's write and `oikade set`'s are marked the same way.
 
 [host-protocol.md](host-protocol.md) has every message between the two.
 
@@ -296,8 +296,8 @@ Primitives, certificates and setup payloads are checked against published vector
 
 - **They're coalesced** (`matterbridge.Coalescer`). Per device and capability, the last command in a 50 ms window wins, and one that matches the device's state is dropped.
 - **A capability that travels,** as a blind's `position` does, gathers until 1.5 s after the last write instead, because the Home app sends a slider's drag as it goes, and each write would stop the motor to start the next. A StopMotion ends its burst at once (`Coalescer.Send`, OIK-337).
-- **A device's bursts go one at a time, in order,** so a slow device can't take an older command after a newer one. Within one, a value goes before an `on` and after an off, so a SystemMode's `mode` goes first.
-- **`matterWrites` arbitrates them.** It refuses against a Safety claim, on disk or in an arbiter, then records the write, so the device's change counts as `Matter`.
+- **A device's bursts go one at a time, in order,** so a slow device can't take an older command after a newer one. Each goes as one set, which the plugin applies in the contract's order, so a SystemMode's `mode` goes with its `on`.
+- **`matterWrites` arbitrates them.** It leaves out a write a Safety claim refuses, on disk or in an arbiter, records the rest, so the device's change counts as `Matter`, and sends them as one set.
 - **A Window Covering logs each command** a controller sends, with its target, as `Took Matter command`, so the log says what was asked as well as what was written (OIK-337).
 
 ### Commissioning
@@ -413,7 +413,7 @@ The writes the holds start in one look, a report or a timer, then run in order (
 2. **Then claims go highest level first,** so a Safety claim is in before a Normal one from the same report, and the arbiter never writes the Normal value, even for a moment.
 3. **Plain writes, with no `Control` to arbitrate them, go the other way:** ends first, since a bool hold's end writes the opposite of its value, then lowest level first, so a start's value, and the highest level's, is the one that stays.
 
-Only writes that can reach the same device wait for each other: in one room, or to one device with no room, and a write to a group's members joins the rooms they're in. A flow the same look sets off starts once those writes are in. `oikade replay` puts a device's changes at the same moment back into one report.
+Only writes that can reach the same device wait for each other: in one room, or to one device with no room, and a write to a group's members joins the rooms they're in. Their claims are made together once they've all run, as one batch, which your process sends the host in one `claims` message, so each device's part reaches it as one set (OIK-401). A hold's state is saved once its batch is in, so an end's release still comes before its save. A flow the same look sets off starts once those writes are in. `oikade replay` puts a device's changes at the same moment back into one report.
 
 ### Arbitration
 
@@ -425,6 +425,7 @@ Only writes that can reach the same device wait for each other: in one room, or 
 - **Sources keep their stored form.** The engine and the store keep a claim's source as `Rule/<key>`, `Matter`, `Device` or `Command`, and a rule's key as `<device> <capability> <case>` or a flow's name, so saved claims, pauses and lines don't move. The host API and `internal/simhome` give it as its ref (`control.SourceRef`, and `control.RuleKey` back), whose grammar is `internal/ident`'s `ParseRef`.
 - **A write settles before a report counts.** A report that differs from the arbiter's last write is ignored while the write settles, for `capability.SettleOf`: the capability's `Spec.Settle` (2 min for `position`, 30 s for `locked`) or `DefaultSettle` (5 s). The device's value is looked at again once that's up, so a blind's travel isn't an outside change, and one that stopped partway is. A write from Matter or `oikade set` settles the same way, except that the report it's waiting for counts at once, and it matches the device's change for 25 s after it has settled.
 - **A restarted arbiter trusts the first report.** An arbiter that starts from a saved state, as after the host starts, takes the device's first report as what the device is now, never as an outside change. It does the same when a driver gets a new process, and a write may not have been made (`Engine.DriverReturned`). So whether a report or a deploy's removals come first at startup doesn't decide an Override (OIK-318), and the arbiter writes the winner again if the device disagrees.
+- **A device gets one set per batch** (OIK-401). A decision leaves its write due, and once whatever is deciding has settled every arbiter it touches, the engine sends each device one set of its due writes, with only what changed (`Engine.flushWrites`). A batch is a look's claims, a `claims` message from your process, a report, a claim or release from `oikade set` or a controller, or everything due at one instant, such as two claims that end together. Two batches stay two: nothing waits to join them, and a write still on its way to a device doesn't hold up the next.
 - **An arbiter writes nothing to a device that's offline.** The contract has no acknowledgement of a `/set`, so a command to a device out of reach is lost without a word. An arbiter holds its write while the device's driver says it's offline, and decides again when it's back (`Engine.availabilityChanged`, OIK-389). A write the device hadn't reported when it went counts as lost, as when a driver gets a new process, so a device that comes back as it was is written again.
 
 ## Simulated homes and replay

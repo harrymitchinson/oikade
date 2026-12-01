@@ -17,7 +17,7 @@ The host starts your binary as `<binary> automations`, with its own environment 
 A process has 5 seconds to send its `hello`:
 
 ```json
-{"type":"hello","version":9,"role":"automations","rules":["ewelink/1000a1b2c3 on humid","morning"]}
+{"type":"hello","version":11,"role":"automations","rules":["ewelink/1000a1b2c3 on humid","morning"]}
 ```
 
 A device is its key throughout, its hardware, as an `oikade.Device` line in a home has it: `<plugin>/<id>`, such as `ewelink/1000a1b2c3`, or `simulator/<id>` for a simulated device. A device has no other name here (OIK-395).
@@ -91,7 +91,8 @@ Each request has an `id`, and gets a `reply` with the same one. Requests are car
 | `claim` | `device`, `capability`, `claim` | Makes a claim on an arbitrated capability. The reply means it's on disk | `arbitrated`: false if it isn't, so the process writes it instead |
 | `release` | `device`, `capability`, `source` | Ends a source's claim. The reply means it's on disk | `arbitrated`, as for `claim` |
 | `releaseAll` | `source`, optional `below` | Ends a source's claims everywhere, or with `below` only those under that level (3 is Safety). The reply means it's on disk | |
-| `set` | `device`, `capability`, `value`, and `source`, the rule it's for | Writes a capability | |
+| `claims` | `claims`, each a `device` and `capability`, with a `claim`, or a `source` whose claim ends | Makes and ends claims as one batch: what one look at your rules changes on the devices one write group reaches. Every arbiter they touch settles before anything's written, so each device gets one set. The reply means they're on disk | `unarbitrated`: the claims on capabilities the host doesn't arbitrate, by their place in `claims`, which the process writes instead |
+| `set` | `device`, `writes`, each a `capability`, `value` and `source`, the rule it's for | Writes a device's capabilities as one change | |
 | `saveHold` | `rule`, `hold` | Saves a hold's state. The reply means it's on disk | |
 | `deleteHold` | `rule` | Forgets a hold's state. The reply means it's on disk | |
 | `saveFire` | `rule`, `time` | Saves when a rule's timers were last accounted for. The reply means it's on disk | |
@@ -117,7 +118,7 @@ Each request has an `id`, and gets a `reply` with the same one. Requests are car
 A plugin your home imports has its own session on the same socket. The host starts your binary as `<binary> plugin <name>`, with the same environment as your automations, and `<name>` comes from `plugins` in what [check mode](#check-mode) prints. The process says who it is:
 
 ```json
-{"type":"hello","version":9,"role":"plugin","plugin":"ewelink-lan"}
+{"type":"hello","version":11,"role":"plugin","plugin":"ewelink-lan"}
 ```
 
 The `welcome` has `topic`, the plugin's topic root, `declared`, the devices on record for it, and `setTimeout`. The host refuses a plugin it doesn't know, and a second connection for one that's connected.
@@ -136,7 +137,7 @@ A process answers only once its engine's lock is free. A condition stuck in a lo
 
 ## When a session ends
 
-- **A failed `claim`, `release`, `releaseAll` or `journal` ends the session,** because what's on disk is then unknown, and the next process works it out from what is.
+- **A failed `claim`, `release`, `releaseAll`, `claims` or `journal` ends the session,** because what's on disk is then unknown, and the next process works it out from what is.
 - **A process that loses the host exits at once,** since it can't act. If a request isn't answered in 30 seconds, the session counts as lost.
 - **A process that falls 4096 messages behind is disconnected,** and its replacement starts from a fresh `welcome`.
 

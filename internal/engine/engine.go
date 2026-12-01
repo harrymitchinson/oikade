@@ -153,9 +153,11 @@ type Engine struct {
 	loaded map[ident.ID]bool
 	runs   sync.WaitGroup
 
-	// arbs are the arbitrated capabilities by device, and controlDue the devices to look at again.
+	// arbs are the arbitrated capabilities by device, controlDue the devices to look at again, and
+	// writesDue those with a decision for flushWrites to send.
 	arbs       map[ident.ID]map[string]*arb
 	controlDue map[ident.ID]bool
+	writesDue  map[ident.ID]bool
 	// saveDue are the devices whose arbiters saveControls saves next.
 	saveDue  map[ident.ID]bool
 	saveWake chan struct{}
@@ -223,6 +225,7 @@ func (e *Engine) Init() {
 	e.signals.next = e.Clock.Now()
 	e.arbs = map[ident.ID]map[string]*arb{}
 	e.controlDue = map[ident.ID]bool{}
+	e.writesDue = map[ident.ID]bool{}
 	e.saveDue = map[ident.ID]bool{}
 	e.saveWake = make(chan struct{}, 1)
 	e.bridgeWrites = map[ident.ID]map[string]bridgeWrite{}
@@ -547,13 +550,13 @@ func (e *Engine) fireDue(ctx context.Context) {
 	now := e.Clock.Now()
 	for dev := range e.controlDue {
 		delete(e.controlDue, dev)
-		e.syncControls(ctx, dev)
+		e.syncControls(dev)
 	}
 	for dev, arbs := range e.arbs {
 		for name, ar := range arbs {
 			if !ar.next.IsZero() && !now.Before(ar.next) {
 				ar.next = time.Time{}
-				e.decide(ctx, dev, name, ar)
+				e.decide(dev, name, ar)
 			}
 		}
 	}
@@ -566,7 +569,7 @@ func (e *Engine) fireDue(ctx context.Context) {
 	for key, s := range e.rules {
 		if s.hold != nil {
 			if !s.next.At.IsZero() && !now.Before(s.next.At) {
-				e.evaluate(ctx, key, s, now, nil)
+				e.evaluate(key, s, now, nil)
 			}
 			continue
 		}
@@ -587,6 +590,7 @@ func (e *Engine) fireDue(ctx context.Context) {
 		sched.Next = e.reschedule(s, now)
 		e.report(key, sched)
 	}
+	e.flushWrites(ctx)
 	e.startWrites(ctx)
 }
 
@@ -652,7 +656,7 @@ func (e *Engine) handle(ctx context.Context, changes []driver.Update) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, u := range changes {
-		e.outside(ctx, u)
+		e.outside(u)
 	}
 	now := e.Clock.Now()
 	e.observeAverages(changes, now)
@@ -674,7 +678,7 @@ func (e *Engine) handle(ctx context.Context, changes []driver.Update) {
 			if devices == nil {
 				devices = e.home()
 			}
-			e.evaluate(ctx, key, s, now, devices)
+			e.evaluate(key, s, now, devices)
 			evaluated = true
 			continue
 		}
@@ -691,6 +695,7 @@ func (e *Engine) handle(ctx context.Context, changes []driver.Update) {
 		}
 	}
 	e.triggerSignals(signalled)
+	e.flushWrites(ctx)
 	e.startWrites(ctx)
 	if evaluated || len(e.signals.list) > 0 {
 		// The evaluation may have moved a hold's or a signal's next look earlier.
@@ -874,7 +879,7 @@ func (e *Engine) act(ctx context.Context, key ident.ID, a action) (ok bool, arbi
 	if e.arbitrated(dev, a.capability) && e.claim(ctx, key, dev, a.capability, e.setClaim(key, a)) {
 		return true, nil
 	}
-	if err := e.Setter.Set(writtenFor(ctx, ruleSource(key.Name)), dev, a.capability, a.value); err != nil {
+	if err := e.Setter.Set(ctx, dev, driver.Write{Capability: a.capability, Value: a.value, By: ruleSource(key.Name)}); err != nil {
 		e.Log.Error("Failed to run Rule action", "err", err, "rule", e.ruleRef(key), "device", ident.DeviceRef(a.device), "capability", a.capability)
 		return false, nil
 	}
@@ -911,7 +916,7 @@ func (e *Engine) setRoom(ctx context.Context, key ident.ID, a action) (ok bool, 
 				continue
 			}
 		}
-		if err := e.Setter.Set(writtenFor(ctx, ruleSource(key.Name)), dev, a.capability, a.value); err != nil {
+		if err := e.Setter.Set(ctx, dev, driver.Write{Capability: a.capability, Value: a.value, By: ruleSource(key.Name)}); err != nil {
 			log.Error("Failed to run Rule action", "err", err, "device", ref(dev), "room", a.room, "capability", a.capability)
 			ok = false
 		}

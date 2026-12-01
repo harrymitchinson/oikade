@@ -282,11 +282,24 @@ func (c *Client) ReleaseClaims(ctx context.Context, source string, below control
 	return err
 }
 
-// Set writes a capability through the host, for the rule ctx says it's for.
-func (c *Client) Set(ctx context.Context, dev ident.ID, capability string, value any) error {
-	_, err := c.request(ctx, Message{
-		Type: TypeSet, Device: dev.Name, Capability: capability, Value: value, Source: driver.Writer(ctx),
-	})
+// Claims implements engine.Arbitration, handling failure as Claim does.
+func (c *Client) Claims(ctx context.Context, changes []engine.ClaimChange) ([]int, error) {
+	m := Message{Type: TypeClaims, Claims: make([]ClaimChange, len(changes))}
+	for i, ch := range changes {
+		m.Claims[i] = ClaimChange{Device: ch.Device.Name, Capability: ch.Capability, Claim: ch.Claim, Source: ch.Source}
+	}
+	r, err := c.request(ctx, m)
+	c.failUnsaved(err)
+	return r.Unarbitrated, err
+}
+
+// Set writes a device's capabilities through the host as one change, each for the rule it's by.
+func (c *Client) Set(ctx context.Context, dev ident.ID, writes ...driver.Write) error {
+	m := Message{Type: TypeSet, Device: dev.Name, Writes: make([]Write, len(writes))}
+	for i, w := range writes {
+		m.Writes[i] = Write{Capability: w.Capability, Value: w.Value, Source: w.By}
+	}
+	_, err := c.request(ctx, m)
 	return err
 }
 

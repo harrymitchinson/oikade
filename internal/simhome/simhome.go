@@ -289,30 +289,43 @@ func (s *Sim) notice(eng *engine.Engine) {
 	}
 }
 
-// set is a device taking a write, which works at once.
-func (s *Sim) set(_ context.Context, dev ident.ID, name string, value any) error {
-	v, err := capability.Validate(name, value)
-	if err != nil {
-		return err
+// set is a device taking a set, which works at once, and is refused whole if any of it is invalid.
+func (s *Sim) set(_ context.Context, dev ident.ID, writes ...driver.Write) error {
+	values := make(map[string]any, len(writes))
+	for _, w := range writes {
+		v, err := capability.Validate(w.Capability, w.Value)
+		if err != nil {
+			return err
+		}
+		values[w.Capability] = v
 	}
 	s.mu.Lock()
-	s.writes = append(s.writes, Write{Time: s.clock.Now(), Device: dev.Name, Capability: name, Value: v})
-	s.note("Wrote "+ident.CapabilityRef(dev.Name, name).String(), fmt.Sprintf(" = %v", v))
+	for _, w := range writes {
+		v := values[w.Capability]
+		s.writes = append(s.writes, Write{Time: s.clock.Now(), Device: dev.Name, Capability: w.Capability, Value: v})
+		s.note("Wrote "+ident.CapabilityRef(dev.Name, w.Capability).String(), fmt.Sprintf(" = %v", v))
+	}
 	s.mu.Unlock()
-	return s.report(dev, name, v)
+	return s.report(dev, values)
 }
 
-func (s *Sim) report(dev ident.ID, name string, value any) error {
+// report is the device reporting values, as one report.
+func (s *Sim) report(dev ident.ID, values map[string]any) error {
 	snap, ok := s.store.Get(dev)
 	if !ok {
 		return fmt.Errorf("no device %s", dev.Name)
 	}
 	now := s.clock.Now()
 	s.store.Seen(dev, now)
-	if previous, known := snap.Values[name]; known && previous == value {
-		return nil
+	var changes []driver.Update
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		if previous, known := snap.Values[name]; !known || previous != values[name] {
+			changes = append(changes, driver.Update{Device: dev, Capability: name, Value: values[name], Previous: snap.Values[name], Time: now})
+		}
 	}
-	s.store.Changed(driver.Update{Device: dev, Capability: name, Value: value, Previous: snap.Values[name], Time: now})
+	if len(changes) > 0 {
+		s.store.Changed(changes...)
+	}
 	return nil
 }
 

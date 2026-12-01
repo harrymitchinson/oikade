@@ -35,7 +35,7 @@ func TestRemovingADeviceEndsItsSavedClaims(t *testing.T) {
 	controls := &engine.Stored[engine.ControlState]{Values: data.Namespace(engine.ControlStatesNamespace), Log: logging.Discard()}
 	eng := &engine.Engine{Log: logging.Discard(), Controls: controls}
 	devices := hub.NewStore(logging.Discard(), eng)
-	eng.Store, eng.Setter = devices, driver.SetterFunc(func(context.Context, ident.ID, string, any) error { return nil })
+	eng.Store, eng.Setter = devices, driver.SetterFunc(func(context.Context, ident.ID, ...driver.Write) error { return nil })
 	eng.Init()
 	ctx, cancel := context.WithCancel(t.Context())
 	running := make(chan struct{})
