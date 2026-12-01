@@ -50,10 +50,23 @@ func TestSetSaysWhatTheDeviceWasLeftAt(t *testing.T) {
 		}, "hardware/kasa/desk1/on is false, not true: case/kasa/desk1/on/frost holds it, resting until 17:30"},
 		{"written back", &api.Capability{Name: "on", Value: false, Level: "Default"},
 			"hardware/kasa/desk1/on is false, not true: no line applies, so its Default wins"},
+		{"nothing sets it", &api.Capability{Name: "on", Value: true, Level: "None"},
+			"hardware/kasa/desk1/on is true: nothing sets it"},
 	} {
 		if got := outcome("kasa/desk1", "on", true, tc.c); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// A capability nothing sets says so in status, as a rule's line and in a device's table.
+func TestStatusSaysWhenNothingSetsACapability(t *testing.T) {
+	if got := why(api.Capability{Name: "position", Value: 100.0, Level: "None"}); got != "nothing sets it" {
+		t.Errorf("got %q", got)
+	}
+	held := api.Capability{Name: "on", Value: false, Level: "None", Limit: "MaximumOn"}
+	if got := why(held); got != "nothing sets it, resting after its MaximumOn" {
+		t.Errorf("held back: got %q", got)
 	}
 }
 

@@ -98,7 +98,7 @@ Only the closing boundary says it's all there. The host keeps the upload in `upl
 
 `oikade status REF --json` narrows it, and keeps its shape: `home` is always there, a kind no ref names is an empty array, and `matter` is `null` unless it's named.
 
-A capability has its `name`, its `ref`, such as `hardware/hue/0x2/on`, and its `value`, and, if it's arbitrated, its winning `level` and the value it `wanted`, the `case` that wins, a `limit` holding the winner back until `limitUntil`, and its `claims`, highest first. Each claim has a `source`, the [ref](devices.md#refs) of who made it, such as `case/hue/0x2/on/humid` or `matter`, the `case` that made it if one did, its `level` and `value`, and `winner`, `latched` and `expires` where they apply.
+A capability has its `name`, its `ref`, such as `hardware/hue/0x2/on`, and its `value`, and, if it's arbitrated, its winning `level`, `None` when nothing sets it, and the value it `wanted`, which it has none of then unless a limit is writing one, the `case` that wins, a `limit` holding the winner back until `limitUntil`, and its `claims`, highest first. Each claim has a `source`, the [ref](devices.md#refs) of who made it, such as `case/hue/0x2/on/humid` or `matter`, the `case` that made it if one did, its `level` and `value`, and `winner`, `latched` and `expires` where they apply.
 
 Each rule has its `name`, its `ref`, which `pause` and `resume` take, its `kind` (`case` or `flow`, or none for a paused rule no running code names), `safety` and `paused`, and a case's `device`, its hardware, `capability` and `case`. A case that isn't paused also has its state, from what it last saved (OIK-215):
 

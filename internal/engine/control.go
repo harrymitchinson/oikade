@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"slices"
@@ -40,7 +41,9 @@ func controlSettings(c control.Entry, loc *time.Location) (control.Settings, err
 	}
 
 	var errs []error
-	if def, err := capability.ParseJSON(c.Capability, c.Default); err != nil {
+	if def := bytes.TrimSpace(c.Default); len(def) == 0 || string(def) == "null" {
+		s.NoDefault = true
+	} else if def, err := capability.ParseJSON(c.Capability, c.Default); err != nil {
 		errs = append(errs, fmt.Errorf("default: %w", err))
 	} else {
 		s.Default = capability.Float(def)
