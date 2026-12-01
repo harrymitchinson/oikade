@@ -281,15 +281,15 @@ func TestSet(t *testing.T) {
 		t.Error("Set accepted a capability the device doesn't have")
 	}
 
-	// A set of several goes in its order, and one with a capability the device lacks goes not at all.
+	// A set of several is one message, and one with a capability the device lacks goes not at all.
 	const lampSet = "z2m/0x000b57fffe000001/set"
 	before := len(bus.Sent(lampSet))
 	several := []contract.SetValue{{Capability: capability.Brightness, Value: 40.0}, {Capability: capability.On, Value: true}}
 	if err := i.Set(ctx, lamp, several...); err != nil {
 		t.Fatal(err)
 	}
-	if sent := bus.Sent(lampSet)[before:]; !slices.Equal(sent, []string{`{"brightness":102}`, `{"state":"ON"}`}) {
-		t.Errorf("a set of brightness and on sent %v, want the brightness and then the on", sent)
+	if sent := bus.Sent(lampSet)[before:]; !slices.Equal(sent, []string{`{"brightness":102,"state":"ON"}`}) {
+		t.Errorf("a set of brightness and on sent %v, want them in one message", sent)
 	}
 	before = len(bus.Sent(lampSet))
 	unknown := []contract.SetValue{{Capability: capability.On, Value: true}, {Capability: capability.Mode, Value: "cool"}}
@@ -298,6 +298,9 @@ func TestSet(t *testing.T) {
 	}
 	if sent := bus.Sent(lampSet)[before:]; len(sent) != 0 {
 		t.Errorf("a set refused for one capability sent %v", sent)
+	}
+	if err := i.Set(ctx, lamp); err == nil {
+		t.Error("Set accepted a set of nothing")
 	}
 	if err := i.Set(ctx, ghost, contract.SetValue{Capability: capability.On, Value: true}); err == nil {
 		t.Error("Set accepted an unpaired device")

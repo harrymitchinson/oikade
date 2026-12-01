@@ -188,8 +188,8 @@ func (b *bridge) Serve(ctx context.Context, p *plugin.Plugin) error {
 	return nil
 }
 
-// Set implements plugin.Handler. It sends Zigbee2MQTT one message per capability, in the command's
-// order. The result is reported when Zigbee2MQTT publishes it.
+// Set implements plugin.Handler. It sends Zigbee2MQTT the whole command as one message. The result
+// is reported when Zigbee2MQTT publishes it.
 func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetCommand) error {
 	b.mu.Lock()
 	up := b.up

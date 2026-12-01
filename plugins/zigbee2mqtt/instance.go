@@ -103,9 +103,12 @@ func (i *Instance) SetDevices(declared map[string]ident.ID) {
 	emit()
 }
 
-// Set publishes a /set command for each value, in order, once it has checked that the device has
-// every one.
+// Set publishes one /set command with every value, which Zigbee2MQTT applies together, as a light's
+// state and brightness. It refuses a set of none, or one with a capability the device lacks.
 func (i *Instance) Set(ctx context.Context, dev ident.ID, values ...contract.SetValue) error {
+	if len(values) == 0 {
+		return fmt.Errorf("a set of nothing for device %s", dev)
+	}
 	i.mu.Lock()
 	var ieee string
 	for addr, d := range i.declared {
@@ -118,26 +121,24 @@ func (i *Instance) Set(ctx context.Context, dev ident.ID, values ...contract.Set
 	if ieee == "" || p == nil {
 		return fmt.Errorf("device %s is not paired with %s", dev, i.Key)
 	}
-	payloads := make([][]byte, len(values))
-	for n, v := range values {
+	command := make(map[string]any, len(values))
+	for _, v := range values {
 		idx := slices.IndexFunc(p.bindings, func(b binding) bool { return b.capability == v.Capability })
 		if idx < 0 {
 			return fmt.Errorf("device %s has no capability %s", dev, v.Capability)
 		}
 		b := p.bindings[idx].setter()
-		payload, err := json.Marshal(map[string]any{b.property: b.encode(v.Value)})
-		if err != nil {
-			return err
+		if _, twice := command[b.property]; twice {
+			return fmt.Errorf("device %s sets %s twice", dev, b.property)
 		}
-		payloads[n] = payload
+		command[b.property] = b.encode(v.Value)
 	}
-	for _, payload := range payloads {
-		// Address by IEEE: the friendly name is Zigbee2MQTT's own and may change at any time.
-		if err := i.Bus.Publish(ctx, i.BaseTopic+"/"+ieee+"/set", payload, false); err != nil {
-			return err
-		}
+	payload, err := json.Marshal(command)
+	if err != nil {
+		return err
 	}
-	return nil
+	// Address by IEEE: the friendly name is Zigbee2MQTT's own and may change at any time.
+	return i.Bus.Publish(ctx, i.BaseTopic+"/"+ieee+"/set", payload, false)
 }
 
 func (i *Instance) handle(m mqtt.Message) {

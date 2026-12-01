@@ -90,7 +90,7 @@ Values Zigbee2MQTT retains come back with the plugin. After each device list, th
 
 A write goes to the device's IEEE address, `<base>/<IEEE address>/set`, so a rename can't send it elsewhere, and returns once the broker has it. Zigbee2MQTT doesn't confirm it: what the device reports next is what it did.
 
-A write of several is checked whole, so a capability the device lacks refuses all of it, and then sent as one message per capability, in the contract's order: off first, then the rest, then on.
+A write of several is one message, such as `{"brightness":102,"state":"ON"}`, which Zigbee2MQTT applies together, so a light comes on at that brightness. A capability the device lacks refuses all of it.
 
 ## What it can't do
 

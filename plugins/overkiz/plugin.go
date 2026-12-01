@@ -589,26 +589,42 @@ func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetComm
 	case err != nil:
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, b.timing.set)
-	defer cancel()
-	for _, run := range runs {
-		exec, err := c.execute(ctx, run.url, run.commands...)
-		if err != nil {
+	for i, run := range runs {
+		if err := b.execute(ctx, c, run); err != nil {
+			if i > 0 {
+				b.wake()
+			}
 			return fmt.Errorf("could not set %s on %s: %w", strings.Join(cmd.Capabilities(), " and "), cmd.ID, err)
 		}
-		b.mu.Lock()
-		if exec != "" {
-			b.running[exec] = time.Now()
-		}
-		b.mu.Unlock()
 	}
 	if len(runs) > 0 {
-		select {
-		case b.kick <- struct{}{}:
-		default:
-		}
+		b.wake()
 	}
 	return nil
+}
+
+// execute sends one execution, within timing's set, and counts it as running.
+func (b *bridge) execute(ctx context.Context, c *client, run execution) error {
+	ctx, cancel := context.WithTimeout(ctx, b.timing.set)
+	defer cancel()
+	exec, err := c.execute(ctx, run.url, run.commands...)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	if exec != "" {
+		b.running[exec] = time.Now()
+	}
+	b.mu.Unlock()
+	return nil
+}
+
+// wake has the session look at its executions now, rather than at its next poll.
+func (b *bridge) wake() {
+	select {
+	case b.kick <- struct{}{}:
+	default:
+	}
 }
 
 // execution is commands for one sub-device, sent together.
@@ -621,8 +637,14 @@ type execution struct {
 // refuses the whole set if it can't send any of it.
 func (d *device) executions(values []contract.SetValue) ([]execution, error) {
 	var runs []execution
+	raw := maps.Clone(d.raw)
 	for _, v := range values {
-		sub, commands, err := d.model.write(v.Capability, v.Value, d.raw)
+		sub, commands, err := d.model.write(v.Capability, v.Value, raw)
+		for _, c := range commands {
+			if state, ok := d.model.sets[c.Name]; ok && len(c.Parameters) > 0 {
+				raw[stateKey{sub, state}] = c.Parameters[0]
+			}
+		}
 		switch {
 		case err != nil:
 			return nil, fmt.Errorf("could not set %s on %s: %w", v.Capability, d.id, err)
