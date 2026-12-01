@@ -30,6 +30,11 @@ var (
 		oikade.OccupancySensor
 		Temperature oikade.Number
 	}]("chamber-sensor", Chamber)
+	LivingMotion = oikade.Device[oikade.OccupancySensor]("living-motion", Living)
+	Porch        = oikade.Device[oikade.DimmableLight]("porch", Garden)
+	GardenSpots  = oikade.Device[oikade.DimmableLight]("garden-spots", Garden)
+
+	Garden = oikade.Room("garden")
 )
 
 // at is a time on the day the examples run, in UTC.
@@ -421,4 +426,114 @@ func TestARoomsWriteSkipsADeviceAGroupDecides(t *testing.T) {
 	h.Set(LivingTV.On, true)
 	h.ExpectValue(LivingSpot.Brightness, 15.0)
 	h.ExpectValue(LivingLamp.Brightness, 70.0)
+}
+
+// outingHome is example 3: a scene inside a scene, with its own condition, in Greenwich, where the
+// sun sets at about 16:10 in January.
+func outingHome() *oikade.Home {
+	home := oikade.NewHome(oikade.Options{Location: oikade.NewLocation(51.48, 0)})
+	living, garden := home.Room(Living, oikade.Lights), home.Room(Garden, oikade.Lights)
+	downstairs := home.Group("downstairs", HallwayLamp, CuisineSpots, FrontLock)
+	sensors := home.Group("sensors", LivingMotion, ChambreSensor)
+	lockUp := home.Look("lock-up").Set(FrontLock.Locked.To(true), BackLock.Locked.To(true))
+	porchAfterDark := home.Scene("porch-after-dark", oikade.Daily(oikade.Sunset(0), oikade.Clock("23:00"))).
+		Set(Porch.On.To(true))
+	away := home.Scene("away", oikade.Not(sensors.Occupied.Any())).
+		Delay(30*time.Minute).
+		Set(porchAfterDark, garden.On.To(false), downstairs.On.To(false), living.On.To(false), lockUp)
+	gardenOff := home.Look("garden-off").Set(garden.On.To(false))
+	home.Scenes().OverrideFor(time.Hour).Rank(away, gardenOff)
+	return home
+}
+
+// outingDevices are someone at home in the living room, the lights on and the doors unlocked.
+func outingDevices() []oikadetest.Device {
+	occupied, brightness, locked := string(oikade.Occupied), string(oikade.Brightness), string(oikade.Locked)
+	light := func(name, room string, isOn bool) oikadetest.Device {
+		return oikadetest.Device{
+			Name: name, Room: room, DeviceType: oikade.DimmableLight{}, Capabilities: []string{on, brightness},
+			Values: map[string]any{on: isOn, brightness: 100.0},
+		}
+	}
+	sensor := func(name, room string, isOccupied bool) oikadetest.Device {
+		return oikadetest.Device{
+			Name: name, Room: room, Capabilities: []string{occupied}, Values: map[string]any{occupied: isOccupied},
+		}
+	}
+	lock := func(name, room string) oikadetest.Device {
+		return oikadetest.Device{
+			Name: name, Room: room, Capabilities: []string{locked}, Values: map[string]any{locked: false},
+		}
+	}
+	return []oikadetest.Device{
+		light("porch", "garden", false), light("garden-spots", "garden", true), light("living-lamp", "living", true),
+		light("hallway-lamp", "hallway", true), light("cuisine-spots", "cuisine", true),
+		sensor("living-motion", "living", true), sensor("chamber-sensor", "chamber", false),
+		lock("front-lock", "hallway"), lock("back-lock", "cuisine"),
+	}
+}
+
+func TestExample3ASceneInsideAScene(t *testing.T) {
+	h := oikadetest.New(t, outingHome(), oikadetest.Options{Start: at("19:00"), Devices: outingDevices()})
+	until(h, "19:30")
+	h.Set(LivingMotion.Occupied, false)
+	h.Advance(29 * time.Minute)
+	h.ExpectValue(Porch.On, false)
+	h.ExpectValue(FrontLock.Locked, false)
+
+	// After the Delay, away applies, and porch-after-dark, first in it, sets the porch.
+	until(h, "20:00")
+	h.ExpectValue(Porch.On, true)
+	h.ExpectValue(GardenSpots.On, false)
+	h.ExpectValue(LivingLamp.On, false)
+	h.ExpectValue(HallwayLamp.On, false)
+	h.ExpectValue(CuisineSpots.On, false)
+	h.ExpectValue(FrontLock.Locked, true)
+	h.ExpectValue(BackLock.Locked, true)
+	h.ExpectClaim(Porch.On, "scene/porch-after-dark/in/away/rank/device/porch/on", "Normal")
+
+	// At 23:00 porch-after-dark stops, and the porch's next part in away is the garden's.
+	until(h, "23:00")
+	h.ExpectValue(Porch.On, false)
+	h.ExpectClaim(Porch.On, "scene/away/rank/room/garden/on", "Normal")
+}
+
+func TestExample3SomeoneComesHomeAt21(t *testing.T) {
+	h := oikadetest.New(t, outingHome(), oikadetest.Options{Start: at("19:30"), Devices: outingDevices()})
+	h.Set(LivingMotion.Occupied, false)
+	until(h, "20:00")
+	h.ExpectValue(Porch.On, true)
+	until(h, "21:00")
+	h.Set(LivingMotion.Occupied, true)
+	h.ExpectValue(Porch.On, false) // from garden-off
+	h.ExpectClaim(Porch.On, "scene/garden-off/rank/room/garden/on", "Normal")
+}
+
+func TestExample3SomeonesHomeAt20(t *testing.T) {
+	h := oikadetest.New(t, outingHome(), oikadetest.Options{Start: at("19:00"), Devices: outingDevices()})
+	until(h, "20:00")
+	h.ExpectValue(Porch.On, false) // porch-after-dark is only in away
+}
+
+// An inner scene's Linger ends when the scene it's in stops.
+func TestAnInnerLingerEndsWithTheOuterScene(t *testing.T) {
+	home := oikade.NewHome(oikade.Options{})
+	sensors := home.Group("sensors", LivingMotion, ChambreSensor)
+	tv := home.Scene("tv-on", LivingTV.On).Linger(10 * time.Minute).Set(LivingLamp.On.To(true))
+	away := home.Scene("away", oikade.Not(sensors.Occupied.Any())).Set(tv)
+	home.Scenes().Rank(away).Default(home.Look("lamp-off").Set(LivingLamp.On.To(false)))
+	devices := append(outingDevices(), oikadetest.Device{
+		Name: "living-tv", Room: "living", DeviceType: oikade.OnOffPlugInUnit{}, Capabilities: []string{on},
+		Values: map[string]any{on: false},
+	})
+	h := oikadetest.New(t, home, oikadetest.Options{Start: at("19:00"), Devices: devices})
+	h.ExpectValue(LivingLamp.On, false)
+	h.Set(LivingMotion.Occupied, false)
+	h.Set(LivingTV.On, true)
+	h.ExpectValue(LivingLamp.On, true)
+	h.Set(LivingTV.On, false)
+	h.Advance(2 * time.Minute)
+	h.ExpectValue(LivingLamp.On, true) // tv-on lingers
+	h.Set(LivingMotion.Occupied, true)
+	h.ExpectValue(LivingLamp.On, false)
 }

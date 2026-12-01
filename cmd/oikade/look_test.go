@@ -131,7 +131,8 @@ func aStatus(now time.Time) *api.Status {
 					{
 						Name: "on", Value: true, Level: "Normal", Wanted: true,
 						Claims: []api.Claim{{
-							Source: "scene/warm-living/in/film/rank/room/living/on", Level: "Normal", Value: true, Winner: true,
+							Source: "scene/warm-living/in/film/in/away/rank/room/living/on", Level: "Normal", Value: true,
+							Winner: true,
 						}},
 					},
 					{
@@ -170,6 +171,11 @@ func aStatus(now time.Time) *api.Status {
 				Stopped: []string{"scene/warm-living/in/evening/rank/room/hall/on: no device in room hall has reported on"},
 			},
 			{Name: "scene/lock-up", Ref: "scene/lock-up", Value: &off, Since: &gone, Paused: true},
+			{Name: "scene/away", Ref: "scene/away", Value: &off, Since: &since},
+			{
+				Name: "scene/porch-after-dark", Ref: "scene/porch-after-dark", Value: &on, Since: &gone,
+				In: []string{"scene/away"},
+			},
 		},
 		Plugins: []api.Plugin{
 			{Name: "ewelink-lan", Ref: "plugin/ewelink-lan", Devices: []string{"ewelink-lan/1000ddeeff"}},

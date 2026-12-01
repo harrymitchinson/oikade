@@ -43,6 +43,21 @@ func TestCheckOfScenes(t *testing.T) {
 			b.Set(a)
 			h.Scenes().Default(a)
 		}},
+		{"a scene inside itself", func(h *Home) {
+			night := h.Scene("night", nightTime).Set(lamp.On.To(false))
+			late := h.Scene("late", Daily("01:00", "05:00")).Set(night)
+			night.Set(late)
+			h.Scenes().Rank(night)
+		}},
+		{"a scene latched inside another", func(h *Home) {
+			dark := h.Scene("porch-after-dark", nightTime).LatchUntil(Daily("07:00", "08:00")).Set(lamp.On.To(true))
+			h.Scenes().Rank(h.Scene("away", Not(lamp.On)).Set(dark))
+		}},
+		{"a scene latched two scenes deep", func(h *Home) {
+			dark := h.Scene("porch-after-dark", nightTime).LatchUntil(Daily("07:00", "08:00")).Set(lamp.On.To(true))
+			away := h.Scene("away", Not(lamp.On)).Set(dark)
+			h.Scenes().Rank(h.Scene("holiday", Daily("00:00", "23:59")).Set(away))
+		}},
 		{"a look and a scene that write nothing", func(h *Home) {
 			h.Scenes().Rank(h.Scene("night", nightTime)).Default(h.Look("bare"))
 		}},
