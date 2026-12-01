@@ -39,7 +39,8 @@ func thrownAway(s oikade.Claim, g oikade.Bool, n oikade.Number, r *oikade.FlowRu
 
 // Results that aren't oikade values, or calls that do something.
 func notFlagged(s oikade.Claim, g oikade.Bool, r *oikade.FlowRun, st oikade.Snapshot) {
-	// A decision, a flow, a signal, a plugin and a declared device are the home's as they're built.
+	// A decision, a flow, a signal, a plugin, a look, a scene, the scene list and a declared device are
+	// the home's as they're built.
 	home := oikade.NewHome()
 	oikade.Device[oikade.OnOffLight]("zigbee/0x1")
 	home.Decide(g).Case("a", true, g).Default(false)
@@ -47,6 +48,10 @@ func notFlagged(s oikade.Claim, g oikade.Bool, r *oikade.FlowRun, st oikade.Snap
 	home.Signal("a", g).Linger(1)
 	home.Plugin("a", nil)
 	home.Plugin("b", nil).HideFromMatter()
+	look := home.Look("a")
+	look.Set(s)
+	home.Scene("b", g).Set(look)
+	home.Scenes().Rank(home.Scene("c", g))
 	r.Set(s)
 	r.WaitFor()
 	r.Release("a")
