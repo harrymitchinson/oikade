@@ -24,7 +24,7 @@ import (
 // the look it tweaks. docs/scenes.md says how looks, scenes and the list fit together.
 type Look struct{ made }
 
-// Scene is writes and looks that apply while its conditions are true. Home.Scene makes one, and
+// Scene is writes, looks and scenes that apply while its conditions are true. Home.Scene makes one, and
 // Home.Scenes ranks it:
 //
 //	film := home.Scene("film", LoungeTV.On).Set(LoungeLamp.Brightness.To(15), warm)
@@ -43,16 +43,26 @@ type made struct {
 	lingerUntil   *Time
 	latch         bool
 	until         Condition
-	parts         []lookPart
+	parts         []part
 	once          once
 	mistakes      []error
 }
 
-// lookPart is a Write or a *Look, which a look's and a scene's Set take.
-type lookPart interface{ inLook() }
+// part is a Write, a *Look or a *Scene, which a scene's Set takes, and lookPart a Write or a *Look,
+// which a look's takes.
+type (
+	part     interface{ inScene() }
+	lookPart interface {
+		part
+		inLook()
+	}
+)
 
-func (Write) inLook() {}
-func (*Look) inLook() {}
+func (Write) inScene()  {}
+func (*Look) inScene()  {}
+func (*Scene) inScene() {}
+func (Write) inLook()   {}
+func (*Look) inLook()   {}
 
 // ranked is a *Look or a *Scene, which the scene list ranks.
 type ranked interface{ scene() *made }
@@ -81,7 +91,9 @@ func (h *Home) Look(name string) *Look {
 
 // Set adds writes and looks to the look, after those it has.
 func (l *Look) Set(parts ...lookPart) *Look {
-	l.parts = append(l.parts, parts...)
+	for _, p := range parts {
+		l.parts = append(l.parts, p)
+	}
 	return l
 }
 
@@ -97,8 +109,9 @@ func (h *Home) Scene(name string, when Condition, more ...Condition) *Scene {
 	return s
 }
 
-// Set adds writes and looks to the scene, after those it has.
-func (s *Scene) Set(parts ...lookPart) *Scene {
+// Set adds writes, looks and scenes to the scene, after those it has. A scene inside it applies while
+// its own conditions and this scene's are true.
+func (s *Scene) Set(parts ...part) *Scene {
 	s.parts = append(s.parts, parts...)
 	return s
 }
@@ -521,12 +534,16 @@ func expand(section string, chain []*made, reached map[*made]bool, keys map[stri
 			keys[u.key] = true
 			written = append(written, p)
 			out = append(out, u)
-		case *Look:
-			if p == nil {
-				bad("%s has a nil look", m.ref())
+		case ranked:
+			l := p.scene()
+			if l == nil {
+				bad("%s has a nil %s", m.ref(), kindOf(p))
 				continue
 			}
-			l := &p.made
+			if !l.look && l.latch {
+				bad("%s latches inside %s, so its latch could start while %s doesn't apply: latch %s, or take %s out "+
+					"and rank it in home.Scenes", l.ref(), m.ref(), m.ref(), m.ref(), l.ref())
+			}
 			switch {
 			case slices.Contains(chain, l):
 				continue
@@ -544,18 +561,28 @@ func expand(section string, chain []*made, reached map[*made]bool, keys map[stri
 	return out
 }
 
-// insideItself refuses a look inside itself, directly or through others, once for each loop.
+// kindOf is what a ranked is, for a mistake.
+func kindOf(r ranked) string {
+	if _, ok := r.(*Look); ok {
+		return "look"
+	}
+	return "scene"
+}
+
+// insideItself refuses a look or a scene inside itself, directly or through others, once for each
+// loop.
 func insideItself(scenes []*made, bad func(string, ...any)) {
 	said := map[string]bool{}
 	var walk func(path []*made)
 	walk = func(path []*made) {
 		m := path[len(path)-1]
 		for _, p := range m.parts {
-			l, ok := p.(*Look)
-			if !ok || l == nil {
+			r, ok := p.(ranked)
+			if !ok || r.scene() == nil {
 				continue
 			}
-			if i := slices.Index(path, &l.made); i >= 0 {
+			l := r.scene()
+			if i := slices.Index(path, l); i >= 0 {
 				if i != 0 {
 					continue // Found from where it starts.
 				}
@@ -576,7 +603,7 @@ func insideItself(scenes []*made, bad func(string, ...any)) {
 					l.ref())
 				continue
 			}
-			walk(append(slices.Clone(path), &l.made))
+			walk(append(slices.Clone(path), l))
 		}
 	}
 	for _, m := range scenes {
@@ -594,8 +621,8 @@ func writes(m *made, seen []*made) bool {
 		switch p := p.(type) {
 		case Write:
 			return true
-		case *Look:
-			if p != nil && writes(&p.made, append(seen, m)) {
+		case ranked:
+			if l := p.scene(); l != nil && writes(l, append(seen, m)) {
 				return true
 			}
 		}

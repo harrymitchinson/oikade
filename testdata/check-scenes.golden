@@ -1,6 +1,12 @@
 # a look inside itself
 Error: scene/a is inside itself: scene/a, scene/b, scene/a: take scene/b out of scene/a
 
+# a scene inside itself
+Error: scene/night is inside itself: scene/night, scene/late, scene/night: take scene/late out of scene/night
+
+# a scene latched inside another
+Error: scene/porch-after-dark latches inside scene/away, so its latch could start while scene/away doesn't apply: latch scene/away, or take scene/porch-after-dark out and rank it in home.Scenes
+
 # a look and a scene that write nothing
 Error: scene/night writes nothing: give its Set a write
 scene/bare writes nothing: give its Set a write

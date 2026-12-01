@@ -22,7 +22,7 @@ film := home.Scene("film", LivingTV.On).
 evening := home.Scene("evening", oikade.Daily("19:00", "23:30")).Set(warm)
 ```
 
-`home.Scene` takes a name and its [conditions](automations.md#conditions), all of which must be true, and its `Set` takes writes and looks, as a look's does. While `film` applies, the lamp is at 15 and the rest of the living room's lights at 40, and the shutter is closed.
+`home.Scene` takes a name and its [conditions](automations.md#conditions), all of which must be true, and its `Set` takes writes, looks and [other scenes](#scenes-inside-scenes). While `film` applies, the lamp is at 15 and the rest of the living room's lights at 40, and the shutter is closed.
 
 What follows a scene changes when it applies, as a [case's](automations.md#decisions) lines do:
 
@@ -34,6 +34,23 @@ What follows a scene changes when it applies, as a [case's](automations.md#decis
 | `LatchUntil(c)` | Once it applies, it keeps applying until `c` is true, or a flow's `r.Release("scene/NAME")`. |
 
 A scene's state is worked out once, as a [signal's](automations.md#signals) is, and the host keeps it under `scene/NAME`, so a scene with a `Linger` still applies after a restart. Looks and scenes share their names.
+
+### Scenes inside scenes
+
+```go
+porchAfterDark := home.Scene("porch-after-dark", oikade.Daily(oikade.Sunset(0), oikade.Clock("23:00"))).
+	Set(Porch.On.To(true))
+away := home.Scene("away", oikade.Not(sensors.Occupied.Any())).
+	Delay(30*time.Minute).
+	Set(porchAfterDark, garden.On.To(false), lockUp)
+```
+
+A scene inside another applies while its own conditions and the outer scene's are true. While everyone's out after dark, the porch is on, and at 23:00 the porch's next part in `away`, the garden's, turns it off. Someone at home after dark leaves the porch as it is, as `porch-after-dark` is only in `away`.
+
+- **An inner scene's `Delay` counts on its own conditions,** so it applies as soon as the outer scene does if its own have been true long enough.
+- **Its `Linger` ends when the outer scene stops,** as nothing in it applies once the outer scene doesn't.
+- **A scene with `LatchUntil` can't be inside another,** as its latch could start while the outer scene doesn't apply. Latch the outer scene, or rank the inner one in the list.
+- **`oikade status` names the whole chain,** innermost first: `from scene/porch-after-dark, in scene/away`.
 
 ## The scene list
 
@@ -98,7 +115,7 @@ A room's decision can't give way to the list, as the list may set its devices on
 
 ## What `oikade check` refuses
 
-- A look or a scene inside itself, directly or through others.
+- A look or a scene inside itself, directly or through others, and a scene with `LatchUntil` inside another.
 - A look or a scene that writes nothing, and a scene the list doesn't reach.
 - Two looks or scenes with one name, `home.Scenes` called twice, a capability in two override calls or two `Limits`, and a call that names a capability nothing in the list writes.
 - A write twice in one look or scene, a read-only capability, and a group's write to a capability no member has.

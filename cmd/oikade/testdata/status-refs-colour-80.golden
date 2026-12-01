@@ -41,7 +41,7 @@ It leaves out hardware/hue/0x9: offline, or quiet past its MaxAge.
 [1mhardware/hue/0x2[0m in living
 
 [1mCAPABILITY[0m  [1mVALUE[0m  [1mWHY[0m
-on          true   from scene/warm-living, in scene/film
+on          true   from scene/warm-living, in scene/film, in scene/away
 brightness  15%    from scene/film
 
 [2mNo events of hardware/hue/0x2 in the host's event log.[0m

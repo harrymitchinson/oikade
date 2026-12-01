@@ -131,7 +131,8 @@ func aStatus(now time.Time) *api.Status {
 					{
 						Name: "on", Value: true, Level: "Normal", Wanted: true,
 						Claims: []api.Claim{{
-							Source: "scene/warm-living/in/film/rank/room/living/on", Level: "Normal", Value: true, Winner: true,
+							Source: "scene/warm-living/in/film/in/away/rank/room/living/on", Level: "Normal", Value: true,
+							Winner: true,
 						}},
 					},
 					{
