@@ -257,6 +257,8 @@ func TestAvailability(t *testing.T) {
 func TestSet(t *testing.T) {
 	ctx := t.Context()
 	i, bus, _ := setup(t)
+	// On, so that it's sent a brightness (kept_test.go has a light that's off).
+	_ = bus.Publish(ctx, "z2m/0x000b57fffe000001", []byte(`{"state":"ON"}`), false)
 	for _, tc := range []struct {
 		dev   ident.ID
 		cap   string
@@ -264,8 +266,8 @@ func TestSet(t *testing.T) {
 		want  string
 	}{
 		{lamp, capability.On, true, `{"state":"ON"}`},
-		{lamp, capability.On, false, `{"state":"OFF"}`},
 		{lamp, capability.Brightness, 40.0, `{"brightness":102}`},
+		{lamp, capability.On, false, `{"state":"OFF"}`},
 		{plug, capability.On, true, `{"state":"ON"}`},
 	} {
 		if err := i.Set(ctx, tc.dev, contract.SetValue{Capability: tc.cap, Value: tc.value}); err != nil {

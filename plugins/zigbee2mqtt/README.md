@@ -92,6 +92,8 @@ A write goes to the device's IEEE address, `<base>/<IEEE address>/set`, so a ren
 
 A write of several is one message, such as `{"brightness":102,"state":"ON"}`, which Zigbee2MQTT applies together, so a light comes on at that brightness. A capability the device lacks refuses all of it.
 
+Writing a brightness never turns a light on, but Zigbee2MQTT turns one on for a brightness sent without an on. So the plugin doesn't send a brightness to a light that's off, or that goes off in the same write, or that it hasn't heard from yet (OIK-404). It keeps it, and reports it as the light's meanwhile. It sends it with the next on, as `{"brightness":102,"state":"ON"}`, or as soon as it hears the light come on another way, such as from a wall switch. A kept brightness is lost if the plugin restarts.
+
 ## What it can't do
 
 - Pair, remove or configure devices, or change anything in Zigbee2MQTT: that's the Zigbee2MQTT web UI's.
