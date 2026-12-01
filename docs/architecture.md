@@ -85,7 +85,7 @@ Sunrise and sunset are worked out in your process by `internal/sun`, for the loc
 
 ### Pauses
 
-The store holds them. The host tells your process in the `welcome`, then with `pause` and `resume` messages, and the process keeps a paused rule out of its engine. The host ends the rule's claims below Safety itself, since no process may be running to do it.
+The store holds them. The host tells your process in the `welcome`, then with `pause` and `resume` messages, and the process keeps a paused rule out of its engine, and a paused [scene's](#scenes) holds. The host ends the rule's claims below Safety itself, since no process may be running to do it.
 
 ### Metrics
 
@@ -363,6 +363,15 @@ Design: OIK-64 (the rule model), OIK-60 (room targets) and OIK-298 (decisions). 
 - **A room's decision** is one setting for the room (`wire.DeviceControl.Room`), which the host gives each device there of its types with the capability and no setting of its own (`wire.SettingsFor`), so a move needs no deploy.
 - **Holds aren't timed in memory.** The engine works out from the clock and the devices' state whether each hold is active, and when that next changes. It saves each hold's state, so after a restart it writes only if the hold started or ended while it was down.
 - **An inactive hold's `WhyNot` says why,** which your process sends the host as a `whyNot` message for `oikade status`.
+
+### Scenes
+
+The scene list (`scene.go`, OIK-401) compiles to signals, holds and settings, so the engine and the arbiter need nothing of their own for it.
+
+- **A look's or a scene's state is an `engine.Signal` named by its ref,** `scene/NAME`, saved in the host's `signals` namespace as a signal's is. A look's is always true. A scene's `LatchUntil` is the signal's `Latch` and `Until`, and a flow's `Release` of `scene/NAME` ends the latch (`Engine.releaseSignal`).
+- **Each place a write is used is a hold,** keyed by its chain: `scene/warm-living/in/film/rank/room/living/on` is `warm-living`'s write of the living room's on, in `film`, in `Rank` (`control.SceneUseKey`, read back by `control.SceneUse`). Its `When` reads every scene on its chain through `VarSignals`, and its claim's level is its section's.
+- **The list is each written capability's `control.Entry`,** its lines the holds in the list's order, with the override line after `Safety`'s, and no `Default` value, so a capability nothing applies to has no winner. A room's write is a room setting, which a device's own decision beats (`wire.SettingsFor`). The manifest's rules have a `scene` rule for each look and scene, with the scenes it's `In`, and a `write` rule for each hold, with its chain in `Scenes`, which `oikade status` leaves out of the rules.
+- **A pause of `scene/NAME` is kept under its key,** as a rule's is. Your process unloads every hold whose chain names it, and the host ends their claims below Safety.
 
 ### Conditions
 

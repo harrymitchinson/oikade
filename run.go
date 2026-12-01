@@ -85,7 +85,7 @@ func runAutomations(ctx context.Context, h *Home, rules []*engine.Compiled, flow
 		averageNames = append(averageNames, a.Key().Name)
 	}
 	// compile has checked them.
-	signals, _ := h.compileSignals()
+	signals := h.engineSignals()
 	signalNames := make([]string, 0, len(signals))
 	for _, s := range signals {
 		signalNames = append(signalNames, s.Name)
@@ -264,7 +264,7 @@ func (h *Home) simulated() (simhome.Home, error) {
 	if err != nil {
 		return simhome.Home{}, err
 	}
-	signals, _ := h.compileSignals()
+	signals := h.engineSignals()
 	return simhome.Home{
 		Compile: h.compile, Control: settings, Site: h.options.site(), Averages: averagesUsed, Signals: signals,
 		Inventory: inventory(),

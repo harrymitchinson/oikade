@@ -18,8 +18,11 @@ type kind struct {
 	commands []cli.Command
 }
 
-// happening is what tail does with one thing.
-const happening = "What it does, as it happens."
+// happening is what tail does with one thing, and startAgain what resume does.
+const (
+	happening  = "What it does, as it happens."
+	startAgain = "Start it again."
+)
 
 // kinds are what oikade help KIND knows, in the order a home has them.
 var kinds = []kind{
@@ -53,7 +56,7 @@ var kinds = []kind{
 			{Name: "oikade history case/PLUGIN/ID/CAPABILITY/CASE", Summary: "What it wrote, and its pauses."},
 			{Name: "oikade tail case/PLUGIN/ID/CAPABILITY/CASE", Summary: happening},
 			{Name: "oikade pause case/PLUGIN/ID/CAPABILITY/CASE", Summary: "Stop it, so it lets go of what it holds."},
-			{Name: "oikade resume case/PLUGIN/ID/CAPABILITY/CASE", Summary: "Start it again."},
+			{Name: "oikade resume case/PLUGIN/ID/CAPABILITY/CASE", Summary: startAgain},
 		}},
 	{"flow", "A flow is flow/NAME.", []cli.Command{
 		{Name: "oikade list rules", Summary: "Every rule, and whether it's paused."},
@@ -61,7 +64,7 @@ var kinds = []kind{
 		{Name: "oikade history flow/NAME", Summary: "Its runs, the writes it made, and its pauses."},
 		{Name: "oikade tail flow/NAME", Summary: happening},
 		{Name: "oikade pause flow/NAME", Summary: "Stop it, so it lets go of what it holds."},
-		{Name: "oikade resume flow/NAME", Summary: "Start it again."},
+		{Name: "oikade resume flow/NAME", Summary: startAgain},
 	}},
 	{"signal", "A signal is signal/NAME, a fact your home's code works out under a name, such as whether " +
 		"anyone's home.", []cli.Command{
@@ -73,6 +76,14 @@ var kinds = []kind{
 		{Name: "oikade history signal/NAME", Summary: "When it changed."},
 		{Name: "oikade tail signal/NAME", Summary: happening},
 	}},
+	{"scene", "A scene is scene/NAME, a look or a scene in your home's scene list, as oikade status lists them.",
+		[]cli.Command{
+			{Name: "oikade status scene/NAME", Summary: "Whether it applies, why, the scenes it's in, and its last 10 events."},
+			{Name: "oikade history scene/NAME", Summary: "When it applied, and its pauses."},
+			{Name: "oikade tail scene/NAME", Summary: happening},
+			{Name: "oikade pause scene/NAME", Summary: "Stop it, in every scene it's in, so its writes let go."},
+			{Name: "oikade resume scene/NAME", Summary: startAgain},
+		}},
 	{"plugin", "A plugin is plugin/NAME, or its name alone for setup, which takes a plugin first.", []cli.Command{
 		{Name: "oikade list plugins", Summary: "Each with its problem, and whether it needs setup."},
 		{Name: "oikade status plugin/NAME", Summary: "Its problem, whether it needs setup, and its devices."},

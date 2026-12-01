@@ -19,8 +19,10 @@ type eventMatcher struct {
 	// rules are the rules named, by the key their runs, pauses and calls have, and writers by the ref
 	// their writes are by.
 	rules, writers map[string]bool
-	// refs are the refs events are matched by as they stand: a plugin's or a signal's.
+	// refs are the refs events are matched by as they stand: a plugin's, a signal's or a scene's.
 	refs map[string]bool
+	// scenes are the looks and scenes named, by name, whose writes are by a ref that names them.
+	scenes []string
 	// matter is the bridge: its own events, and what controllers wrote or were refused.
 	matter bool
 }
@@ -60,11 +62,15 @@ func newEventMatcher(f api.EventFilter, rooms func(room string) []ident.ID) (*ev
 			m.rule(control.CaseKey(key, rest[0], rest[1]))
 		case kind == ident.Plugin, kind == ident.Signal:
 			m.refs[ident.NewRef(kind, parts...).String()] = true
+		case kind == ident.Scene:
+			m.refs[ident.NewRef(kind, parts...).String()] = true
+			m.rule(control.SceneKey(parts[0]))
+			m.scenes = append(m.scenes, parts[0])
 		case kind == ident.Matter:
 			m.matter = true
 		default:
 			return nil, fmt.Errorf("%s has no events: they're a device's, a capability's, a room's, a case's, a flow's, a "+
-				"signal's or a plugin's, or %s's", ref, ident.Matter)
+				"signal's, a scene's or a plugin's, or %s's", ref, ident.Matter)
 		}
 	}
 	return m, nil
@@ -101,6 +107,11 @@ func (m *eventMatcher) about(e api.Event) bool {
 		return true
 	}
 	if m.rules[e.Rule] || m.writers[e.By] || m.refs[e.Ref] {
+		return true
+	}
+	if chain, ok := control.SceneUse(e.By); ok && slices.ContainsFunc(chain, func(s string) bool {
+		return slices.Contains(m.scenes, s)
+	}) {
 		return true
 	}
 	return e.Device != "" && slices.ContainsFunc(m.devices, func(d deviceMatch) bool { return d.covers(e) })

@@ -69,6 +69,20 @@ type Signal struct{}
 func (h *Home) Signal(name string, when ...Condition) Signal { return Signal{} }
 func (s Signal) Linger(d int) Signal                         { return s }
 
+// Look, Scene and SceneList are the home's as they're made.
+type (
+	Look      struct{}
+	Scene     struct{}
+	SceneList struct{}
+)
+
+func (h *Home) Look(name string) *Look                   { return &Look{} }
+func (l *Look) Set(parts ...any) *Look                   { return l }
+func (h *Home) Scene(name string, when Condition) *Scene { return &Scene{} }
+func (s *Scene) Set(parts ...any) *Scene                 { return s }
+func (h *Home) Scenes() *SceneList                       { return &SceneList{} }
+func (l *SceneList) Rank(scenes ...any) *SceneList       { return l }
+
 type Plugin struct{}
 
 func (h *Home) Plugin(name string, factory any) *Plugin { return &Plugin{} }

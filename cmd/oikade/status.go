@@ -85,11 +85,12 @@ func statusRefs(args []string) ([]named, error) {
 	for _, n := range refs {
 		switch {
 		case n.kind == ident.Device && len(n.parts) > 0, n.kind == ident.Room,
-			n.kind == ident.Case, n.kind == ident.Flow, n.kind == ident.Signal, n.kind == ident.Plugin,
+			n.kind == ident.Case, n.kind == ident.Flow, n.kind == ident.Signal, n.kind == ident.Scene, n.kind == ident.Plugin,
 			n.kind == ident.Matter:
 		default:
 			return nil, cli.UsageErrorf("oikade status doesn't take %s", n.ref).
-				WithHint("oikade status takes a device, a capability, a room, a case, a flow, a signal, a plugin or matter")
+				WithHint("oikade status takes a device, a capability, a room, a case, a flow, a signal, a scene, a plugin " +
+					"or matter")
 		}
 	}
 	return refs, nil
@@ -164,6 +165,11 @@ func missingFrom(st *api.Status, n named) (what, hint string) {
 		if known && !slices.ContainsFunc(st.Signals, func(s api.Signal) bool { return s.Ref == n.ref }) {
 			return fmt.Sprintf("There's no %s in the running version", n.ref), "oikade list signals lists them"
 		}
+	case ident.Scene:
+		known := st.Home.Process || len(st.Scenes) > 0
+		if known && !slices.ContainsFunc(st.Scenes, func(s api.Scene) bool { return s.Ref == n.ref }) {
+			return fmt.Sprintf("There's no %s in the running version's scene list", n.ref), "oikade status lists its scenes"
+		}
 	case ident.Plugin:
 		if !slices.ContainsFunc(st.Plugins, func(p api.Plugin) bool { return p.Name == n.parts[0] }) {
 			return fmt.Sprintf("There's no %s: your home doesn't import it, and it reports no device on record", n.ref),
@@ -215,10 +221,11 @@ func narrowed(st *api.Status, refs []named) *api.Status {
 		return st
 	}
 	out := &api.Status{
-		Home: st.Home, Devices: []api.Device{}, Rules: []api.Rule{}, Signals: []api.Signal{}, Plugins: []api.Plugin{},
+		Home: st.Home, Devices: []api.Device{}, Rules: []api.Rule{}, Signals: []api.Signal{}, Scenes: []api.Scene{},
+		Plugins: []api.Plugin{},
 	}
 	whole, only := map[string]bool{}, map[string][]string{}
-	rules, signals, plugins := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	rules, signals, scenes, plugins := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, n := range refs {
 		switch n.kind {
 		case ident.Device:
@@ -239,6 +246,8 @@ func narrowed(st *api.Status, refs []named) *api.Status {
 			rules[n.ref] = true
 		case ident.Signal:
 			signals[n.ref] = true
+		case ident.Scene:
+			scenes[n.ref] = true
 		case ident.Plugin:
 			plugins[n.parts[0]] = true
 		case ident.Matter:
@@ -272,6 +281,11 @@ func narrowed(st *api.Status, refs []named) *api.Status {
 	for _, s := range st.Signals {
 		if signals[s.Ref] {
 			out.Signals = append(out.Signals, s)
+		}
+	}
+	for _, s := range st.Scenes {
+		if scenes[s.Ref] {
+			out.Scenes = append(out.Scenes, s)
 		}
 	}
 	return out
@@ -332,7 +346,7 @@ func trouble(st *api.Status, refs []named) []string {
 			for _, d := range inRoom(st, n.parts) {
 				named[d.Hardware] = true
 			}
-		case ident.Case, ident.Flow, ident.Signal:
+		case ident.Case, ident.Flow, ident.Signal, ident.Scene:
 			if down {
 				add("%s: automations down", n.ref)
 			}
@@ -416,6 +430,12 @@ func printStatus(out, stderr *cli.Printer, st *api.Status, wide bool, now time.T
 	for _, s := range st.Signals {
 		out.Println(signalLine(s, now))
 	}
+	if len(st.Scenes) > 0 {
+		out.Println()
+	}
+	for _, s := range st.Scenes {
+		out.Println(sceneLine(s, now))
+	}
 }
 
 // printNamed prints what each ref names, in the order given, with a blank line between: a device in
@@ -452,6 +472,10 @@ func printNamed(out, stderr *cli.Printer, st *api.Status, refs []named, events f
 			printRule(out, st, n.ref, now)
 		case ident.Signal:
 			if printSignal(out, st, n.ref, now) {
+				printLastEvents(out, stderr, n.ref, events, now)
+			}
+		case ident.Scene:
+			if printScene(out, st, n.ref, now) {
 				printLastEvents(out, stderr, n.ref, events, now)
 			}
 		case ident.Plugin:
@@ -538,6 +562,53 @@ func printSignal(out *cli.Printer, st *api.Status, ref string, now time.Time) bo
 		out.Println("It leaves out " + andList(s.Dead) + ": offline, or quiet past its MaxAge.")
 	}
 	return true
+}
+
+// printScene prints a look's or a scene's line, as status does, what its conditions say and where
+// it's used, and says whether the host has it. One the host can't say it has, as your automations
+// aren't connected, says so.
+func printScene(out *cli.Printer, st *api.Status, ref string, now time.Time) bool {
+	i := slices.IndexFunc(st.Scenes, func(s api.Scene) bool { return s.Ref == ref })
+	if i < 0 {
+		out.Println(ref + "  " +
+			out.Dim("unknown: the host can't say what the scenes are while your automations aren't connected"))
+		return false
+	}
+	s := st.Scenes[i]
+	out.Println(sceneLine(s, now))
+	switch {
+	case automationsDown(st.Home):
+		out.Println("Your automations are down: the host's log says why, and oikade tail shows when they come back.")
+	case s.Why != "":
+		out.Println(upperFirst(s.Why))
+	}
+	if len(s.In) > 0 {
+		out.Println("It's in " + andList(s.In) + ".")
+	}
+	for _, why := range s.Stopped {
+		out.Println("Stopped " + why)
+	}
+	return true
+}
+
+// sceneLine is a look or a scene as status lists it: as a signal is, and whether it's in Safety,
+// paused or latched.
+func sceneLine(s api.Scene, now time.Time) string {
+	line := signalLine(s.Signal, now)
+	if s.Value != nil && *s.Value {
+		line = strings.Replace(line, "  true", "  applies", 1)
+	} else if s.Value != nil {
+		line = strings.Replace(line, "  false", "  doesn't apply", 1)
+	}
+	for _, said := range []struct {
+		yes  bool
+		what string
+	}{{s.Safety, "Safety"}, {s.Paused, "paused"}, {s.Latched, "latched"}, {len(s.Stopped) > 0, "stopped"}} {
+		if said.yes {
+			line += "  " + said.what
+		}
+	}
+	return line
 }
 
 // signalLine is a signal as status lists it: its ref, its value and since when, and when a Delay or
@@ -922,7 +993,11 @@ func why(c api.Capability) string {
 	}
 	wins := "Default"
 	for _, claim := range c.Claims {
-		if claim.Winner {
+		switch chain, inScene := control.SceneUse(claim.Source); {
+		case !claim.Winner:
+		case inScene:
+			wins = "from " + sceneChain(chain)
+		default:
 			wins = fmt.Sprintf("%s wants %v", lineName(claim), or(valueText(c.Name, claim.Value), "nothing"))
 		}
 	}
@@ -930,6 +1005,15 @@ func why(c api.Capability) string {
 		wins += ", " + l
 	}
 	return wins
+}
+
+// sceneChain names where a scene's write is, innermost first: "scene/warm-lounge, in scene/film".
+func sceneChain(chain []string) string {
+	refs := make([]string, len(chain))
+	for i, name := range chain {
+		refs[i] = ident.NewRef(ident.Scene, name).String()
+	}
+	return strings.Join(refs, ", in ")
 }
 
 // lineName is how a claim's line reads: a case's or a flow's ref, or where an outside change came

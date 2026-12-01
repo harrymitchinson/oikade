@@ -202,7 +202,7 @@ func (s *Sim) start() error {
 		OnSignal: func(name string, st engine.SignalState) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			s.note(ident.NewRef(ident.Signal, name).String(), fmt.Sprintf(" is %t", st.Value))
+			s.note(engine.SignalRef(name).String(), fmt.Sprintf(" is %t", st.Value))
 		},
 		OnBudget: func(key ident.ID, r engine.BudgetReport) {
 			if r.Unplanned {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"oikade.dev/internal/ident"
@@ -24,6 +25,8 @@ const VarSignals = "signals"
 //
 // When reads the home without the devices that are offline, or, with a MaxAge, haven't reported for
 // that long, as if they had never reported. Zero MaxAge means no limit.
+//
+// A scene's state is a signal too, named by its ref, which may latch.
 type Signal struct {
 	Name              string
 	When              Condition
@@ -31,6 +34,9 @@ type Signal struct {
 	// OffUntil is a hold's. One that isn't a time, which CheckTime says, is logged and left out.
 	OffUntil Timer
 	MaxAge   time.Duration
+	// Latch keeps the signal true once it turns true, until Until is, or a Release names it.
+	Latch bool
+	Until Condition
 	// Why, if set, says what When says now, for oikade status. It reads the same Vars.
 	Why func(Vars) string
 }
@@ -43,6 +49,8 @@ type SignalState struct {
 	// OnAt is when an OnDelay ends, and OffAt when an OffDelay ends. Zero means none is running.
 	OnAt  time.Time `json:"onAt,omitzero"`
 	OffAt time.Time `json:"offAt,omitzero"`
+	// Latched is a latched signal's, until its Until or a Release ends it.
+	Latched bool `json:"latched,omitempty"`
 }
 
 // SignalStates keeps each Signal's SignalState, at its name.
@@ -63,6 +71,8 @@ type signalState struct {
 	// Why said then.
 	left []string
 	why  string
+	// released is set by a Release, for the next look to end the latch.
+	released bool
 }
 
 // signals are the engine's signals, in the order they're worked out. Use them with e.mu held.
@@ -87,13 +97,30 @@ func (e *Engine) initSignals() {
 		if err != nil {
 			e.Log.Error("Ignored Signal's OffUntil", "err", err, "signal", signalRef(sig.Name))
 		}
-		s := &signalState{Signal: sig, timing: &hold{onDelay: sig.OnDelay, offDelay: sig.OffDelay, offUntil: until}}
-		s.When = guarded(sig.When)
+		s := &signalState{Signal: sig, timing: &hold{
+			onDelay: sig.OnDelay, offDelay: sig.OffDelay, offUntil: until, latch: sig.Latch,
+		}}
+		s.When, s.Until = guarded(sig.When), guarded(sig.Until)
 		s.saved, s.fresh = e.SignalStates.Get(ident.ID{Name: sig.Name})
 		s.fresh = !s.fresh
 		e.signals.list = append(e.signals.list, s)
 		e.signals.values[sig.Name] = s.saved.Value
 	}
+}
+
+// releaseSignal ends a scene's latch at its next look, and reports whether there's a scene of that
+// name. A plain signal has no latch, so its name isn't one a release takes. Call with e.mu held.
+func (e *Engine) releaseSignal(name string) bool {
+	if !strings.HasPrefix(name, string(ident.Scene)+"/") {
+		return false
+	}
+	i := slices.IndexFunc(e.signals.list, func(s *signalState) bool { return s.Name == name })
+	if i < 0 {
+		return false
+	}
+	e.signals.list[i].released = true
+	e.signals.next = time.Time{}
+	return true
 }
 
 // signalReader is what conditions read signals by, from values.
@@ -139,7 +166,13 @@ func (e *Engine) lookAtSignals(now time.Time, devices *home) (changed []string) 
 		e.signalStopped(s, err)
 		on = on && err == nil
 		e.signalWhy(s, vars, left)
-		st := e.stepSignal(s, on, now)
+		ended := s.released
+		s.released = false
+		if s.saved.Latched && !ended && s.Until != nil {
+			until, err := s.Until(vars)
+			ended = err == nil && until
+		}
+		st := e.stepSignal(s, on, ended, now)
 		if st.Value != s.saved.Value && !s.fresh {
 			changed = append(changed, s.Name)
 			e.Log.Info("Changed Signal", "signal", signalRef(s.Name), "value", st.Value)
@@ -160,15 +193,16 @@ func (e *Engine) lookAtSignals(now time.Time, devices *home) (changed []string) 
 	return changed
 }
 
-// stepSignal moves a signal's state on to now, given whether its When is true. A signal with no
-// saved state starts at what its When says, which is no change. Call with e.mu held.
-func (e *Engine) stepSignal(s *signalState, on bool, now time.Time) SignalState {
+// stepSignal moves a signal's state on to now, given whether its When is true, and whether its latch
+// has ended. A signal with no saved state starts at what its When says, which is no change. Call with
+// e.mu held.
+func (e *Engine) stepSignal(s *signalState, on, unlatched bool, now time.Time) SignalState {
 	if s.fresh {
-		return SignalState{Value: on, Since: now}
+		return SignalState{Value: on, Since: now, Latched: on && s.Latch}
 	}
-	st, value := s.timing.step(HoldState{Active: s.saved.Value, OnAt: s.saved.OnAt, OffAt: s.saved.OffAt}, on, true, now,
-		offClock{loc: e.Location, suns: e.suns})
-	out := SignalState{Value: value, Since: s.saved.Since, OnAt: st.OnAt, OffAt: st.OffAt}
+	was := HoldState{Active: s.saved.Value, OnAt: s.saved.OnAt, OffAt: s.saved.OffAt, Latched: s.saved.Latched && !unlatched}
+	st, value := s.timing.step(was, on, true, now, offClock{loc: e.Location, suns: e.suns})
+	out := SignalState{Value: value, Since: s.saved.Since, OnAt: st.OnAt, OffAt: st.OffAt, Latched: st.Latched}
 	if value != s.saved.Value {
 		out.Since = now
 	}
@@ -358,5 +392,13 @@ func (e *Engine) saveSignal(name string, st SignalState) {
 	})
 }
 
-// signalRef names a signal in a log line.
-func signalRef(name string) string { return ident.NewRef(ident.Signal, name).String() }
+// signalRef names a signal in a log line. A scene's state is under its ref.
+func signalRef(name string) string { return SignalRef(name).String() }
+
+// SignalRef is a signal's ref, from its name: a scene's state's name is its ref already.
+func SignalRef(name string) ident.Ref {
+	if strings.HasPrefix(name, string(ident.Scene)+"/") {
+		return ident.Ref(name)
+	}
+	return ident.NewRef(ident.Signal, name)
+}

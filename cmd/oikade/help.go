@@ -134,7 +134,9 @@ var groups = []group{
 				"each value is what it is and its last 10 events, a capability (hardware/toshibaac/5f1c0c2e/on), a room's " +
 				"devices (room/hall), " +
 				"a case or a flow (flow/morning), a signal's value, why, and when its Delay or Linger ends " +
-				"(signal/anyone-home), a plugin and its devices (plugin/overkiz), or matter, the Matter bridge. " +
+				"(signal/anyone-home), whether a look or a scene applies and the scenes it's in (scene/film), a plugin " +
+				"and its devices (plugin/overkiz), or matter, the Matter bridge. A value a scene sets says where it's " +
+				"from: from scene/warm-lounge, in scene/film. " +
 				"--check exits 1 if something a command fixes is wrong: no home deployed, the Matter bridge down, a plugin " +
 				"with a problem or that needs setup, a device with a problem or whose plugin isn't " +
 				"imported, or automations down. A device that's only offline counts if you name it or its room.",
@@ -146,7 +148,7 @@ var groups = []group{
 			Usage:   []string{"oikade history [REF...] [--since WHEN] [--until WHEN] [--json]"},
 			About: "REF narrows it to a device, by its hardware (hardware/hue/0x2), a capability " +
 				"(hardware/hue/0x2/on), a room (room/hall), a case or a flow (flow/morning), a signal's changes " +
-				"(signal/anyone-home), a plugin (plugin/overkiz) or " +
+				"(signal/anyone-home), a scene's (scene/film), a plugin (plugin/overkiz) or " +
 				"matter, the Matter bridge. A write says who made it: a rule, matter for a controller, or command for " +
 				"oikade set. WHEN is how long ago (24h, 90m, 3d), a time of day (03:00, the last one), or a date and time " +
 				"(\"2026-11-18 03:00\"). The host keeps 14 days, unless its --event-log-age says otherwise.",
@@ -179,15 +181,16 @@ var groups = []group{
 			Name:    "oikade pause",
 			Summary: "Pause a rule, so it lets go of what it holds until you resume it.",
 			Usage:   []string{"oikade pause REF [--allow-safety] [--json]"},
-			About: "REF is a case's, case/PLUGIN/ID/CAPABILITY/CASE, or a flow's, flow/FLOW, as oikade status " +
-				"names them. A Safety rule needs --allow-safety.",
+			About: "REF is a case's, case/PLUGIN/ID/CAPABILITY/CASE, a flow's, flow/FLOW, or a look's or a scene's, " +
+				"scene/SCENE, as oikade status names them. A look or a scene stops in every scene it's in. A Safety " +
+				"rule, or a scene in the scene list's Safety, needs --allow-safety.",
 			Example: []string{"oikade pause case/ewelink/1000a1b2c3/on/occupied"},
 		},
 		{
 			Name:    "oikade resume",
 			Summary: "Resume a rule you paused.",
 			Usage:   []string{"oikade resume REF [--json]"},
-			About:   "REF is a case's, case/PLUGIN/ID/CAPABILITY/CASE, or a flow's, flow/FLOW.",
+			About:   "REF is a case's, case/PLUGIN/ID/CAPABILITY/CASE, a flow's, flow/FLOW, or a scene's, scene/SCENE.",
 			Example: []string{"oikade resume flow/morning"},
 			// pause's alone, which shares resume's flag set.
 			Hide: []string{"allow-safety"},

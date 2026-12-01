@@ -45,6 +45,12 @@ func aLog(at time.Time) (events []api.Event, names []string) {
 	add("login refused", api.Event{Type: api.EventPlugin, Ref: "plugin/overkiz", Message: "login refused"})
 	add("lamp dusk ran", api.Event{Type: api.EventRule, Rule: "hue/0x1 on dusk", Result: "succeeded"})
 	add("lamp dusk wrote", api.Event{Type: api.EventWrite, Device: "hue/0x1", Capability: "on", Value: false, By: "case/hue/0x1/on/dusk"})
+	add("film started", api.Event{Type: api.EventSignal, Ref: "scene/film", Value: true, Previous: false})
+	add("film wrote", api.Event{
+		Type: api.EventWrite, Device: "hue/0x9", Capability: "brightness", Value: 40.0,
+		By: "scene/warm-living/in/film/rank/room/living/brightness",
+	})
+	add("film paused", api.Event{Type: api.EventPause, Rule: "scene/film", Message: "paused"})
 	add("deployed", api.Event{Type: api.EventDeploy, Message: "f113018"})
 	add("valve forgotten", api.Event{Type: api.EventForget, Device: "ewelink/v1"})
 	return events, names
@@ -84,6 +90,9 @@ func TestEachKindOfRefHasItsEventsAndTheHomes(t *testing.T) {
 			home("lamp dusk ran", "lamp dusk wrote")},
 		{"matter", api.EventFilter{Refs: []string{"matter"}}, home("tap", "tap refused", "paired")},
 		{"a plugin", api.EventFilter{Refs: []string{"plugin/overkiz"}}, home("login refused")},
+		{"a scene, and its looks' writes in it", api.EventFilter{Refs: []string{"scene/film"}},
+			home("film started", "film wrote", "film paused")},
+		{"a look, and its writes in every scene", api.EventFilter{Refs: []string{"scene/warm-living"}}, home("film wrote")},
 		{"a device no longer on record", api.EventFilter{Refs: []string{"hardware/ewelink/v1"}},
 			[]string{"connected", "tap refused", "deployed", "valve forgotten"}},
 		{"two refs", api.EventFilter{Refs: []string{"plugin/overkiz", "hardware/simulator/porch-light"}},

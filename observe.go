@@ -5,11 +5,13 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/VictoriaMetrics/metrics"
 
+	"oikade.dev/internal/control"
 	"oikade.dev/internal/engine"
 	"oikade.dev/internal/flow"
 	"oikade.dev/internal/host/wire"
@@ -159,10 +161,19 @@ func pausedRules(eng *engine.Engine, client *wire.Client, rules []*engine.Compil
 	return p
 }
 
+// has says a rule is paused: itself, or a look or a scene that a write is in.
 func (p *pauses) has(rule string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.paused[rule]
+	return p.pausedLocked(rule)
+}
+
+func (p *pauses) pausedLocked(rule string) bool {
+	if p.paused[rule] {
+		return true
+	}
+	chain, _ := control.SceneUse(rule)
+	return slices.ContainsFunc(chain, func(name string) bool { return p.paused[control.SceneKey(name)] })
 }
 
 // without returns flows but for the paused ones.
@@ -204,11 +215,30 @@ func (p *pauses) apply(ctx context.Context, c pauseChange) {
 	p.mu.Lock()
 	was := p.paused[c.rule]
 	p.paused[c.rule] = c.paused
-	p.mu.Unlock()
-	r := p.rules[c.rule]
-	if r == nil || was == c.paused {
-		return
+	// A look's or a scene's pause is a pause of every write in it, wherever it's used, while nothing
+	// else on the write's chain is paused.
+	var rules []*engine.Compiled
+	if was != c.paused {
+		for name, r := range p.rules {
+			if name == c.rule || inScene(c.rule, name) && (c.paused || !p.pausedLocked(name)) {
+				rules = append(rules, r)
+			}
+		}
 	}
+	p.mu.Unlock()
+	for _, r := range rules {
+		p.applyTo(ctx, r, c)
+	}
+}
+
+// inScene says the rule name is a write in the look or scene whose key is rule, wherever it's used.
+func inScene(rule, name string) bool {
+	scene, ok := strings.CutPrefix(rule, string(ident.Scene)+"/")
+	chain, _ := control.SceneUse(name)
+	return ok && slices.Contains(chain, scene)
+}
+
+func (p *pauses) applyTo(ctx context.Context, r *engine.Compiled, c pauseChange) {
 	if c.paused {
 		p.eng.Unload(r.Key)
 		// The host did this too. Doing it after the run stopped ends what that run claimed since. A
@@ -221,7 +251,7 @@ func (p *pauses) apply(ctx context.Context, c pauseChange) {
 		// failed save ends the session or leaves the time to catch up once, which actions can stand.
 		now := p.eng.Clock.Now()
 		r.KeepSince(now)
-		_ = p.client.SaveFire(ctx, c.rule, now)
+		_ = p.client.SaveFire(ctx, r.Key.Name, now)
 	}
 	p.eng.Load(r)
 }

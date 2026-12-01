@@ -31,9 +31,12 @@ const (
 	RolePlugin = pluginwire.RolePlugin
 	// RoleCheck is your binary's check mode: it loads the home, prints its Manifest and exits.
 	RoleCheck = "check"
-	// KindFlow is the Kind of a RuleInfo for a flow, and KindCase for a decision's case.
-	KindFlow = "flow"
-	KindCase = "case"
+	// KindFlow is the Kind of a RuleInfo for a flow, KindCase for a decision's case, KindScene for a
+	// look or a scene, and KindWrite for a write where the scene list uses it.
+	KindFlow  = "flow"
+	KindCase  = "case"
+	KindScene = "scene"
+	KindWrite = "write"
 	// SocketEnv names the host's socket to the process it starts.
 	SocketEnv = "OIKADE_SOCKET"
 	// VarsEnv names the file of your values, a JSON object of names to values, to a process the host
@@ -176,7 +179,7 @@ type DeviceControl struct {
 
 type RuleInfo struct {
 	Name string `json:"name"`
-	// Kind is KindCase or KindFlow.
+	// Kind is KindCase, KindFlow, KindScene or KindWrite.
 	Kind string `json:"kind"`
 	// Safety is a case above its decision's override line, or a flow a decision ranks there.
 	Safety bool `json:"safety,omitempty"`
@@ -189,6 +192,10 @@ type RuleInfo struct {
 	// Rooms are a Safety rule's room writes limited to device types, so that a device's new type
 	// can't take it out of one unnoticed.
 	Rooms []RoomOfTypes `json:"rooms,omitempty"`
+	// In are the scenes a look or a scene is used in, by their keys, and Scenes the looks and scenes
+	// a write is in, outermost first, which pausing one of them stops.
+	In     []string `json:"in,omitempty"`
+	Scenes []string `json:"scenes,omitempty"`
 }
 
 // RoomOfTypes is a room write, limited to device types if it has any.

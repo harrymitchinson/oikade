@@ -58,5 +58,7 @@
   {"name": "study-heater", "capabilities": ["on", "setpoint", "temperature"], "values": {"on": true, "setpoint": 21, "temperature": 19.5}},
   {"name": "back-door", "capabilities": ["locked"], "values": {"locked": false}},
   {"name": "cuisine-motion", "capabilities": ["occupied"], "values": {"occupied": false}},
-  {"name": "cuisine-light", "capabilities": ["on"], "values": {"on": false}}
+  {"name": "cuisine-light", "capabilities": ["on"], "values": {"on": false}},
+  {"name": "living-lamp", "capabilities": ["on", "brightness"], "values": {"on": false, "brightness": 100}},
+  {"name": "living-tv", "capabilities": ["on"], "values": {"on": false}}
 ]

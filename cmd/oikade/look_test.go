@@ -125,6 +125,24 @@ func aStatus(now time.Time) *api.Status {
 					{Name: "position", Value: 40.0}, {Name: "target-position", Value: 40.0}, {Name: "moving", Value: false},
 				},
 			},
+			{
+				Hardware: "hue/0x2", Ref: "hardware/hue/0x2", Room: "living", Online: &on, Plugin: "hue",
+				Capabilities: []api.Capability{
+					{
+						Name: "on", Value: true, Level: "Normal", Wanted: true,
+						Claims: []api.Claim{{
+							Source: "scene/warm-living/in/film/rank/room/living/on", Level: "Normal", Value: true, Winner: true,
+						}},
+					},
+					{
+						Name: "brightness", Value: 15.0, Level: "Normal", Wanted: 15.0,
+						Claims: []api.Claim{
+							{Source: "scene/film/rank/device/hue/0x2/brightness", Level: "Normal", Value: 15.0, Winner: true},
+							{Source: "scene/warm-living/in/film/rank/room/living/brightness", Level: "Normal", Value: 40.0},
+						},
+					},
+				},
+			},
 		},
 		Rules: []api.Rule{
 			{
@@ -140,6 +158,18 @@ func aStatus(now time.Time) *api.Status {
 				Dead: []string{"hardware/hue/0x9"},
 			},
 			{Name: "upstairs", Ref: "signal/upstairs", Value: &off, Since: &since},
+		},
+		Scenes: []api.Scene{
+			{
+				Name: "scene/film", Ref: "scene/film", Value: &on, Since: &since,
+				Why: "its conditions are true: device/hue/0x7/on is true",
+			},
+			{
+				Name: "scene/warm-living", Ref: "scene/warm-living", Value: &on, Since: &gone,
+				In:      []string{"scene/evening", "scene/film"},
+				Stopped: []string{"scene/warm-living/in/evening/rank/room/hall/on: no device in room hall has reported on"},
+			},
+			{Name: "scene/lock-up", Ref: "scene/lock-up", Value: &off, Since: &gone, Paused: true},
 		},
 		Plugins: []api.Plugin{
 			{Name: "ewelink-lan", Ref: "plugin/ewelink-lan", Devices: []string{"ewelink-lan/1000ddeeff"}},
@@ -205,7 +235,7 @@ func TestStatusOfEachKindFitsTheTerminal(t *testing.T) {
 	refs, err := statusRefs([]string{
 		"hardware/toshiba/5f1c0c2e", "hardware/overkiz/io:%2F%2F0812-4471-2093%2F5/position", "room/hall",
 		"case/toshiba/5f1c0c2e/on/too-warm", "flow/morning",
-		"signal/anyone-home", "plugin/overkiz", "matter",
+		"signal/anyone-home", "hardware/hue/0x2", "scene/warm-living", "plugin/overkiz", "matter",
 	})
 	if err != nil {
 		t.Fatal(err)

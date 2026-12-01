@@ -447,7 +447,7 @@ func runPause(ctx context.Context, args []string, pause bool) error {
 	}
 	if len(words) != 1 {
 		return cli.UsageErrorf("oikade %s takes one rule's ref, a case's, such as case/hue/0x2/on/night, "+
-			"or a flow's, such as flow/morning", name)
+			"a flow's, such as flow/morning, or a scene's, such as scene/film", name)
 	}
 	rule := words[0]
 	if err := ruleOf(name, rule); err != nil {
@@ -458,7 +458,7 @@ func runPause(ctx context.Context, args []string, pause bool) error {
 		// A rule's name on its own is a command typed wrong, whether or not the host is there to
 		// answer it with the rule's ref, as it does when one has that name.
 		why := fmt.Sprintf("%s isn't a rule's ref: oikade %s takes a case's, case/PLUGIN/ID/CAPABILITY/CASE, "+
-			"or a flow's, flow/FLOW", rule, name)
+			"a flow's, flow/FLOW, or a scene's, scene/SCENE", rule, name)
 		if err == nil && resp.Error != "" {
 			why = resp.Error
 		}
@@ -475,12 +475,16 @@ func runPause(ctx context.Context, args []string, pause bool) error {
 
 // paused says what a pause or a resume did to the rule's claims.
 func paused(did, rule string, resp api.Response) string {
-	if did != "Paused" {
-		return fmt.Sprintf("%s %s: it runs again, and claims as it does", did, rule)
+	what := rule
+	if len(resp.In) > 0 {
+		what += ", in " + andList(resp.In)
 	}
-	message := fmt.Sprintf("%s %s. It had no claims to end", did, rule)
+	if did != "Paused" {
+		return fmt.Sprintf("%s %s: it runs again, and claims as it does", did, what)
+	}
+	message := fmt.Sprintf("%s %s. It had no claims to end", did, what)
 	if len(resp.Ended) > 0 {
-		message = fmt.Sprintf("%s %s, and ended its claims on %s", did, rule, strings.Join(resp.Ended, ", "))
+		message = fmt.Sprintf("%s %s, and ended its claims on %s", did, what, strings.Join(resp.Ended, ", "))
 	}
 	if len(resp.Kept) > 0 {
 		message += fmt.Sprintf(". It keeps its Safety claims on %s, which only a release ends", strings.Join(resp.Kept, ", "))

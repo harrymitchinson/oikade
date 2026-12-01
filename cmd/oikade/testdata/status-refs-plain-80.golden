@@ -38,6 +38,20 @@ Mon 16 Nov
 Wed 18 Nov, today
 12:25:00  signal/anyone-home  true  was false
 
+hardware/hue/0x2 in living
+
+CAPABILITY  VALUE  WHY
+on          true   from scene/warm-living, in scene/film
+brightness  15%    from scene/film
+
+No events of hardware/hue/0x2 in the host's event log.
+
+scene/warm-living  applies since 12:25  stopped
+It's in scene/evening and scene/film.
+Stopped scene/warm-living/in/evening/rank/room/hall/on: no device in room hall has reported on
+
+No events of scene/warm-living in the host's event log.
+
 plugin/overkiz: login refused: check overkiz.Local's Token
 DEVICE                                    VALUES        STATE
 hardware/overkiz/io:%2F%2F0812-4471-209…  position 40…  went offline today 12:25

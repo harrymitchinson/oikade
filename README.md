@@ -103,13 +103,14 @@ The guides go on from here, in order: more automations, how to test them, then a
 ## Guides
 
 1. [Automations](docs/automations.md): decisions, conditions, times of day, arbitration, budgets, groups and rooms
-2. [Writing flows](docs/writing-flows.md): automations as ordinary Go that survive a crash
-3. [Testing a home](docs/testing.md): `oikade check`, `oikadetest`, `oikade dev` and `oikade replay`
-4. [Devices](docs/devices.md): refs, declaring devices in code, capabilities and the Matter bridge
-5. [Running a home](docs/running-a-home.md): installing the host, deploying, your values, CI, upgrades and backups
-6. [Working with a running home](docs/working-with-a-home.md): `status`, `history`, `tail`, `set` and `pause`
-7. [A host on a Raspberry Pi](docs/deploy-raspberry-pi.md): from a bare Pi to a paired home, step by step
-8. [Metrics and logs](docs/metrics.md): Prometheus, the Grafana dashboard and the host's log
+2. [Scenes](docs/scenes.md): looks, scenes and the scene list, for several capabilities at once
+3. [Writing flows](docs/writing-flows.md): automations as ordinary Go that survive a crash
+4. [Testing a home](docs/testing.md): `oikade check`, `oikadetest`, `oikade dev` and `oikade replay`
+5. [Devices](docs/devices.md): refs, declaring devices in code, capabilities and the Matter bridge
+6. [Running a home](docs/running-a-home.md): installing the host, deploying, your values, CI, upgrades and backups
+7. [Working with a running home](docs/working-with-a-home.md): `status`, `history`, `tail`, `set` and `pause`
+8. [A host on a Raspberry Pi](docs/deploy-raspberry-pi.md): from a bare Pi to a paired home, step by step
+9. [Metrics and logs](docs/metrics.md): Prometheus, the Grafana dashboard and the host's log
 
 For contributors: [architecture](docs/architecture.md), the [plugin contract](docs/plugin-contract.md), the [host API](docs/host-api.md), [planning](docs/planning.md) and [contributing](CONTRIBUTING.md).
 

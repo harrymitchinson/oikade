@@ -1,0 +1,123 @@
+# Scenes
+
+How to set several capabilities at once: a **look** is a set of values, a **scene** is a look with conditions, and your home's **scene list** ranks them, for every capability they write. A capability is set by the list or by [decisions](automations.md#decisions), never both. Pausing a scene and asking why a value is what it is are in [Working with a running home](working-with-a-home.md).
+
+## Looks
+
+```go
+living := home.Room(Living, oikade.Lights)
+warm := home.Look("warm-living").Set(living.On.To(true), living.Brightness.To(40))
+```
+
+`home.Look` takes a name, and its `Set` takes writes and other looks: a device's, a [group's or a room's](automations.md#groups-and-rooms). A look does nothing on its own: it's used in scenes and in the list's `Default`.
+
+- **A room's write reaches each device in the room that has the capability,** of the kinds `home.Room` names, with one set to each device.
+- **The first part that writes a capability wins,** so to tweak a look, write the tweak before it. A room's lights and its plugs are different writes, so a look can turn off one and on the other.
+
+## Scenes
+
+```go
+film := home.Scene("film", LivingTV.On).
+	Set(LivingLamp.Brightness.To(15), LivingShutter.Position.To(100), warm)
+evening := home.Scene("evening", oikade.Daily("19:00", "23:30")).Set(warm)
+```
+
+`home.Scene` takes a name and its [conditions](automations.md#conditions), all of which must be true, and its `Set` takes writes and looks, as a look's does. While `film` applies, the lamp is at 15 and the rest of the living room's lights at 40, and the shutter is closed.
+
+What follows a scene changes when it applies, as a [case's](automations.md#decisions) lines do:
+
+| Method | |
+|---|---|
+| `Delay(d)` | How long its conditions must stay true before it applies. |
+| `Linger(d)` | How long it still applies after they stop being true. |
+| `LingerUntil(t)` | It still applies after they stop being true until the next [time of day](automations.md#times-of-day) `t`. |
+| `LatchUntil(c)` | Once it applies, it keeps applying until `c` is true, or a flow's `r.Release("scene/NAME")`. |
+
+A scene's state is worked out once, as a [signal's](automations.md#signals) is, and the host keeps it under `scene/NAME`, so a scene with a `Linger` still applies after a restart. Looks and scenes share their names.
+
+## The scene list
+
+```go
+home.Scenes().
+	OverrideFor(time.Hour).
+	Rank(film, evening).
+	Default(home.Look("living-off").Set(living.On.To(false)))
+```
+
+A home has one list, and it says which scene wins, for each capability of each device. It has three sections, top to bottom:
+
+| Section | |
+|---|---|
+| `Safety(…)` | Looks and scenes a tap in the Home app, a wall switch or `oikade set` can't beat. |
+| `Rank(…)` | Looks and scenes a tap beats, for the capability it changes. |
+| `Default(…)` | Looks, for what applies when nothing above does. |
+
+- **The first that applies wins,** for each capability, and one that doesn't write it is skipped for it. Within a section, the order is the order of the arguments, and a second call adds to the end. The order of the calls doesn't matter.
+- **A look used in two places ranks at each,** as `warm-living` does above, inside `film` and inside `evening`: each place a write is used is its own claim, named by where it is.
+- **Every scene must be in the list.** A look needn't be, as a scene can use it.
+
+### Taps
+
+How long a tap wins is set per capability:
+
+```go
+home.Scenes().
+	OverrideFor(time.Hour).
+	OverrideFor(30*time.Minute, FrontLock.Locked, BackLock.Locked).
+	Rank(away, night)
+```
+
+- **A call that names capabilities is theirs,** and one that names none is every other capability's. A capability is in one call.
+- **`OverrideFor(d)`** has a tap win for `d`, whether or not a scene applied when it was made. **`OverrideUntilNext()`** has it win until the list's value for that capability next changes, so a light turned on in the evening goes off when the night starts. **`NoOverride()`** writes a tap back at once.
+- **With no override call,** a tap wins until the list's value next changes.
+- **A tap that a `Safety` scene beats is kept,** and wins if that scene stops within the tap's time.
+
+### Limits
+
+`Limits(FanCoil.On, oikade.Limits{MinimumOff: 5 * time.Minute})` holds back a capability the list writes, `Safety` scenes included, as a decision's [Limits](automations.md#limits) do.
+
+### What nothing sets
+
+A capability that nothing in the list applies to has no winner: nothing writes it, and it stays as the last scene left it. After a film, the shutter stays closed, unless a look in `Default` sets it. `oikade check` warns of each capability `Safety` or `Rank` writes and `Default` doesn't:
+
+```console
+Warning: hardware/overkiz/io-0000001/position is set only by scene/film, so once it stops nothing sets it, and it stays as it was left: a look in home.Scenes' Default is what it is then
+```
+
+## Who sets a capability
+
+Each device's capability is set by the list or by decisions:
+
+| One device's capability, written by | |
+|---|---|
+| several places in the list | The first that applies. |
+| the list, and a decision: the device's own, a group's or its room's | Refused by `oikade check`. |
+| a room's write in the list, and the device's own or a group's decision | The decision: the room's write skips the device. |
+
+A room's decision can't give way to the list, as the list may set its devices only some of the time. Move it into the list instead: its cases as scenes, in `Rank`, and its `Default` as a look in the list's `Default`. `oikade check`'s refusal says so.
+
+## What `oikade check` refuses
+
+- A look or a scene inside itself, directly or through others.
+- A look or a scene that writes nothing, and a scene the list doesn't reach.
+- Two looks or scenes with one name, `home.Scenes` called twice, a capability in two override calls or two `Limits`, and a call that names a capability nothing in the list writes.
+- A write twice in one look or scene, a read-only capability, and a group's write to a capability no member has.
+
+## Pausing a scene
+
+`oikade pause scene/lock-up` pauses a look or a scene everywhere it's used, and ends its writes' claims:
+
+```console
+$ oikade pause scene/lock-up
+Paused scene/lock-up, in scene/away and scene/night, and ended its claims on hardware/nuki/0x4/locked
+```
+
+`oikade resume scene/lock-up` starts it again. A scene in `Safety` needs `--allow-safety`, as a [safety line](automations.md#safety-lines) does.
+
+`oikade status` lists each look and scene, whether it applies and whether it's paused, and `oikade status scene/NAME` says why, which scenes it's in, and any of its writes that stopped, such as a room's write when no device there has reported the capability. A value a scene set says where it's from:
+
+```console
+CAPABILITY  VALUE  WHY
+on          true   from scene/warm-living, in scene/film
+brightness  15%    from scene/film
+```
