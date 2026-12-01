@@ -307,11 +307,18 @@ var railEntry = entry(capability.On, "false", control.NameOverride, "1h")
 
 func railRig(t *testing.T, rules ...*Compiled) *rig {
 	t.Helper()
-	return startRigWith(t, rigOptions{
+	r := startRigWith(t, rigOptions{
 		now:     local("2026-10-21 12:00 BST"),
 		values:  map[string]map[string]any{"towel-rail": {capability.On: false}},
 		control: map[string][]control.Entry{"towel-rail": {railEntry}},
-	}, rules...)
+	})
+	// Loaded once the rail's first report is in. Before, Run may start a hold's write first, and
+	// then holds that report back as the rail catching up with it (OIK-391).
+	for _, c := range rules {
+		r.e.Load(c)
+	}
+	r.settle()
+	return r
 }
 
 var railHold = Hold{Device: "towel-rail", Capability: capability.On, Value: true, Window: &Window{Start: At{Time: "00:00"}, End: At{Time: "00:00"}}}
@@ -526,6 +533,41 @@ func TestAFailedWriteIsTriedAgainThoughItsDeviceWentMeanwhile(t *testing.T) {
 	r.settle()
 	r.at("2026-10-21 12:01 BST")
 	r.wrote(2, "the write again at its retry")
+}
+
+// A device that reports its old value while a write is under way, and goes offline before it's
+// done, may never have taken it: the write is made again when it's back. Once the write is done,
+// the same report is a wall switch's, as below.
+func TestAnOldValueWhileAWriteIsUnderWayIsntAnOverride(t *testing.T) {
+	r := railRig(t)
+	g := &gate{fakeSetter: r.setter, open: make(chan struct{})}
+	r.e.Setter = g
+	// A failure before the gate opens mustn't leave the write waiting for ever.
+	open := sync.OnceFunc(func() { close(g.open) })
+	t.Cleanup(open)
+	r.e.Load(holdRule(t, "rail", railHold))
+	dev := ident.ID{Name: "towel-rail"}
+	r.eventually("the write to start", func() bool {
+		r.e.mu.Lock()
+		defer r.e.mu.Unlock()
+		ar := r.e.arbs[dev][capability.On]
+		return ar != nil && ar.writing
+	})
+	// The write, held at the gate, is all that's busy once the report is taken.
+	quiet := func() bool { return r.e.busy.Load() == 1 }
+	r.eventually("only the write under way", quiet)
+	r.store.Changed(driver.Update{Device: dev, Capability: capability.On, Value: false})
+	r.eventually("the report taken", quiet)
+	r.store.Availability(dev, false)
+	open()
+	r.settle()
+	r.at("2026-10-21 12:01 BST")
+	r.expect(call{"towel-rail", capability.On, true})
+	r.store.Availability(dev, true)
+	r.wrote(2, "the write again")
+	if w := winner(r.status("towel-rail", capability.On)); w != "Rule/rail Normal" {
+		t.Errorf("winner %q, want the rule's claim to stand", w)
+	}
 }
 
 func TestAWallSwitchJustBeforeItsDeviceGoesIsStillAnOverride(t *testing.T) {
