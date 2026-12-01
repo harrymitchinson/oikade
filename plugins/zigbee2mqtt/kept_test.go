@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,8 +25,25 @@ const (
 	lightSet   = lightState + "/set"
 )
 
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *clock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
 // light is the IKEA LED1545G12 fixture's light, as lamp.
-func light(t *testing.T) (*Instance, *mqtt.Memory, *recorder) {
+func light(t *testing.T) (*Instance, *mqtt.Memory, *recorder, *clock) {
 	t.Helper()
 	f, err := readFixture(filepath.Join(fixtureDir, "ikea-led1545g12.json"))
 	if err != nil {
@@ -38,10 +56,9 @@ func light(t *testing.T) (*Instance, *mqtt.Memory, *recorder) {
 	bus := mqtt.NewMemory()
 	_ = bus.Publish(t.Context(), "z2m/bridge/devices", list, true)
 	rec := newRecorder()
-	now := time.Date(2026, 12, 1, 21, 0, 0, 0, time.UTC)
+	clk := &clock{now: time.Date(2026, 12, 1, 21, 0, 0, 0, time.UTC)}
 	i := &Instance{
-		Key: dev("z2m"), BaseTopic: "z2m", Bus: bus, Sink: rec,
-		Now: func() time.Time { return now }, Log: logging.Discard(),
+		Key: dev("z2m"), BaseTopic: "z2m", Bus: bus, Sink: rec, Now: clk.Now, Log: logging.Discard(),
 		// No /get goes out.
 		getInterval: time.Hour,
 	}
@@ -50,7 +67,7 @@ func light(t *testing.T) (*Instance, *mqtt.Memory, *recorder) {
 		t.Fatal(err)
 	}
 	t.Cleanup(i.Stop)
-	return i, bus, rec
+	return i, bus, rec, clk
 }
 
 func (r *recorder) since(n int) []driver.Update {
@@ -87,7 +104,7 @@ func report(t *testing.T, bus *mqtt.Memory, payload string) {
 }
 
 func TestABrightnessWrittenToALightThatsOffIsKept(t *testing.T) {
-	i, bus, rec := light(t)
+	i, bus, rec, _ := light(t)
 	report(t, bus, `{"state":"OFF","brightness":254}`)
 
 	before := rec.count()
@@ -99,9 +116,6 @@ func TestABrightnessWrittenToALightThatsOffIsKept(t *testing.T) {
 	if len(got) != 1 || got[0].Capability != capability.Brightness || got[0].Value != 40.0 || got[0].Previous != 100.0 {
 		t.Errorf("changes = %+v, want the light's brightness 40, from 100", got)
 	}
-	if _, ok := rec.seen[lamp]; !ok {
-		t.Error("the kept brightness wasn't reported")
-	}
 
 	// What the light says meanwhile is the brightness it had, so it isn't a change.
 	before = rec.count()
@@ -112,7 +126,7 @@ func TestABrightnessWrittenToALightThatsOffIsKept(t *testing.T) {
 }
 
 func TestAnOffAndABrightnessSendOnlyTheOff(t *testing.T) {
-	i, bus, rec := light(t)
+	i, bus, rec, _ := light(t)
 	report(t, bus, `{"state":"ON","brightness":254}`)
 
 	before := rec.count()
@@ -126,7 +140,7 @@ func TestAnOffAndABrightnessSendOnlyTheOff(t *testing.T) {
 }
 
 func TestTheNextOnSendsTheKeptBrightness(t *testing.T) {
-	i, bus, _ := light(t)
+	i, bus, _, _ := light(t)
 	report(t, bus, `{"state":"OFF","brightness":254}`)
 
 	set(t, i, setBrightness(40))
@@ -147,7 +161,7 @@ func TestTheNextOnSendsTheKeptBrightness(t *testing.T) {
 }
 
 func TestALightTurnedOnElsewhereGetsItsKeptBrightness(t *testing.T) {
-	i, bus, rec := light(t)
+	i, bus, rec, _ := light(t)
 	report(t, bus, `{"state":"OFF","brightness":254}`)
 	set(t, i, setBrightness(40))
 
@@ -161,18 +175,39 @@ func TestALightTurnedOnElsewhereGetsItsKeptBrightness(t *testing.T) {
 		t.Errorf("changes = %+v, want it on, and still at the kept brightness", got)
 	}
 
-	// Once it's sent, what the light reports is its own.
+	// Until the light reports it, it may still report the brightness it had.
 	before = rec.count()
+	report(t, bus, `{"state":"ON","brightness":254}`)
+	if got := rec.since(before); len(got) != 0 {
+		t.Errorf("a report from before the light took the kept brightness changed %+v", got)
+	}
+	// Once it has, what the light reports is its own.
 	report(t, bus, `{"state":"ON","brightness":102}`)
 	if got := rec.since(before); len(got) != 1 || got[0].Capability != capability.Brightness || got[0].Value != 40.2 {
 		t.Errorf("changes = %+v, want the light's own brightness", got)
 	}
 }
 
+// A light that never takes the kept brightness says so once it's had time to.
+func TestAKeptBrightnessTheLightDoesntTakeLapses(t *testing.T) {
+	i, bus, rec, clk := light(t)
+	report(t, bus, `{"state":"OFF","brightness":254}`)
+	set(t, i, setBrightness(40))
+	report(t, bus, `{"state":"ON","brightness":254}`)
+	testkit.Eventually(t, "the kept brightness sent", func() bool { return len(bus.Sent(lightSet)) == 1 })
+
+	clk.advance(settle)
+	before := rec.count()
+	report(t, bus, `{"state":"ON","brightness":254}`)
+	if got := rec.since(before); len(got) != 1 || got[0].Capability != capability.Brightness || got[0].Value != 100.0 {
+		t.Errorf("changes = %+v, want the brightness the light has", got)
+	}
+}
+
 // A report from before an off reached the light isn't the light coming on: sending the kept
 // brightness then would turn it back on.
 func TestAnOffTheLightHasntReportedKeepsTheBrightness(t *testing.T) {
-	i, bus, rec := light(t)
+	i, bus, rec, _ := light(t)
 	report(t, bus, `{"state":"ON","brightness":254}`)
 	set(t, i, setOff, setBrightness(40))
 
@@ -194,9 +229,48 @@ func TestAnOffTheLightHasntReportedKeepsTheBrightness(t *testing.T) {
 	}
 }
 
+// An off the light never reports, as when Zigbee2MQTT can't reach it, doesn't keep its brightness
+// for ever.
+func TestAnOffTheLightNeverReportsLapses(t *testing.T) {
+	i, bus, _, clk := light(t)
+	report(t, bus, `{"state":"ON","brightness":254}`)
+	set(t, i, setOff)
+	set(t, i, setBrightness(40))
+	if sent := bus.Sent(lightSet); !slices.Equal(sent, []string{`{"state":"OFF"}`}) {
+		t.Errorf("a brightness just after an off sent %v", sent)
+	}
+
+	clk.advance(settle)
+	report(t, bus, `{"state":"ON","brightness":254}`)
+	testkit.Eventually(t, "the kept brightness sent", func() bool { return len(bus.Sent(lightSet)) == 2 })
+	set(t, i, setBrightness(60))
+	want := []string{`{"state":"OFF"}`, `{"brightness":102}`, `{"brightness":152}`}
+	if sent := bus.Sent(lightSet); !slices.Equal(sent, want) {
+		t.Errorf("sent %v, want %v", sent, want)
+	}
+}
+
+// Zigbee2MQTT's report of an off may come before the publish returns.
+func TestAnOffReportedAtOnceIsTaken(t *testing.T) {
+	i, bus, _, _ := light(t)
+	report(t, bus, `{"state":"ON","brightness":254}`)
+	_, _ = bus.Subscribe(t.Context(), lightSet, func(m mqtt.Message) {
+		if string(m.Payload) == `{"state":"OFF"}` {
+			report(t, bus, `{"state":"OFF","brightness":254}`)
+		}
+	})
+	set(t, i, setOff, setBrightness(40))
+
+	report(t, bus, `{"state":"ON","brightness":254}`)
+	testkit.Eventually(t, "the kept brightness sent", func() bool { return len(bus.Sent(lightSet)) == 2 })
+	if sent := bus.Sent(lightSet); !slices.Equal(sent, []string{`{"state":"OFF"}`, `{"brightness":102}`}) {
+		t.Errorf("sent %v, want the off, then the brightness once the light came on", sent)
+	}
+}
+
 // A light not heard from yet may be off.
 func TestABrightnessForALightNotHeardFromWaitsForItsOn(t *testing.T) {
-	i, bus, _ := light(t)
+	i, bus, _, _ := light(t)
 	set(t, i, setBrightness(40))
 	if sent := bus.Sent(lightSet); len(sent) != 0 {
 		t.Errorf("a brightness for a light that may be off sent %v", sent)
@@ -208,7 +282,7 @@ func TestABrightnessForALightNotHeardFromWaitsForItsOn(t *testing.T) {
 }
 
 func TestABrightnessForALightThatsOnIsSent(t *testing.T) {
-	i, bus, _ := light(t)
+	i, bus, _, _ := light(t)
 	report(t, bus, `{"state":"ON","brightness":254}`)
 	set(t, i, setBrightness(40))
 	if sent := bus.Sent(lightSet); !slices.Equal(sent, []string{`{"brightness":102}`}) {

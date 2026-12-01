@@ -22,6 +22,10 @@ import (
 // earlyLimit bounds the topics held for the next device list.
 const earlyLimit = 4096
 
+// settle is how long a light is given to report a write it's been sent. Until then, what it reports
+// may be from before it took the write.
+const settle = 10 * time.Second
+
 // defaultGetInterval paces the /get requests after a device list, so that a large network doesn't
 // flood the broker, or Zigbee2MQTT's queue behind it.
 const defaultGetInterval = 200 * time.Millisecond
@@ -59,13 +63,22 @@ type Instance struct {
 	// list, which may be what resolves it: a broker sends retained messages in any order, and a new
 	// device can report before it's listed.
 	early map[string][]byte
-	// kept holds what Set kept from a light that's off, until it's sent with an on. offSent is an off
-	// sent to a device that it hasn't reported yet, and so not off as far as values says.
-	kept    map[string]map[string]any // IEEE address -> capability -> value
-	offSent map[string]bool           // IEEE address -> whether an off has gone unreported
+	// kept holds what Set kept from a light that's off, until the light reports it once it's sent,
+	// or settle has passed. offSent is when an off went to a device that hasn't reported it yet, and
+	// so isn't off as far as values says.
+	kept    map[string]map[string]keptValue // IEEE address -> capability -> value
+	offSent map[string]time.Time            // IEEE address -> when an off went unreported
 	// sending is held while a /set is worked out and sent, so that kept values go once, and in
-	// order with the writes around them.
-	sending sync.Mutex
+	// order with the writes around them. reporting is held while values are taken in and reported,
+	// so that the Sink hears them in the order they were taken. Neither is taken while the other is
+	// held, except sending then reporting.
+	sending, reporting sync.Mutex
+}
+
+type keptValue struct {
+	value any
+	// sent is when the value went to the light, zero until it has.
+	sent time.Time
 }
 
 type paired struct {
@@ -131,24 +144,37 @@ func (i *Instance) Set(ctx context.Context, dev ident.ID, values ...contract.Set
 	}
 	i.sending.Lock()
 	defer i.sending.Unlock()
+	now := i.Now()
 	i.mu.Lock()
 	ieee := i.ieeeLocked(dev)
-	command, keep, err := i.commandLocked(dev, ieee, values)
+	payload, keep, err := i.commandLocked(dev, ieee, values, now)
+	offBefore, wasOff := i.offSent[ieee]
+	if err == nil && onIn(values) == false {
+		// Before it's sent, so that the light's report of it can't come first.
+		if i.offSent == nil {
+			i.offSent = map[string]time.Time{}
+		}
+		i.offSent[ieee] = now
+	}
 	i.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	if len(command) > 0 {
-		payload, err := json.Marshal(command)
-		if err != nil {
-			return err
-		}
+	if payload != nil {
 		// Address by IEEE: the friendly name is Zigbee2MQTT's own and may change at any time.
 		if err := i.Bus.Publish(ctx, i.BaseTopic+"/"+ieee+"/set", payload, false); err != nil {
+			i.mu.Lock()
+			if wasOff {
+				i.offSent[ieee] = offBefore
+			} else {
+				delete(i.offSent, ieee)
+			}
+			i.mu.Unlock()
 			return err
 		}
 	}
-	now := i.Now()
+	i.reporting.Lock()
+	defer i.reporting.Unlock()
 	i.mu.Lock()
 	updates := i.sentLocked(dev, ieee, values, keep, now)
 	i.mu.Unlock()
@@ -159,9 +185,9 @@ func (i *Instance) Set(ctx context.Context, dev ident.ID, values ...contract.Set
 	return nil
 }
 
-// commandLocked is a set's /set command, by property, and what of the set to keep from a light
-// that's off, by capability.
-func (i *Instance) commandLocked(dev ident.ID, ieee string, values []contract.SetValue) (command, keep map[string]any, err error) {
+// commandLocked is a set's /set payload, nil if there's nothing to send, and what of the set to keep
+// from a light that's off, by capability.
+func (i *Instance) commandLocked(dev ident.ID, ieee string, values []contract.SetValue, now time.Time) (payload []byte, keep map[string]any, err error) {
 	p := i.paired[ieee]
 	if ieee == "" || p == nil {
 		return nil, nil, fmt.Errorf("device %s is not paired with %s", dev, i.Key)
@@ -169,8 +195,8 @@ func (i *Instance) commandLocked(dev ident.ID, ieee string, values []contract.Se
 	on := onIn(values)
 	// A light not heard from yet may be off. One with no on can't be, nor can it be sent its value later.
 	_, switched := p.binding(capability.On)
-	off := switched && (on == false || on == nil && (i.values[ieee][capability.On] != true || i.offSent[ieee]))
-	command, keep = make(map[string]any, len(values)), map[string]any{}
+	off := switched && (on == false || on == nil && (i.values[ieee][capability.On] != true || i.offPendingLocked(ieee, now)))
+	command, keep := make(map[string]any, len(values)), map[string]any{}
 	properties := map[string]bool{}
 	for _, v := range values {
 		b, ok := p.binding(v.Capability)
@@ -189,7 +215,7 @@ func (i *Instance) commandLocked(dev ident.ID, ieee string, values []contract.Se
 		command[b.property] = b.encode(v.Value)
 	}
 	if on == true {
-		for c, v := range i.kept[ieee] {
+		for c, v := range i.unsentLocked(ieee) {
 			if b, ok := p.binding(c); ok {
 				if b = b.setter(); !properties[b.property] {
 					command[b.property] = b.encode(v)
@@ -197,36 +223,38 @@ func (i *Instance) commandLocked(dev ident.ID, ieee string, values []contract.Se
 			}
 		}
 	}
-	return command, keep, nil
+	if len(command) == 0 {
+		return nil, keep, nil
+	}
+	payload, err = json.Marshal(command)
+	return payload, keep, err
 }
 
 // sentLocked takes in a set that's been sent: what it kept, what it sent instead of a value kept,
-// and an off the light hasn't reported yet. It returns the kept values that change the light's.
+// and an on. It returns the kept values that change the light's.
 func (i *Instance) sentLocked(dev ident.ID, ieee string, values []contract.SetValue, keep map[string]any, now time.Time) []driver.Update {
-	switch onIn(values) {
-	case true:
-		delete(i.kept, ieee)
+	on := onIn(values)
+	if on == true {
 		delete(i.offSent, ieee)
-	case false:
-		if i.offSent == nil {
-			i.offSent = map[string]bool{}
-		}
-		i.offSent[ieee] = true
 	}
-	for _, v := range values {
-		if _, kept := keep[v.Capability]; !kept {
-			delete(i.kept[ieee], v.Capability)
+	for c, k := range i.kept[ieee] {
+		switch {
+		case slices.ContainsFunc(values, func(v contract.SetValue) bool { return v.Capability == c }):
+			delete(i.kept[ieee], c)
+		case on == true && k.sent.IsZero():
+			k.sent = now
+			i.kept[ieee][c] = k
 		}
 	}
 	var updates []driver.Update
 	for _, c := range slices.Sorted(maps.Keys(keep)) {
 		if i.kept == nil {
-			i.kept = map[string]map[string]any{}
+			i.kept = map[string]map[string]keptValue{}
 		}
 		if i.kept[ieee] == nil {
-			i.kept[ieee] = map[string]any{}
+			i.kept[ieee] = map[string]keptValue{}
 		}
-		i.kept[ieee][c] = keep[c]
+		i.kept[ieee][c] = keptValue{value: keep[c]}
 		if u, changed := i.storeLocked(dev, ieee, c, keep[c], now); changed {
 			updates = append(updates, u)
 		}
@@ -247,23 +275,47 @@ func onIn(values []contract.SetValue) any {
 	return nil
 }
 
+// unsentLocked is what's kept for a light and not yet sent, by capability.
+func (i *Instance) unsentLocked(ieee string) map[string]any {
+	var unsent map[string]any
+	for c, k := range i.kept[ieee] {
+		if k.sent.IsZero() {
+			if unsent == nil {
+				unsent = map[string]any{}
+			}
+			unsent[c] = k.value
+		}
+	}
+	return unsent
+}
+
+// offPendingLocked says whether an off went to a device too recently for its report not to have come.
+func (i *Instance) offPendingLocked(ieee string, now time.Time) bool {
+	sent, ok := i.offSent[ieee]
+	return ok && now.Sub(sent) < settle
+}
+
 // sendKept sends what Set kept for a light that's come on, unless an off has gone to it since. It
 // runs apart from the handler that saw the light come on, which a publish mustn't block.
 func (i *Instance) sendKept(dev ident.ID) {
 	i.sending.Lock()
 	defer i.sending.Unlock()
+	now := i.Now()
 	i.mu.Lock()
 	ctx, ieee := i.ctx, i.ieeeLocked(dev)
-	p, kept := i.paired[ieee], i.kept[ieee]
-	if ctx == nil || p == nil || len(kept) == 0 || i.values[ieee][capability.On] != true || i.offSent[ieee] {
+	p, unsent := i.paired[ieee], i.unsentLocked(ieee)
+	if ctx == nil || p == nil || len(unsent) == 0 || i.values[ieee][capability.On] != true || i.offPendingLocked(ieee, now) {
 		i.mu.Unlock()
 		return
 	}
-	// Taken before it's sent, so that the light's report of it is its own.
-	delete(i.kept, ieee)
+	for c := range unsent {
+		k := i.kept[ieee][c]
+		k.sent = now
+		i.kept[ieee][c] = k
+	}
 	i.mu.Unlock()
-	command := make(map[string]any, len(kept))
-	for c, v := range kept {
+	command := make(map[string]any, len(unsent))
+	for c, v := range unsent {
 		if b, ok := p.binding(c); ok {
 			b = b.setter()
 			command[b.property] = b.encode(v)
@@ -273,13 +325,19 @@ func (i *Instance) sendKept(dev ident.ID) {
 	if err == nil {
 		err = i.Bus.Publish(ctx, i.BaseTopic+"/"+ieee+"/set", payload, false)
 	}
-	if err != nil {
-		// Kept again, they go with the light's next report of on.
-		i.Log.Warn("Could not send kept values to light", "device", dev, "err", err)
-		i.mu.Lock()
-		i.kept[ieee] = kept
-		i.mu.Unlock()
+	if err == nil || ctx.Err() != nil {
+		return
 	}
+	// Unsent again, they go with the light's next report of on.
+	i.Log.Warn("Could not send kept values to light", "device", dev, "err", err)
+	i.mu.Lock()
+	for c := range unsent {
+		if k, ok := i.kept[ieee][c]; ok && k.sent.Equal(now) {
+			k.sent = time.Time{}
+			i.kept[ieee][c] = k
+		}
+	}
+	i.mu.Unlock()
 }
 
 // ieeeLocked is a declared Device's IEEE address, or "".
@@ -402,20 +460,9 @@ func (i *Instance) handleDevices(payload []byte) {
 	i.paired, i.byName = pairedByIEEE, byName
 	// What a device no longer has, or a device that left, has lost its value everywhere else, so
 	// its next report isn't a repeat.
-	for _, m := range []map[string]map[string]any{i.values, i.kept} {
-		maps.DeleteFunc(m, func(ieee string, values map[string]any) bool {
-			p := i.paired[ieee]
-			if p == nil {
-				return true
-			}
-			maps.DeleteFunc(values, func(c string, _ any) bool {
-				_, ok := p.binding(c)
-				return !ok
-			})
-			return false
-		})
-	}
-	maps.DeleteFunc(i.offSent, func(ieee string, _ bool) bool { return i.paired[ieee] == nil })
+	prune(i.values, i.paired)
+	prune(i.kept, i.paired)
+	maps.DeleteFunc(i.offSent, func(ieee string, _ time.Time) bool { return i.paired[ieee] == nil })
 	emit := i.discoveryLocked()
 	early := i.early
 	i.early = nil
@@ -433,6 +480,21 @@ func (i *Instance) handleDevices(payload []byte) {
 	if i.OnListed != nil {
 		i.OnListed()
 	}
+}
+
+// prune drops what's held for a device that's left, or for a capability it no longer has.
+func prune[V any](m map[string]map[string]V, paired map[string]*paired) {
+	maps.DeleteFunc(m, func(ieee string, values map[string]V) bool {
+		p := paired[ieee]
+		if p == nil {
+			return true
+		}
+		maps.DeleteFunc(values, func(c string, _ V) bool {
+			_, ok := p.binding(c)
+			return !ok
+		})
+		return false
+	})
 }
 
 type request struct {
@@ -563,22 +625,23 @@ func (i *Instance) handleAvailability(name string, payload []byte) {
 }
 
 func (i *Instance) handleState(name string, payload []byte) {
+	i.reporting.Lock()
 	now := i.Now()
 	dev, updates, comesOn, ok := i.takeState(name, payload, now)
-	if !ok {
-		return
+	if ok {
+		if len(updates) > 0 {
+			i.Sink.Changed(updates...)
+		}
+		i.Sink.Seen(dev, now)
 	}
-	if len(updates) > 0 {
-		i.Sink.Changed(updates...)
-	}
-	i.Sink.Seen(dev, now)
+	i.reporting.Unlock()
 	if comesOn {
 		go i.sendKept(dev)
 	}
 }
 
 // takeState decodes a state payload for the device it names, keeps its values, and returns what
-// changed, and whether it's a light that's on with values kept to send it. It says false for a
+// changed, and whether it's a light that's on with kept values to send it. It says false for a
 // topic that isn't a device's state, or a payload that isn't an object.
 func (i *Instance) takeState(name string, payload []byte, now time.Time) (dev ident.ID, updates []driver.Update, comesOn, ok bool) {
 	i.mu.Lock()
@@ -607,18 +670,24 @@ func (i *Instance) takeState(name string, payload []byte, now time.Time) (dev id
 		if b.capability == capability.On {
 			on = v
 		}
-		// The light still has the value from before it went off, and will until the kept one is sent.
-		if _, ok := kept[b.capability]; ok {
-			continue
+		// Until the light has taken a kept value, it reports the value from before.
+		if k, ok := kept[b.capability]; ok {
+			if k.sent.IsZero() || !same(b.encode(v), b.encode(k.value)) && now.Sub(k.sent) < settle {
+				continue
+			}
+			delete(kept, b.capability)
 		}
 		if u, changed := i.storeLocked(dev, ieee, b.capability, v, now); changed {
 			updates = append(updates, u)
 		}
 	}
+	if len(kept) == 0 {
+		delete(i.kept, ieee)
+	}
 	if on == false {
 		delete(i.offSent, ieee)
 	}
-	return dev, updates, on == true && len(kept) > 0 && !i.offSent[ieee], true
+	return dev, updates, on == true && len(i.unsentLocked(ieee)) > 0 && !i.offPendingLocked(ieee, now), true
 }
 
 // storeLocked keeps a device's value, and returns the update if it's changed.
