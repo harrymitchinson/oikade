@@ -53,6 +53,9 @@ Error: scene_test.go:119: scene/night writes device/hall-lamp/on below scene/bri
 # a scene inside a scene, below its write
 Error: scene_test.go:122: scene/late, in scene/night, writes device/hall-lamp/on after scene/night's write of device/hall-lamp/on, which writes it whenever scene/late applies: move scene/late before that write in scene/night
 
+# a scene below a safety look
+Error: scene_test.go:126: scene/night writes device/hall-lamp/on below scene/off, which writes it whenever scene/night applies: move scene/night into home.Scenes' Safety, above scene/off, or take the write out of scene/night
+
 # a member's write below its group's
-Error: scene_test.go:127: scene/night writes device/hall-lamp/on after scene/night's write of group hall-lights on, which writes it whenever scene/night applies: move the write before that write in scene/night
+Error: scene_test.go:130: scene/night writes device/hall-lamp/on after scene/night's write of group hall-lights on, which writes it whenever scene/night applies: move the write before that write in scene/night
 

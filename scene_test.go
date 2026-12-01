@@ -122,6 +122,9 @@ func TestCheckOfScenes(t *testing.T) {
 			late := h.Scene("late", Daily("01:00", "05:00")).Set(lamp.On.To(false))
 			h.Scenes().Rank(h.Scene("night", nightTime).Set(lamp.On.To(true), late))
 		}},
+		{"a scene below a safety look", func(h *Home) {
+			h.Scenes().Safety(h.Look("off").Set(lamp.On.To(false))).Rank(h.Scene("night", nightTime).Set(lamp.On.To(true)))
+		}},
 		{"a member's write below its group's", func(h *Home) {
 			lights := h.Group("hall-lights", lamp)
 			h.Scenes().Rank(h.Scene("night", nightTime).Set(lights.On.To(false), lamp.On.To(true)))

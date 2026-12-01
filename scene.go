@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"oikade.dev/internal/control"
@@ -202,17 +204,27 @@ func (s *Scene) option(name string, set func(*made)) *Scene {
 // String is its ref, such as scene/film.
 func (s *Scene) String() string { return s.scene().ref() }
 
-// calledFrom is where the home's code called the function skip frames above the one calling it, such
-// as home.go:42, which check's mistakes start with.
+// calledFrom is the file and line skip frames above its caller, such as home.go:42 or
+// rooms/living.go:12, relative to where oikade check runs, or the file's name alone outside it.
 func calledFrom(skip int) string {
 	_, file, line, ok := runtime.Caller(skip + 1)
 	if !ok {
 		return ""
 	}
-	return filepath.Base(file) + ":" + strconv.Itoa(line)
+	name := filepath.Base(file)
+	if wd := workingDir(); wd != "" {
+		if rel, err := filepath.Rel(wd, file); err == nil && filepath.IsLocal(rel) {
+			name = rel
+		}
+	}
+	return name + ":" + strconv.Itoa(line)
 }
 
-// placed starts a mistake with where it is in the home's code, if that's known.
+var workingDir = sync.OnceValue(func() string {
+	wd, _ := os.Getwd()
+	return wd
+})
+
 func placed(at string, err error) error {
 	if at == "" || err == nil {
 		return err
@@ -251,13 +263,11 @@ type SceneList struct {
 	at                string
 }
 
-// listed is a look, a scene or a flow in the list, and where the home's code put it there.
 type listed struct {
 	r  ranked
 	at string
 }
 
-// listCall is one of a list's calls, by name, and where the home's code made it.
 type listCall struct{ what, at string }
 
 // listOverride is one of a list's override calls, for the capabilities it names, or for every other
@@ -460,7 +470,7 @@ func (h *Home) compileScenes(decided []compiledDecision) (compiledScenes, error)
 	names := map[string]bool{}
 	for _, m := range h.scenes {
 		if err := ident.CheckName(ident.Scene, m.name); err != nil {
-			errs = append(errs, err)
+			errs = append(errs, placed(m.at, err))
 		} else if names[m.name] {
 			bad(m.at, "%s is made twice: looks and scenes share their names", m.ref())
 		}
@@ -872,7 +882,8 @@ func lineUp(uses []sceneUse, flows []listFlow, decided []compiledDecision, l *Sc
 	for _, r := range reaches {
 		e, err := l.entry(r.device, "", r.capability, h.roomOf[r.device], h.typesOf[r.device], r.uses, flows)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", ident.CapabilityRef(r.device, r.capability), err))
+			errs = append(errs, placed(r.uses[0].write.at, fmt.Errorf("%s: %w", ident.CapabilityRef(r.device, r.capability),
+				err)))
 			continue
 		}
 		out.control = append(out.control, wire.DeviceControl{Device: r.device, Entry: e})
@@ -881,7 +892,7 @@ func lineUp(uses []sceneUse, flows []listFlow, decided []compiledDecision, l *Sc
 		for _, typed := range roomEntries(roomUses[rc]) {
 			e, err := l.entry("", rc.room, rc.capability, "", typed.types, typed.uses, flows)
 			if err != nil {
-				errs = append(errs, fmt.Errorf("room %s %s: %w", rc.room, rc.capability, err))
+				errs = append(errs, placed(typed.uses[0].write.at, fmt.Errorf("room %s %s: %w", rc.room, rc.capability, err)))
 				continue
 			}
 			out.control = append(out.control, wire.DeviceControl{Room: rc.room, DeviceTypes: typed.types, Entry: e})
@@ -1036,8 +1047,12 @@ func cannotWin(u, v sceneUse) error {
 	}
 	if k == 0 {
 		a, b := u.chain[0].ref(), v.chain[0].ref()
-		return fmt.Errorf("%s writes %s below %s, which writes it whenever %s applies: rank %s above %s in "+
-			"home.Scenes, or take the write out of %s", a, what, b, a, a, b, u.chain[len(u.chain)-1].ref())
+		fix := fmt.Sprintf("rank %s above %s in home.Scenes", a, b)
+		if u.section != v.section {
+			fix = fmt.Sprintf("move %s into home.Scenes' %s, above %s", a, sectionCall(v.section), b)
+		}
+		return fmt.Errorf("%s writes %s below %s, which writes it whenever %s applies: %s, or take the write out of %s",
+			a, what, b, a, fix, u.chain[len(u.chain)-1].ref())
 	}
 	in := u.chain[k-1]
 	subject, applies, move := in.ref(), in.ref(), "the write"
