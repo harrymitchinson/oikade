@@ -1224,8 +1224,11 @@ func (e *Engine) Responsive() {
 }
 
 // releaseSource ends a source's claims below a level on every arbitrated capability, and returns
-// the devices that changed. Call with e.mu held.
+// the devices that changed. Call with e.mu held. A device the engine has yet to look at, as when a
+// flow run is dropped as the process starts, is loaded first, or its claims would come back from
+// disk once it's looked at.
 func (e *Engine) releaseSource(source string, below control.Level) []ident.ID {
+	e.ensureDue()
 	var changed []ident.ID
 	for dev, arbs := range e.arbs {
 		for name, ar := range arbs {

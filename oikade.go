@@ -674,6 +674,8 @@ type Write struct {
 	types  []devicetype.Type
 	except []string
 	value  any
+	// at is where the home's code wrote it, for check's mistakes.
+	at string
 }
 
 // For is a claim that ends after d.

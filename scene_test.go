@@ -110,6 +110,25 @@ func TestCheckOfScenes(t *testing.T) {
 				Rank(h.Scene("night", nightTime).Set(radiator.Setpoint.To(16), lamp.On.To(false))).
 				Default(h.Look("day").Set(radiator.Setpoint.To(19)))
 		}},
+		{"a tweak after its look", func(h *Home) {
+			hall := h.Room(Room("hall"), Lights)
+			warm := h.Look("warm-hall").Set(hall.On.To(true), hall.Brightness.To(40))
+			h.Scenes().Rank(h.Scene("film", Not(lamp.On)).Set(warm, lamp.Brightness.To(15)))
+		}},
+		{"a scene below a look", func(h *Home) {
+			h.Scenes().Rank(h.Look("bright").Set(lamp.On.To(true)), h.Scene("night", nightTime).Set(lamp.On.To(false)))
+		}},
+		{"a scene inside a scene, below its write", func(h *Home) {
+			late := h.Scene("late", Daily("01:00", "05:00")).Set(lamp.On.To(false))
+			h.Scenes().Rank(h.Scene("night", nightTime).Set(lamp.On.To(true), late))
+		}},
+		{"a scene below a safety look", func(h *Home) {
+			h.Scenes().Safety(h.Look("off").Set(lamp.On.To(false))).Rank(h.Scene("night", nightTime).Set(lamp.On.To(true)))
+		}},
+		{"a member's write below its group's", func(h *Home) {
+			lights := h.Group("hall-lights", lamp)
+			h.Scenes().Rank(h.Scene("night", nightTime).Set(lights.On.To(false), lamp.On.To(true)))
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			declaring(t)
@@ -180,5 +199,39 @@ func TestANilLookInAFlowSaysSo(t *testing.T) {
 	_, err := (&FlowRun{name: "party-time"}).sets([]flowPart{party.For(time.Hour)})
 	if err == nil || !strings.Contains(err.Error(), "a part is a nil look") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A write below another is refused only when the one above applies whenever it does, on every device
+// it covers: never for a room's write below a device's, nor for a scene below another with its own
+// conditions, however alike.
+func TestWritesThatMayStillWin(t *testing.T) {
+	declaring(t)
+	lamp := Device[DimmableLight]("hall-lamp", Room("hall"))
+	for name, home := range map[string]func(h *Home){
+		"a device's write above a room's": func(h *Home) {
+			hall := h.Room(Room("hall"), Lights)
+			h.Scenes().Rank(h.Scene("film", Not(lamp.On)).Set(lamp.Brightness.To(15), hall.Brightness.To(40)))
+		},
+		"a room's write below a look's of a device": func(h *Home) {
+			h.Scenes().Rank(h.Look("lamp-on").Set(lamp.On.To(true)),
+				h.Scene("night", nightTime).Set(h.Room(Room("hall"), Lights).On.To(false)))
+		},
+		"a scene below another with a Delay": func(h *Home) {
+			h.Scenes().Rank(h.Scene("dusk", nightTime).Delay(time.Minute).Set(lamp.On.To(true)),
+				h.Scene("night", nightTime).Set(lamp.On.To(false)))
+		},
+		"a look in Safety and in Rank": func(h *Home) {
+			off := h.Look("lamp-off").Set(lamp.On.To(false))
+			h.Scenes().Safety(off).Rank(off)
+		},
+		"a look in two scenes": func(h *Home) {
+			off := h.Look("lamp-off").Set(lamp.On.To(false))
+			h.Scenes().Rank(h.Scene("night", nightTime).Set(off), h.Scene("away", Not(lamp.On)).Set(off))
+		},
+	} {
+		if _, _, err := homeWith(Options{}, home).compile(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

@@ -4,8 +4,13 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"oikade.dev/internal/control"
@@ -46,6 +51,8 @@ type made struct {
 	parts         []part
 	once          once
 	mistakes      []error
+	// at is where the home's code made it, for check's mistakes.
+	at string
 }
 
 // part is a Write, a *Look or a *Scene, which a scene's Set takes, and lookPart a Write or a *Look,
@@ -92,7 +99,7 @@ func (s *Scene) scene() *made {
 // Look adds a look to the home. Its name is unique among the home's looks and scenes, and oikade
 // status, pause and resume name it by it, as scene/warm-lounge.
 func (h *Home) Look(name string) *Look {
-	l := &Look{made{name: name, look: true}}
+	l := &Look{made{name: name, look: true, at: calledFrom(1)}}
 	h.scenes = append(h.scenes, &l.made)
 	return l
 }
@@ -149,7 +156,7 @@ func (m *made) flat(seen []*made) []Write {
 // among the home's looks and scenes, and oikade status, pause and resume name it by it, as
 // scene/film. Keep it: a scene's delay and latch are kept under its name.
 func (h *Home) Scene(name string, when Condition, more ...Condition) *Scene {
-	s := &Scene{made{name: name, when: append([]Condition{when}, more...)}}
+	s := &Scene{made{name: name, when: append([]Condition{when}, more...), at: calledFrom(1)}}
 	h.scenes = append(h.scenes, &s.made)
 	return s
 }
@@ -197,6 +204,34 @@ func (s *Scene) option(name string, set func(*made)) *Scene {
 // String is its ref, such as scene/film.
 func (s *Scene) String() string { return s.scene().ref() }
 
+// calledFrom is the file and line skip frames above its caller, such as home.go:42 or
+// rooms/living.go:12, relative to where oikade check runs, or the file's name alone outside it.
+func calledFrom(skip int) string {
+	_, file, line, ok := runtime.Caller(skip + 1)
+	if !ok {
+		return ""
+	}
+	name := filepath.Base(file)
+	if wd := workingDir(); wd != "" {
+		if rel, err := filepath.Rel(wd, file); err == nil && filepath.IsLocal(rel) {
+			name = rel
+		}
+	}
+	return name + ":" + strconv.Itoa(line)
+}
+
+var workingDir = sync.OnceValue(func() string {
+	wd, _ := os.Getwd()
+	return wd
+})
+
+func placed(at string, err error) error {
+	if at == "" || err == nil {
+		return err
+	}
+	return fmt.Errorf("%s: %w", at, err)
+}
+
 func (m *made) ref() string {
 	if m == nil {
 		return "a nil scene"
@@ -221,17 +256,24 @@ func (m *made) ref() string {
 // second call adds to the end. A capability nothing applies to has no winner: nothing writes it, and
 // it stays as the last scene left it.
 type SceneList struct {
-	safety, rank []ranked
-	def          []*Look
-	overrides    []listOverride
-	limits       []listLimits
-	mistakes     []error
+	safety, rank, def []listed
+	overrides         []listOverride
+	limits            []listLimits
+	mistakes          []error
+	at                string
 }
+
+type listed struct {
+	r  ranked
+	at string
+}
+
+type listCall struct{ what, at string }
 
 // listOverride is one of a list's override calls, for the capabilities it names, or for every other
 // one.
 type listOverride struct {
-	what      string
+	listCall
 	overFor   time.Duration
 	untilNext bool
 	none      bool
@@ -239,6 +281,7 @@ type listOverride struct {
 }
 
 type listLimits struct {
+	listCall
 	h   handle
 	lim Limits
 }
@@ -249,8 +292,15 @@ type writable interface{ handle() handle }
 
 // Scenes is the home's scene list. A home has one.
 func (h *Home) Scenes() *SceneList {
-	l := &SceneList{}
+	l := &SceneList{at: calledFrom(1)}
 	h.lists = append(h.lists, l)
+	return l
+}
+
+func (l *SceneList) add(to *[]listed, at string, r ...ranked) *SceneList {
+	for _, x := range r {
+		*to = append(*to, listed{x, at})
+	}
 	return l
 }
 
@@ -258,31 +308,33 @@ func (h *Home) Scenes() *SceneList {
 // turns the air conditioner off, or a leak flow that shuts the mains valve. A flow ranks at its place
 // on each capability the list writes.
 func (l *SceneList) Safety(r ...ranked) *SceneList {
-	l.safety = append(l.safety, r...)
-	return l
+	return l.add(&l.safety, calledFrom(1), r...)
 }
 
 // Rank adds looks, scenes and flows below Safety, which a tap beats for its override time. A flow
 // ranks at its place on each capability the list writes, and a flow the list doesn't rank can't set
 // one.
 func (l *SceneList) Rank(r ...ranked) *SceneList {
-	l.rank = append(l.rank, r...)
-	return l
+	return l.add(&l.rank, calledFrom(1), r...)
 }
 
 // Default adds looks below Rank: what applies when nothing above does.
 func (l *SceneList) Default(looks ...*Look) *SceneList {
-	l.def = append(l.def, looks...)
+	at := calledFrom(1)
+	for _, look := range looks {
+		l.def = append(l.def, listed{look, at})
+	}
 	return l
 }
 
 // OverrideFor has a tap in the Home app win over Rank and Default for d: on the capabilities given,
 // or with none, on every capability no other override call names.
 func (l *SceneList) OverrideFor(d time.Duration, only ...writable) *SceneList {
+	at := calledFrom(1)
 	if d <= 0 {
-		l.mistakes = append(l.mistakes, fmt.Errorf("OverrideFor %v must be positive", d))
+		l.mistakes = append(l.mistakes, placed(at, fmt.Errorf("OverrideFor %v must be positive", d)))
 	}
-	return l.override(listOverride{what: "OverrideFor", overFor: d}, only)
+	return l.override(listOverride{listCall: listCall{"OverrideFor", at}, overFor: d}, only)
 }
 
 // OverrideUntilNext has a tap win over Rank and Default until the list's value for its capability
@@ -290,19 +342,19 @@ func (l *SceneList) OverrideFor(d time.Duration, only ...writable) *SceneList {
 // capability no other override call names. A tap made while nothing sets a capability ends when a
 // scene starts setting it.
 func (l *SceneList) OverrideUntilNext(only ...writable) *SceneList {
-	return l.override(listOverride{what: "OverrideUntilNext", untilNext: true}, only)
+	return l.override(listOverride{listCall: listCall{"OverrideUntilNext", calledFrom(1)}, untilNext: true}, only)
 }
 
 // NoOverride writes a tap back at once: on the capabilities given, or with none, on every capability
 // no other override call names.
 func (l *SceneList) NoOverride(only ...writable) *SceneList {
-	return l.override(listOverride{what: "NoOverride", none: true}, only)
+	return l.override(listOverride{listCall: listCall{"NoOverride", calledFrom(1)}, none: true}, only)
 }
 
 func (l *SceneList) override(o listOverride, only []writable) *SceneList {
 	for _, w := range only {
 		if w == nil {
-			l.mistakes = append(l.mistakes, fmt.Errorf("%s has a nil capability", o.what))
+			l.mistakes = append(l.mistakes, placed(o.at, fmt.Errorf("%s has a nil capability", o.what)))
 			continue
 		}
 		o.only = append(o.only, w.handle())
@@ -314,7 +366,7 @@ func (l *SceneList) override(o listOverride, only []writable) *SceneList {
 // Limits hold a capability the list writes back, whichever look or scene wins, safety ones
 // included, as a decision's do.
 func (l *SceneList) Limits(b Bool, lim Limits) *SceneList {
-	l.limits = append(l.limits, listLimits{h: b.handle(), lim: lim})
+	l.limits = append(l.limits, listLimits{listCall: listCall{"Limits", calledFrom(1)}, h: b.handle(), lim: lim})
 	return l
 }
 
@@ -332,8 +384,9 @@ type sceneUse struct {
 	section string
 	chain   []*made
 	write   Write
-	// order is its place in the list, from the top.
-	order int
+	// order is its place in the list, from the top, and part its place in the look or scene that
+	// holds it.
+	order, part int
 }
 
 // in names where the write is, innermost first: "scene/warm-lounge, in scene/film".
@@ -407,8 +460,8 @@ func (h *Home) compileScenes(decided []compiledDecision) (compiledScenes, error)
 	var out compiledScenes
 	var errs []error
 	said := map[string]bool{}
-	bad := func(format string, a ...any) {
-		err := fmt.Errorf(format, a...)
+	bad := func(at, format string, a ...any) {
+		err := placed(at, fmt.Errorf(format, a...))
 		if !said[err.Error()] {
 			said[err.Error()] = true
 			errs = append(errs, err)
@@ -417,25 +470,25 @@ func (h *Home) compileScenes(decided []compiledDecision) (compiledScenes, error)
 	names := map[string]bool{}
 	for _, m := range h.scenes {
 		if err := ident.CheckName(ident.Scene, m.name); err != nil {
-			errs = append(errs, err)
+			errs = append(errs, placed(m.at, err))
 		} else if names[m.name] {
-			bad("%s is made twice: looks and scenes share their names", m.ref())
+			bad(m.at, "%s is made twice: looks and scenes share their names", m.ref())
 		}
 		names[m.name] = true
 		sig, err := m.compile(h.options)
 		if err != nil {
-			bad("%s: %w", m.ref(), err)
+			bad(m.at, "%s: %w", m.ref(), err)
 		}
 		out.signals = append(out.signals, sig)
 	}
 	insideItself(h.scenes, bad)
 	if len(h.lists) > 1 {
-		bad("home.Scenes is called %d times: a home has one scene list", len(h.lists))
+		bad(h.lists[1].at, "home.Scenes is called %d times: a home has one scene list", len(h.lists))
 	}
 	if len(h.lists) == 0 {
 		for _, m := range h.scenes {
 			if !m.look {
-				bad("%s isn't in home.Scenes: add it to Rank", m.ref())
+				bad(m.at, "%s isn't in home.Scenes: add it to Rank", m.ref())
 			}
 		}
 		return out, errors.Join(errs...)
@@ -445,24 +498,24 @@ func (h *Home) compileScenes(decided []compiledDecision) (compiledScenes, error)
 	reached := map[*made]bool{}
 	sections := []struct {
 		name  string
-		items []ranked
-	}{{sectionSafety, l.safety}, {sectionRank, l.rank}, {sectionDefault, looksRanked(l.def)}}
+		items []listed
+	}{{sectionSafety, l.safety}, {sectionRank, l.rank}, {sectionDefault, l.def}}
 	keys := map[string]bool{}
 	ranks := map[string]bool{}
 	order := 0
 	for _, sec := range sections {
 		seen := map[*made]bool{}
-		for _, r := range sec.items {
+		for _, item := range sec.items {
 			var m *made
-			switch r := r.(type) {
+			switch r := item.r.(type) {
 			case *Flow:
 				switch {
 				case r == nil:
-					bad("home.Scenes: %s has a nil flow", sectionCall(sec.name))
+					bad(item.at, "home.Scenes: %s has a nil flow", sectionCall(sec.name))
 				case !slices.Contains(h.flows, r):
-					bad("home.Scenes: %s is a flow this home doesn't have", ident.NewRef(ident.Flow, r.name))
+					bad(item.at, "home.Scenes: %s is a flow this home doesn't have", ident.NewRef(ident.Flow, r.name))
 				case ranks[r.name]:
-					bad("home.Scenes: %s is in the list twice: rank it once", ident.NewRef(ident.Flow, r.name))
+					bad(item.at, "home.Scenes: %s is in the list twice: rank it once", ident.NewRef(ident.Flow, r.name))
 				default:
 					ranks[r.name] = true
 					out.flows = append(out.flows, listFlow{flow: r, section: sec.name, order: order})
@@ -474,13 +527,13 @@ func (h *Home) compileScenes(decided []compiledDecision) (compiledScenes, error)
 			}
 			switch {
 			case m == nil:
-				bad("home.Scenes: %s has a nil look, scene or flow", sectionCall(sec.name))
+				bad(item.at, "home.Scenes: %s has a nil look, scene or flow", sectionCall(sec.name))
 				continue
 			case !slices.Contains(h.scenes, m):
-				bad("home.Scenes: %s is another home's", m.ref())
+				bad(item.at, "home.Scenes: %s is another home's", m.ref())
 				continue
 			case seen[m]:
-				bad("home.Scenes: %s is in %s twice", m.ref(), sectionCall(sec.name))
+				bad(item.at, "home.Scenes: %s is in %s twice", m.ref(), sectionCall(sec.name))
 				continue
 			}
 			seen[m] = true
@@ -494,12 +547,12 @@ func (h *Home) compileScenes(decided []compiledDecision) (compiledScenes, error)
 	}
 	for _, m := range h.scenes {
 		if !m.look && !reached[m] {
-			bad("%s isn't in home.Scenes: add it to Rank", m.ref())
+			bad(m.at, "%s isn't in home.Scenes: add it to Rank", m.ref())
 		}
 	}
 	for _, m := range h.scenes {
 		if !writes(m, nil) {
-			bad("%s writes nothing: give its Set a write", m.ref())
+			bad(m.at, "%s writes nothing: give its Set a write", m.ref())
 		}
 	}
 	if len(errs) > 0 {
@@ -516,14 +569,6 @@ func (h *Home) compileScenes(decided []compiledDecision) (compiledScenes, error)
 	}
 	out.rules = sceneRules(h.scenes, reached, out.uses)
 	return out, nil
-}
-
-func looksRanked(looks []*Look) []ranked {
-	out := make([]ranked, len(looks))
-	for i, l := range looks {
-		out[i] = l
-	}
-	return out
 }
 
 // sectionCall names a section by the list's method that adds to it.
@@ -576,7 +621,7 @@ func (m *made) compile(o Options) (engine.Signal, error) {
 // own writes and its looks' and scenes' in turn. A write, a look or a scene given twice is refused,
 // since the second can never win. One inside itself is insideItself's to refuse.
 func expand(section string, chain []*made, reached map[*made]bool, keys map[string]bool,
-	bad func(string, ...any),
+	bad func(string, string, ...any),
 ) []sceneUse {
 	m := chain[len(chain)-1]
 	var out []sceneUse
@@ -597,11 +642,11 @@ func expand(section string, chain []*made, reached map[*made]bool, keys map[stri
 		}
 	}
 	var written []Write
-	for _, p := range m.parts {
+	for i, p := range m.parts {
 		switch p := p.(type) {
 		case Write:
 			if err := p.check(); err != nil {
-				bad("%s: %w", m.ref(), err)
+				bad(p.at, "%s: %w", m.ref(), err)
 				continue
 			}
 			target := p.target()
@@ -610,12 +655,12 @@ func expand(section string, chain []*made, reached map[*made]bool, keys map[stri
 			}
 			u := sceneUse{
 				key:     control.SceneUseKey(inner, section, target, p.capability),
-				section: section, chain: slices.Clone(chain), write: p,
+				section: section, chain: slices.Clone(chain), write: p, part: i,
 			}
 			if keys[u.key] || p.room != "" && slices.ContainsFunc(written, func(o Write) bool {
 				return o.room == p.room && o.capability == p.capability && typesMeet(o.types, p.types)
 			}) {
-				bad("%s writes %s twice, so the second can never win: take it out", m.ref(), p.named())
+				bad(p.at, "%s writes %s twice, so the second can never win: take it out", m.ref(), p.named())
 				continue
 			}
 			keys[u.key] = true
@@ -624,25 +669,25 @@ func expand(section string, chain []*made, reached map[*made]bool, keys map[stri
 		case nested:
 			l := p.scene()
 			if l == nil {
-				bad("%s has a nil %s", m.ref(), kindOf(p))
+				bad(m.at, "%s has a nil %s", m.ref(), kindOf(p))
 				continue
 			}
 			switch {
 			case slices.Contains(chain, l):
 				continue
 			case slices.Contains(looks, l):
-				bad("%s has %s twice, so the second can never win: take it out", m.ref(), l.ref())
+				bad(m.at, "%s has %s twice, so the second can never win: take it out", m.ref(), l.ref())
 				continue
 			}
 			looks = append(looks, l)
 			if !l.look && l.latch {
-				bad("%s latches inside %s, so its latch could start while %s doesn't apply: latch %s, or take %s out "+
+				bad(l.at, "%s latches inside %s, so its latch could start while %s doesn't apply: latch %s, or take %s out "+
 					"and rank it in home.Scenes", l.ref(), m.ref(), m.ref(), chain[0].ref(), l.ref())
 			}
 			reached[l] = true
 			out = append(out, expand(section, append(slices.Clone(chain), l), reached, keys, bad)...)
 		default:
-			bad("%s has a nil part", m.ref())
+			bad(m.at, "%s has a nil part", m.ref())
 		}
 	}
 	return out
@@ -658,7 +703,7 @@ func kindOf(r nested) string {
 
 // insideItself refuses a look or a scene inside itself, directly or through others, once for each
 // loop.
-func insideItself(scenes []*made, bad func(string, ...any)) {
+func insideItself(scenes []*made, bad func(string, string, ...any)) {
 	said := map[string]bool{}
 	var walk func(path []*made)
 	walk = func(path []*made) {
@@ -686,8 +731,8 @@ func insideItself(scenes []*made, bad func(string, ...any)) {
 				if len(path) > 1 {
 					inner = path[1]
 				}
-				bad("%s is inside itself: %s, %s: take %s out of %s", l.ref(), strings.Join(loop, ", "), l.ref(), inner.ref(),
-					l.ref())
+				bad(l.at, "%s is inside itself: %s, %s: take %s out of %s", l.ref(), strings.Join(loop, ", "), l.ref(),
+					inner.ref(), l.ref())
 				continue
 			}
 			walk(append(slices.Clone(path), l))
@@ -819,22 +864,26 @@ func lineUp(uses []sceneUse, flows []listFlow, decided []compiledDecision, l *Sc
 		if len(r.uses) > 0 {
 			return false
 		}
-		errs = append(errs, fmt.Errorf("home.Scenes: %s names %s, which nothing in the list writes: take it out",
-			named[r], ident.CapabilityRef(r.device, r.capability)))
+		errs = append(errs, placed(named[r].at, fmt.Errorf("home.Scenes: %s names %s, which nothing in the list writes: "+
+			"take it out", named[r].what, ident.CapabilityRef(r.device, r.capability))))
 		return true
 	})
 	for _, r := range reaches {
 		if err := ownedByList(r, decided, h.roomOf[r.device], h.typesOf[r.device]); err != nil {
-			errs = append(errs, err)
+			errs = append(errs, placed(r.uses[0].write.at, err))
 		}
 	}
 	if len(errs) > 0 {
 		return out, errors.Join(errs...)
 	}
+	if errs = h.neverWins(uses); len(errs) > 0 {
+		return out, errors.Join(errs...)
+	}
 	for _, r := range reaches {
 		e, err := l.entry(r.device, "", r.capability, h.roomOf[r.device], h.typesOf[r.device], r.uses, flows)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", ident.CapabilityRef(r.device, r.capability), err))
+			errs = append(errs, placed(r.uses[0].write.at, fmt.Errorf("%s: %w", ident.CapabilityRef(r.device, r.capability),
+				err)))
 			continue
 		}
 		out.control = append(out.control, wire.DeviceControl{Device: r.device, Entry: e})
@@ -843,7 +892,7 @@ func lineUp(uses []sceneUse, flows []listFlow, decided []compiledDecision, l *Sc
 		for _, typed := range roomEntries(roomUses[rc]) {
 			e, err := l.entry("", rc.room, rc.capability, "", typed.types, typed.uses, flows)
 			if err != nil {
-				errs = append(errs, fmt.Errorf("room %s %s: %w", rc.room, rc.capability, err))
+				errs = append(errs, placed(typed.uses[0].write.at, fmt.Errorf("room %s %s: %w", rc.room, rc.capability, err)))
 				continue
 			}
 			out.control = append(out.control, wire.DeviceControl{Room: rc.room, DeviceTypes: typed.types, Entry: e})
@@ -904,12 +953,126 @@ func (o listOwned) rank(flowName string, w Write) (writes, ranked, safety bool) 
 	return true, ranked, safety
 }
 
+// neverWins refuses a write that can never win: one that, in every place it's used and on every
+// device it covers, has a write above it that applies whenever it does, as one with no condition or
+// the same enclosing scenes does. It can't tell one condition implying another, and a room's write
+// reaches devices the code doesn't declare, so only a room's write above it, of its types, beats a
+// room's.
+func (h declaredSet) neverWins(uses []sceneUse) []error {
+	type partOf struct {
+		in    *made
+		index int
+	}
+	var parts []partOf
+	first := map[partOf]error{}
+	won := map[partOf]bool{}
+	for i, u := range uses {
+		p := partOf{u.chain[len(u.chain)-1], u.part}
+		if !slices.Contains(parts, p) {
+			parts = append(parts, p)
+		}
+		v, beaten := h.beatenBy(uses[:i], u)
+		switch {
+		case !beaten:
+			won[p] = true
+		case first[p] == nil:
+			first[p] = placed(u.write.at, cannotWin(u, v))
+		}
+	}
+	var errs []error
+	for _, p := range parts {
+		if !won[p] {
+			errs = append(errs, first[p])
+		}
+	}
+	return errs
+}
+
+// beatenBy is a write above u that applies whenever u does, on every device u covers, if there is one.
+func (h declaredSet) beatenBy(above []sceneUse, u sceneUse) (sceneUse, bool) {
+	w := u.write
+	over := func(v sceneUse) bool { return v.write.capability == w.capability && scenesWithin(v.chain, u.chain) }
+	if w.room != "" {
+		i := slices.IndexFunc(above, func(v sceneUse) bool {
+			return over(v) && v.write.room == w.room && typesCover(v.write.types, w.types)
+		})
+		if i < 0 {
+			return sceneUse{}, false
+		}
+		return above[i], true
+	}
+	devices := []string{w.device}
+	if w.group != nil {
+		devices = w.devices
+	}
+	var by sceneUse
+	for j, dev := range devices {
+		i := slices.IndexFunc(above, func(v sceneUse) bool { return over(v) && h.reaches(v.write, dev) })
+		if i < 0 {
+			return sceneUse{}, false
+		}
+		if j == 0 {
+			by = above[i]
+		}
+	}
+	return by, len(devices) > 0
+}
+
+// reaches says a write reaches a declared device: the device's own, a group's it's a member of, or
+// its room's of its types.
+func (h declaredSet) reaches(w Write, device string) bool {
+	switch {
+	case w.room != "":
+		return w.room == h.roomOf[device] && devicetype.Any(h.typesOf[device], w.types)
+	case w.group != nil:
+		return slices.Contains(w.devices, device)
+	}
+	return w.device == device
+}
+
+// scenesWithin says every scene on chain is on within too, so chain's writes apply whenever within's
+// do. A look has no condition.
+func scenesWithin(chain, within []*made) bool {
+	return !slices.ContainsFunc(chain, func(m *made) bool { return !m.look && !slices.Contains(within, m) })
+}
+
+// cannotWin says why u's write can never win, from v, the write above it that applies whenever it
+// does, and how to fix it: where they're in one look or scene, move it before v's part, and
+// otherwise rank its look or scene above v's.
+func cannotWin(u, v sceneUse) error {
+	what := u.write.named()
+	k := 0
+	for k < len(u.chain) && k < len(v.chain) && u.chain[k] == v.chain[k] {
+		k++
+	}
+	if k == 0 {
+		a, b := u.chain[0].ref(), v.chain[0].ref()
+		fix := fmt.Sprintf("rank %s above %s in home.Scenes", a, b)
+		if u.section != v.section {
+			fix = fmt.Sprintf("move %s into home.Scenes' %s, above %s", a, sectionCall(v.section), b)
+		}
+		return fmt.Errorf("%s writes %s below %s, which writes it whenever %s applies: %s, or take the write out of %s",
+			a, what, b, a, fix, u.chain[len(u.chain)-1].ref())
+	}
+	in := u.chain[k-1]
+	subject, applies, move := in.ref(), in.ref(), "the write"
+	if len(u.chain) > k {
+		subject, applies, move = u.chain[k].ref()+", in "+in.ref()+",", u.chain[k].ref(), u.chain[k].ref()
+	}
+	above, before := in.ref()+"'s write of "+v.write.named(), "that write"
+	if len(v.chain) > k {
+		above, before = v.chain[k].ref(), v.chain[k].ref()
+	}
+	return fmt.Errorf("%s writes %s after %s, which writes it whenever %s applies: move %s before %s in %s", subject,
+		what, above, applies, move, before, in.ref())
+}
+
 // namedOnly adds to reaches the devices' capabilities that an override call or Limits names, a
 // device's or a group's, and no device or group write reaches, so that a room's write gives them
 // their own arbitration, with the call's. It returns the call that names each one it added.
-func (l *SceneList) namedOnly(reaches *[]*reach) map[*reach]string {
-	added := map[*reach]string{}
-	name := func(h handle, what string) {
+func (l *SceneList) namedOnly(reaches *[]*reach) map[*reach]listCall {
+	added := map[*reach]listCall{}
+	name := func(h handle, call listCall) {
 		members := []string{h.device}
 		switch {
 		case h.g != nil && h.g.room != "":
@@ -921,17 +1084,17 @@ func (l *SceneList) namedOnly(reaches *[]*reach) map[*reach]string {
 			if !slices.ContainsFunc(*reaches, func(r *reach) bool { return r.device == dev && r.capability == h.capability }) {
 				r := &reach{device: dev, capability: h.capability}
 				*reaches = append(*reaches, r)
-				added[r] = what
+				added[r] = call
 			}
 		}
 	}
 	for _, o := range l.overrides {
 		for _, h := range o.only {
-			name(h, o.what)
+			name(h, o.listCall)
 		}
 	}
 	for _, lim := range l.limits {
-		name(lim.h, "Limits")
+		name(lim.h, lim.listCall)
 	}
 	return added
 }
@@ -1006,9 +1169,9 @@ func (h declaredSet) roomLines(rc roomCap, ru []sceneUse, decided []compiledDeci
 			!slices.ContainsFunc(ru, func(u sceneUse) bool { return typesMeet(d.g.types, u.write.types) }) {
 			continue
 		}
-		err = fmt.Errorf("room %s %s is set by %s and by room %s's decision: move room %s's decision into "+
-			"home.Scenes, with its cases as scenes and its Default as a look at the end", rc.room, rc.capability,
-			ru[0].in(), rc.room, rc.room)
+		err = placed(ru[0].write.at, fmt.Errorf("room %s %s is set by %s and by room %s's decision: move room %s's "+
+			"decision into home.Scenes, with its cases as scenes and its Default as a look at the end", rc.room,
+			rc.capability, ru[0].in(), rc.room, rc.room))
 	}
 	for _, d := range decided {
 		if d.g == nil && d.capability == rc.capability && d.device != "" {
@@ -1214,41 +1377,42 @@ func (l *SceneList) checkCalls(reaches []*reach, roomOf map[string]string,
 	typesOf map[string][]devicetype.Type,
 ) error {
 	var errs []error
-	every := 0
+	var every []listCall
 	for _, o := range l.overrides {
 		if len(o.only) == 0 {
-			every++
+			every = append(every, o.listCall)
 		}
 		for _, h := range o.only {
 			if err := checkGroup(h); err != nil {
-				errs = append(errs, fmt.Errorf("home.Scenes: %s: %w", o.what, err))
+				errs = append(errs, placed(o.at, fmt.Errorf("home.Scenes: %s: %w", o.what, err)))
 			}
 		}
 	}
-	if every > 1 {
-		errs = append(errs,
-			errors.New("home.Scenes: two override calls name no capability: keep one, as a capability has one override"))
+	if len(every) > 1 {
+		errs = append(errs, placed(every[1].at,
+			errors.New("home.Scenes: two override calls name no capability: keep one, as a capability has one override")))
 	}
 	for _, r := range reaches {
-		calls, limits := 0, 0
+		var calls, limits []listCall
 		for _, o := range l.overrides {
 			if slices.ContainsFunc(o.only, func(h handle) bool {
 				return h.covers(r.device, "", r.capability, roomOf[r.device], typesOf[r.device])
 			}) {
-				calls++
+				calls = append(calls, o.listCall)
 			}
 		}
 		for _, lim := range l.limits {
 			if lim.h.covers(r.device, "", r.capability, roomOf[r.device], typesOf[r.device]) {
-				limits++
+				limits = append(limits, lim.listCall)
 			}
 		}
 		what := ident.CapabilityRef(r.device, r.capability)
-		if calls > 1 {
-			errs = append(errs, fmt.Errorf("home.Scenes: %s is in two override calls: name it in one", what))
+		if len(calls) > 1 {
+			errs = append(errs, placed(calls[1].at,
+				fmt.Errorf("home.Scenes: %s is in two override calls: name it in one", what)))
 		}
-		if limits > 1 {
-			errs = append(errs, fmt.Errorf("home.Scenes: %s is in two Limits: give it one", what))
+		if len(limits) > 1 {
+			errs = append(errs, placed(limits[1].at, fmt.Errorf("home.Scenes: %s is in two Limits: give it one", what)))
 		}
 	}
 	return errors.Join(errs...)

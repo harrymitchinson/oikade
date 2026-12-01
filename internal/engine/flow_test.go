@@ -546,3 +546,26 @@ func TestAWaitThatEndsEarlyLeavesNothingOnTheClock(t *testing.T) {
 		}
 	})
 }
+
+// A flow run dropped as a process starts releases its flow's claims before the engine has looked
+// at the devices, whose claims are still only on disk. They end all the same, rather than come back
+// once the engine looks.
+func TestReleaseFlowEndsClaimsStillOnlyOnDisk(t *testing.T) {
+	controls := newMemoryStates[ControlState]()
+	key := goKey("party")
+	dev := ident.ID{Name: "valve"}
+	st := ControlState{capability.On: control.State{Claims: []control.Claim{
+		{Source: ruleSource(key.Name), Level: control.Normal, Value: 1, Expires: time.Now().Add(time.Hour)},
+	}}}
+	if err := controls.Put(t.Context(), dev, st); err != nil {
+		t.Fatal(err)
+	}
+	eng, _ := arbitratedEngine(t, controls)
+	if err := eng.ReleaseFlow(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	eng.fireDue(t.Context())
+	if claims := eng.arbs[dev][capability.On].a.State().Claims; len(claims) != 0 {
+		t.Fatalf("the flow's claim came back: %+v", claims)
+	}
+}

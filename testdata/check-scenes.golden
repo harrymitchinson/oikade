@@ -1,46 +1,61 @@
 # a look inside itself
-Error: scene/a is inside itself: scene/a, scene/b, scene/a: take scene/b out of scene/a
+Error: scene_test.go:41: scene/a is inside itself: scene/a, scene/b, scene/a: take scene/b out of scene/a
 
 # a scene inside itself
-Error: scene/night is inside itself: scene/night, scene/late, scene/night: take scene/late out of scene/night
+Error: scene_test.go:47: scene/night is inside itself: scene/night, scene/late, scene/night: take scene/late out of scene/night
 
 # a scene latched inside another
-Error: scene/porch-after-dark latches inside scene/away, so its latch could start while scene/away doesn't apply: latch scene/away, or take scene/porch-after-dark out and rank it in home.Scenes
+Error: scene_test.go:53: scene/porch-after-dark latches inside scene/away, so its latch could start while scene/away doesn't apply: latch scene/away, or take scene/porch-after-dark out and rank it in home.Scenes
 
 # a scene latched two scenes deep
-Error: scene/porch-after-dark latches inside scene/away, so its latch could start while scene/away doesn't apply: latch scene/holiday, or take scene/porch-after-dark out and rank it in home.Scenes
+Error: scene_test.go:57: scene/porch-after-dark latches inside scene/away, so its latch could start while scene/away doesn't apply: latch scene/holiday, or take scene/porch-after-dark out and rank it in home.Scenes
 
 # a flow twice in the list
-Error: home.Scenes: flow/party-time is in the list twice: rank it once
+Error: scene_test.go:63: home.Scenes: flow/party-time is in the list twice: rank it once
 
 # a look and a scene that write nothing
-Error: scene/night writes nothing: give its Set a write
-scene/bare writes nothing: give its Set a write
+Error: scene_test.go:66: scene/night writes nothing: give its Set a write
+scene_test.go:66: scene/bare writes nothing: give its Set a write
 
 # a scene the list doesn't reach
-Error: scene/night isn't in home.Scenes: add it to Rank
+Error: scene_test.go:69: scene/night isn't in home.Scenes: add it to Rank
 
 # two with one name
-Error: scene/night is made twice: looks and scenes share their names
+Error: scene_test.go:75: scene/night is made twice: looks and scenes share their names
 
 # Scenes twice
-Error: home.Scenes is called 2 times: a home has one scene list
+Error: scene_test.go:80: home.Scenes is called 2 times: a home has one scene list
 
 # a capability in two override calls
-Error: home.Scenes: device/hall-radiator/setpoint is in two override calls: name it in one
+Error: scene_test.go:85: home.Scenes: device/hall-radiator/setpoint is in two override calls: name it in one
 
 # a capability a decision has too
-Error: device/hall-radiator/setpoint is set by scene/night and by room hall's decision: move room hall's decision into home.Scenes, with its cases as scenes and its Default as a look at the end
+Error: scene_test.go:90: device/hall-radiator/setpoint is set by scene/night and by room hall's decision: move room hall's decision into home.Scenes, with its cases as scenes and its Default as a look at the end
 
 # a room written twice for one kind
-Error: scene/night writes room hall on twice, so the second can never win: take it out
+Error: scene_test.go:95: scene/night writes room hall on twice, so the second can never win: take it out
 
 # a call that names what nothing in the list writes
-Error: home.Scenes: Limits names device/hall-lamp/on, which nothing in the list writes: take it out
+Error: scene_test.go:100: home.Scenes: Limits names device/hall-lamp/on, which nothing in the list writes: take it out
 
 # a room's kinds that Default doesn't set
 Warning: room/hall/on is set only by scene/night, so once it stops nothing sets it, and it stays as it was left: a look in home.Scenes' Default is what it is then
 
 # what only Rank sets
 Warning: device/hall-lamp/on is set only by scene/night, so once it stops nothing sets it, and it stays as it was left: a look in home.Scenes' Default is what it is then
+
+# a tweak after its look
+Error: scene_test.go:116: scene/film writes device/hall-lamp/brightness after scene/warm-hall, which writes it whenever scene/film applies: move the write before scene/warm-hall in scene/film
+
+# a scene below a look
+Error: scene_test.go:119: scene/night writes device/hall-lamp/on below scene/bright, which writes it whenever scene/night applies: rank scene/night above scene/bright in home.Scenes, or take the write out of scene/night
+
+# a scene inside a scene, below its write
+Error: scene_test.go:122: scene/late, in scene/night, writes device/hall-lamp/on after scene/night's write of device/hall-lamp/on, which writes it whenever scene/late applies: move scene/late before that write in scene/night
+
+# a scene below a safety look
+Error: scene_test.go:126: scene/night writes device/hall-lamp/on below scene/off, which writes it whenever scene/night applies: move scene/night into home.Scenes' Safety, above scene/off, or take the write out of scene/night
+
+# a member's write below its group's
+Error: scene_test.go:130: scene/night writes device/hall-lamp/on after scene/night's write of group hall-lights on, which writes it whenever scene/night applies: move the write before that write in scene/night
 
