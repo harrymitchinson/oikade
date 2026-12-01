@@ -1252,7 +1252,11 @@ func (e *Engine) arbitrated(dev ident.ID, name string) bool {
 func (e *Engine) reportControl(dev ident.ID) {
 	label := ref(dev)
 	for name, ar := range e.arbs[dev] {
-		e.metrics.controlLevel.Set(float64(ar.d.Level), label, name)
+		level := float64(ar.d.Level)
+		if ar.d.None {
+			level = -1
+		}
+		e.metrics.controlLevel.Set(level, label, name)
 	}
 }
 
@@ -1291,6 +1295,10 @@ func jsonValue(name string, v float64) json.RawMessage {
 // controlStatus is a decision as oikade status shows it.
 func controlStatus(name string, d control.Decision) control.Status {
 	s := control.Status{Capability: name, Value: jsonValue(name, d.Value), Level: levelName(d.Level)}
+	if d.None {
+		// It wants nothing, so there's no value to show.
+		s.Level, s.Value = control.NameNone, nil
+	}
 	if d.Limit != control.NoLimit {
 		s.Limit, s.LimitUntil = d.Limit.String(), d.Next.Truncate(time.Second)
 	}

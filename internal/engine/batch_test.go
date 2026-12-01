@@ -157,3 +157,20 @@ func TestAStepsClaimWrittenInsteadJoinsItsSet(t *testing.T) {
 		t.Errorf("sets %s, want %s", got, want)
 	}
 }
+
+// A capability with no default that nothing claims is left as it is: nothing's written when its
+// device is found, and status says nothing sets it.
+func TestNothingIsWrittenToACapabilityNothingSets(t *testing.T) {
+	r := startRigWith(t, rigOptions{
+		now:     local("2026-10-21 20:00 BST"),
+		values:  map[string]map[string]any{"hall-light": {capability.On: true}},
+		control: map[string][]control.Entry{"hall-light": {entry(capability.On, "", control.NameOverride, "1h")}},
+	})
+	r.settle()
+	if got := r.sets(); got != "[]" {
+		t.Errorf("sets %s, want none", got)
+	}
+	if s := r.status("hall-light", capability.On); s.Level != control.NameNone || s.Value != nil {
+		t.Errorf("status %+v, want nothing setting it", s)
+	}
+}

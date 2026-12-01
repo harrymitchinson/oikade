@@ -20,7 +20,7 @@ const (
 	// activeFamily is 1 while a Rule's hold is active, and 0 otherwise.
 	activeFamily = "oikade_rule_active"
 	// controlLevelFamily is the winning level of an arbitrated capability: 0 default, 1 Normal,
-	// 2 Override, 3 Safety.
+	// 2 Override, 3 Safety, and -1 when nothing sets it.
 	controlLevelFamily = "oikade_device_control_level"
 )
 

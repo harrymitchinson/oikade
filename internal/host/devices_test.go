@@ -167,6 +167,47 @@ func TestHomeSettingsWinAndSurviveARestart(t *testing.T) {
 	}
 }
 
+// An entry with no default is saved without one, and a host that restarts arbitrates it so: nothing
+// sets the capability until something claims it.
+func TestAnEntryWithNoDefaultSurvivesARestart(t *testing.T) {
+	data, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = data.Close() })
+	reg, err := registry.Open(data.Namespace(registry.Namespace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() (*inventory, *hub.Store) {
+		devices := hub.NewStore(logging.Discard())
+		known := newInventory(reg, data.Namespace(homeSettingsNamespace), data.Namespace(declaredNamespace), devices, nil, logging.Discard())
+		if err := known.loadHome(); err != nil {
+			t.Fatal(err)
+		}
+		known.attach(simInstance)
+		return known, devices
+	}
+	known, _ := open()
+	dev, err := known.paired(simInstance, driver.AppDevice{ID: "s", Name: "shutter", Capabilities: []string{capability.Position}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	none := control.Entry{Capability: capability.Position, External: control.NameOverride, OverrideHold: control.NameNext}
+	if err := known.setHome([]wire.DeviceControl{{Device: "simulator/s", Entry: none}}); err != nil {
+		t.Fatal(err)
+	}
+	_, again := open()
+	snap, ok := again.Get(dev)
+	if !ok || len(snap.Control) != 1 || len(snap.Control[0].Default) != 0 {
+		t.Fatalf("after a restart the control is %+v", snap.Control)
+	}
+	s, err := engine.ControlSettings(snap.Control[0], time.UTC)
+	if err != nil || !s.NoDefault {
+		t.Fatalf("settings %+v, %v: want no default", s, err)
+	}
+}
+
 // A room's setting is each device's there with the capability and no setting of its own, and one
 // that moves in with a setting of its own keeps it.
 func TestARoomsSettingReachesTheDevicesThereNow(t *testing.T) {

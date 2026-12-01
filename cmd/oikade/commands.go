@@ -17,6 +17,7 @@ import (
 
 	"oikade.dev/internal/capability"
 	"oikade.dev/internal/cli"
+	"oikade.dev/internal/control"
 	"oikade.dev/internal/engine"
 	"oikade.dev/internal/flow"
 	"oikade.dev/internal/host/api"
@@ -377,8 +378,11 @@ func outcome(device, name string, asked any, c *api.Capability) string {
 	if !stuck(name, c.Value, asked) {
 		is += ", not " + valueText(name, asked)
 	}
-	if c.Level == "" {
+	switch c.Level {
+	case "":
 		return is
+	case control.NameNone:
+		return is + ": " + nothingSets
 	}
 	for _, claim := range c.Claims {
 		if claim.Winner {

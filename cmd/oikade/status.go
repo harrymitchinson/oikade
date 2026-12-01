@@ -12,6 +12,7 @@ import (
 
 	"oikade.dev/internal/capability"
 	"oikade.dev/internal/cli"
+	"oikade.dev/internal/control"
 	"oikade.dev/internal/host/api"
 	"oikade.dev/internal/ident"
 )
@@ -905,10 +906,16 @@ func or(s, fallback string) string {
 	return s
 }
 
+// nothingSets is why a capability is what it is when nothing sets it: no claim, and no default.
+const nothingSets = "nothing sets it"
+
 // why says which line of a capability's decision wins, and what holds it back.
 func why(c api.Capability) string {
-	if c.Level == "" {
+	switch c.Level {
+	case "":
 		return ""
+	case control.NameNone:
+		return nothingSets
 	}
 	wins := "Default"
 	for _, claim := range c.Claims {

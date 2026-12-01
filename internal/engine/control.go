@@ -40,7 +40,9 @@ func controlSettings(c control.Entry, loc *time.Location) (control.Settings, err
 	}
 
 	var errs []error
-	if def, err := capability.ParseJSON(c.Capability, c.Default); err != nil {
+	if len(c.Default) == 0 || string(c.Default) == "null" {
+		s.NoDefault = true
+	} else if def, err := capability.ParseJSON(c.Capability, c.Default); err != nil {
 		errs = append(errs, fmt.Errorf("default: %w", err))
 	} else {
 		s.Default = capability.Float(def)

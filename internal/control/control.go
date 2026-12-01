@@ -95,6 +95,9 @@ type Settings struct {
 	// Names is how many names a Name has.
 	Names   int
 	Default float64
+	// NoDefault is a capability with no default: with no claim, nothing sets it, and the arbiter
+	// writes nothing.
+	NoDefault bool
 	// Lines are the claims' sources in the decision's order, highest first, with LineOverride for
 	// the override line and LineFlows for the flows'. A claim from a rule that isn't a line ranks
 	// at LineFlows, or after every line without one.
@@ -118,12 +121,12 @@ func (s Settings) Validate() error {
 	var errs []error
 	switch s.Kind {
 	case Bool:
-		if s.Default != 0 && s.Default != 1 {
+		if !s.NoDefault && s.Default != 0 && s.Default != 1 {
 			errs = append(errs, errors.New("default must be 0 or 1 for a bool capability"))
 		}
 	case Number:
 	case Name:
-		if !s.isName(s.Default) {
+		if !s.NoDefault && !s.isName(s.Default) {
 			errs = append(errs, fmt.Errorf("default %v isn't one of the %d names", s.Default, s.Names))
 		}
 		// A limit counts the time a device is on, which a name has no part in.
@@ -162,8 +165,10 @@ type Claim struct {
 	// UntilNext ends the claim when the result without it next differs from Baseline. With
 	// Expires as well, the claim ends at whichever comes first.
 	UntilNext bool `json:"untilNext,omitempty"`
-	// Baseline is the result without this claim when it was made. The arbiter sets it.
-	Baseline float64 `json:"baseline,omitempty"`
+	// Baseline is the result without this claim when it was made, and NoBaseline says there was
+	// none: nothing set the capability. The arbiter sets them.
+	Baseline   float64 `json:"baseline,omitempty"`
+	NoBaseline bool    `json:"noBaseline,omitempty"`
 	// External marks a claim made from an outside change. The arbiter sets it.
 	External bool `json:"external,omitempty"`
 	// Latched is shown in status only. A latched hold ends with Release, like any other.
@@ -223,6 +228,9 @@ type Decision struct {
 	// Level and Source name the winning claim. Source is empty for the default.
 	Level  Level
 	Source string
+	// None says nothing sets the capability: no claim, and no default. The device stays as it is,
+	// unless a MaximumOn stops it, and Value is what it is, if that's known.
+	None bool
 	// Limit is the limit holding Wanted back, if any.
 	Limit Limit
 	// Next is the earliest time the decision can change without new input. Zero means never.
@@ -288,7 +296,7 @@ func (a *Arbiter) Claim(c Claim) error {
 	if l := a.settings.Lines; len(l) > 0 && !slices.Contains(l, c.Source) && !slices.Contains(l, LineFlows) {
 		return fmt.Errorf("%s isn't a line of the decision, which has no Flows line for it", c.Source)
 	}
-	c.External, c.Baseline = false, 0
+	c.External, c.Baseline, c.NoBaseline = false, 0, false
 	a.add(c)
 	return nil
 }
@@ -298,7 +306,9 @@ func (a *Arbiter) add(c Claim) {
 	a.drop(c.Source)
 	// Expired claims mustn't count towards the baseline.
 	a.settle(now)
-	c.Baseline, _, _ = a.winner(-1)
+	var set bool
+	c.Baseline, _, _, set = a.winner(-1)
+	c.NoBaseline = !set
 	a.st.Claims = append(a.st.Claims, c)
 	a.settle(now)
 }
@@ -398,15 +408,21 @@ func (a *Arbiter) Decide() Decision {
 	now := a.clock.Now()
 	a.settle(now)
 	a.rollDay(now)
-	wanted, level, source := a.winner(-1)
-	d := Decision{Wanted: wanted, Level: level, Source: source}
-	if r := a.st.Reverting; r != nil && wanted != r.From {
-		// The winner has moved on from the value the change undid, so there is nothing to
-		// restore: the change stands and counts, and the limits apply as usual.
+	wanted, level, source, set := a.winner(-1)
+	d := Decision{Wanted: wanted, Level: level, Source: source, None: !set}
+	if r := a.st.Reverting; r != nil && (!set || wanted != r.From) {
+		// The winner has moved on from the value the change undid, or nothing sets the capability,
+		// so there is nothing to restore: the change stands and counts, and the limits apply as usual.
 		a.st.Reverting, a.st.Value = nil, r.From
 		a.record(r.Value)
 	}
-	if r := a.st.Reverting; r != nil {
+	if !set {
+		// What it is is what's wanted, so only a MaximumOn has anything to write.
+		d.Wanted = a.st.Value
+		if a.st.Known {
+			d.Value, d.Limit, d.Next = a.limit(now, a.st.Value)
+		}
+	} else if r := a.st.Reverting; r != nil {
 		// Writing the earlier value back restores the device, so it is exempt from the limits.
 		d.Value = wanted
 		a.st.Reverted = cloneRevert(r)
@@ -418,7 +434,7 @@ func (a *Arbiter) Decide() Decision {
 			d.Next = c.Expires
 		}
 	}
-	d.Write = !a.st.Known || a.st.Value != d.Value
+	d.Write = !set && a.st.Known && a.st.Value != d.Value || set && (!a.st.Known || a.st.Value != d.Value)
 	// Highest first, and within a tie the later claim first, as it wins.
 	d.Claims = slices.Clone(a.st.Claims)
 	slices.Reverse(d.Claims)
@@ -432,9 +448,10 @@ func (a *Arbiter) Decide() Decision {
 	return d
 }
 
-// winner picks among the claims, leaving out the claim at index skip. Claims are kept in the order
-// they came, so of two on the same line the later wins.
-func (a *Arbiter) winner(skip int) (float64, Level, string) {
+// winner picks among the claims, leaving out the claim at index skip, or the default, and reports
+// false when there's neither. Claims are kept in the order they came, so of two on the same line the
+// later wins.
+func (a *Arbiter) winner(skip int) (float64, Level, string, bool) {
 	best := -1
 	for i, c := range a.st.Claims {
 		if i == skip {
@@ -445,10 +462,10 @@ func (a *Arbiter) winner(skip int) (float64, Level, string) {
 		}
 	}
 	if best < 0 {
-		return a.settings.Default, LevelDefault, ""
+		return a.settings.Default, LevelDefault, "", !a.settings.NoDefault
 	}
 	c := a.st.Claims[best]
-	return c.Value, c.Level, c.Source
+	return c.Value, c.Level, c.Source, true
 }
 
 // beats reports whether c outranks o: a higher level, or the same level and an earlier line.
@@ -488,7 +505,7 @@ func (a *Arbiter) settle(now time.Time) {
 		})
 		if i < 0 {
 			for j, c := range a.st.Claims {
-				if v, _, _ := a.winner(j); c.UntilNext && v != c.Baseline {
+				if v, _, _, set := a.winner(j); c.UntilNext && (set == c.NoBaseline || set && v != c.Baseline) {
 					i = j
 					break
 				}

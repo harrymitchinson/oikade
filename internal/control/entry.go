@@ -28,6 +28,8 @@ const (
 	NameSafety  = "Safety"
 	NameNormal  = "Normal"
 	NameDefault = "Default"
+	// NameNone is the level when nothing sets a capability: no claim, and no default.
+	NameNone = "None"
 )
 
 // Status says who holds an arbitrated capability, and why.
@@ -66,8 +68,9 @@ type ClaimStatus struct {
 // the host keeps for a device. engine.ControlSettings checks it.
 type Entry struct {
 	Capability string `json:"capability"`
-	// Default is the JSON value the capability has when nothing claims it.
-	Default json.RawMessage `json:"default"`
+	// Default is the JSON value the capability has when nothing claims it. Without one, nothing sets
+	// it then.
+	Default json.RawMessage `json:"default,omitempty"`
 	// Lines are the decision's lines, highest first, as Settings.Lines.
 	Lines []string `json:"lines,omitempty"`
 	// External is NameOverride or NameRevert: what an outside change does.
