@@ -317,6 +317,26 @@ func TestEveryPairedDeviceIsReportedAndCanBeSet(t *testing.T) {
 	h.waitFor(t, base+"/"+plugIEEE+"/set", `{"state":"ON"}`)
 }
 
+func TestABrightnessKeptForALightThatsOffIsItsState(t *testing.T) {
+	url := mqtttest.StartBroker(t)
+	h := hear(t, url)
+	h.publish(t, base+"/bridge/devices", bridgeDevices(t), true)
+	run(t, url)
+	h.wait(t, "devices", func(topics map[string]string) bool { return topics[root.Devices()] != "" })
+
+	h.publish(t, base+"/"+lampIEEE, `{"state":"OFF","brightness":254}`, false)
+	h.waitState(t, lampIEEE, contract.State{"on": false, "brightness": 100.0})
+	cmd, err := contract.SetCommand{ID: lampIEEE, Values: []contract.SetValue{{Capability: "brightness", Value: 40.0}}}.Payload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.publish(t, root.Set(lampIEEE), string(cmd), false)
+	h.waitState(t, lampIEEE, contract.State{"on": false, "brightness": 40.0})
+	if sent, ok := h.copy()[base+"/"+lampIEEE+"/set"]; ok {
+		t.Errorf("the light that's off was sent %s", sent)
+	}
+}
+
 func TestARestartKeepsWhatZigbee2MQTTRetains(t *testing.T) {
 	url := mqtttest.StartBroker(t)
 	h := hear(t, url)

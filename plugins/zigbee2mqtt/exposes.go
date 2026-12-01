@@ -73,6 +73,10 @@ type binding struct {
 	setProperty string
 	// get is whether the property can be read with a /get.
 	get bool
+	// turnsOn is whether Zigbee2MQTT takes the property sent without a state as an on, as its
+	// light_onoff_brightness converter does a light's brightness. Instance.Set keeps it while the
+	// light is off.
+	turnsOn bool
 }
 
 // lockStates are a lock's lock_state: only a bolt that's fully thrown is locked. Any other value,
@@ -108,7 +112,7 @@ func bindings(exposes []expose) []binding {
 					if f.ValueMax != nil && *f.ValueMax > 0 {
 						max = *f.ValueMax
 					}
-					out = append(out, binding{capability: capability.Brightness, property: f.Property, scale: max, get: f.gettable()})
+					out = append(out, binding{capability: capability.Brightness, property: f.Property, scale: max, get: f.gettable(), turnsOn: true})
 				}
 			}
 		case exposeSwitch:
