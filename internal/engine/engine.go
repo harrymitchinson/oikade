@@ -158,6 +158,9 @@ type Engine struct {
 	arbs       map[ident.ID]map[string]*arb
 	controlDue map[ident.ID]bool
 	writesDue  map[ident.ID]bool
+	// writeCtx is what arbiters' writes run under: Run's, rather than whoever's deciding, such as a
+	// flow's run, which can end before a write it set off.
+	writeCtx context.Context
 	// saveDue are the devices whose arbiters saveControls saves next.
 	saveDue  map[ident.ID]bool
 	saveWake chan struct{}
@@ -226,6 +229,7 @@ func (e *Engine) Init() {
 	e.arbs = map[ident.ID]map[string]*arb{}
 	e.controlDue = map[ident.ID]bool{}
 	e.writesDue = map[ident.ID]bool{}
+	e.writeCtx = context.Background()
 	e.saveDue = map[ident.ID]bool{}
 	e.saveWake = make(chan struct{}, 1)
 	e.bridgeWrites = map[ident.ID]map[string]bridgeWrite{}
@@ -433,6 +437,7 @@ func (e *Engine) Run(ctx context.Context) {
 	e.averages.mu.Unlock()
 	e.mu.Lock()
 	e.signals.ctx = saveCtx
+	e.writeCtx = ctx
 	e.mu.Unlock()
 	saverDone := make(chan struct{})
 	go func() { e.saveControls(saveCtx); close(saverDone) }()
@@ -590,7 +595,7 @@ func (e *Engine) fireDue(ctx context.Context) {
 		sched.Next = e.reschedule(s, now)
 		e.report(key, sched)
 	}
-	e.flushWrites(ctx)
+	e.flushWrites()
 	e.startWrites(ctx)
 }
 
@@ -695,7 +700,7 @@ func (e *Engine) handle(ctx context.Context, changes []driver.Update) {
 		}
 	}
 	e.triggerSignals(signalled)
-	e.flushWrites(ctx)
+	e.flushWrites()
 	e.startWrites(ctx)
 	if evaluated || len(e.signals.list) > 0 {
 		// The evaluation may have moved a hold's or a signal's next look earlier.

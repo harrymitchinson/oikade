@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -129,25 +128,41 @@ type ClaimChange struct {
 // they settle together. A group's writes run one after another, so it needs no lock.
 type claimBatch struct {
 	changes []ClaimChange
-	// rules are the rule each claim is for, which must still be loaded when it's made.
-	rules []ident.ID
+	// rules are the rule each claim is for, which must still be loaded when it's made, and writes
+	// the hold write each change is for.
+	rules  []ident.ID
+	writes []*batchWrite
 }
 
-func (b *claimBatch) add(rule ident.ID, c ClaimChange) {
-	b.changes = append(b.changes, c)
-	b.rules = append(b.rules, rule)
+// batchWrite is a hold write's part of a batch. failed says a claim of its that wasn't arbitrated
+// failed when it was written instead.
+type batchWrite struct {
+	failed bool
+}
+
+// inBatch is a hold write's batch, in its context.
+type inBatch struct {
+	b *claimBatch
+	w *batchWrite
+}
+
+func (in inBatch) add(rule ident.ID, c ClaimChange) {
+	in.b.changes = append(in.b.changes, c)
+	in.b.rules = append(in.b.rules, rule)
+	in.b.writes = append(in.b.writes, in.w)
 }
 
 type batchKey struct{}
 
-// withBatch is ctx gathering the claims made under it into b, rather than making each at once.
-func withBatch(ctx context.Context, b *claimBatch) context.Context {
-	return context.WithValue(ctx, batchKey{}, b)
+// withBatch is ctx gathering the claims a hold write makes under it into b, for w, rather than
+// making each at once.
+func withBatch(ctx context.Context, b *claimBatch, w *batchWrite) context.Context {
+	return context.WithValue(ctx, batchKey{}, inBatch{b: b, w: w})
 }
 
-func batchOf(ctx context.Context) *claimBatch {
-	b, _ := ctx.Value(batchKey{}).(*claimBatch)
-	return b
+func batchOf(ctx context.Context) (inBatch, bool) {
+	in, ok := ctx.Value(batchKey{}).(inBatch)
+	return in, ok
 }
 
 // ControlChanged implements hub.ControlWatcher: Run looks at the device's arbiters again.
@@ -452,7 +467,8 @@ type controlWrite struct {
 // flushWrites sends the writes decisions have left due: one set to each device, of its arbiters
 // that have a write due and aren't writing. Call with e.mu held, once whatever decided has settled
 // every arbiter it touches, so a device's part of it goes as one change.
-func (e *Engine) flushWrites(ctx context.Context) {
+func (e *Engine) flushWrites() {
+	ctx := e.writeCtx
 	for dev := range e.writesDue {
 		var writes []controlWrite
 		for name, ar := range e.arbs[dev] {
@@ -516,7 +532,7 @@ func (e *Engine) writeControl(ctx context.Context, dev ident.ID, set []driver.Wr
 		cur.pending = false
 		e.decide(dev, w.name, cur)
 	}
-	e.flushWrites(ctx)
+	e.flushWrites()
 	e.signal()
 }
 
@@ -703,12 +719,12 @@ func (e *Engine) claim(ctx context.Context, rule, dev ident.ID, name string, c c
 	if ctx.Err() != nil || e.rules[rule] == nil {
 		return true
 	}
-	if b := batchOf(ctx); b != nil {
-		b.add(rule, ClaimChange{Device: dev, Capability: name, Claim: &c})
+	if in, ok := batchOf(ctx); ok {
+		in.add(rule, ClaimChange{Device: dev, Capability: name, Claim: &c})
 		return true
 	}
 	e.makeClaim(dev, name, ar, c)
-	e.flushWrites(ctx)
+	e.flushWrites()
 	return true
 }
 
@@ -723,8 +739,8 @@ func (e *Engine) claimElsewhere(ctx context.Context, rule, dev ident.ID, name st
 	if ctx.Err() != nil || !loaded {
 		return true
 	}
-	if b := batchOf(ctx); b != nil {
-		b.add(rule, ClaimChange{Device: dev, Capability: name, Claim: &c})
+	if in, ok := batchOf(ctx); ok {
+		in.add(rule, ClaimChange{Device: dev, Capability: name, Claim: &c})
 		return true
 	}
 	return e.Arbitration.Claim(ctx, dev, name, c)
@@ -743,7 +759,7 @@ func (e *Engine) Claim(ctx context.Context, dev ident.ID, name string, c control
 	}
 	e.makeClaim(dev, name, ar, c)
 	e.markSave(dev)
-	e.flushWrites(ctx)
+	e.flushWrites()
 	e.mu.Unlock()
 	return true, e.flushControls(ctx, dev)
 }
@@ -761,29 +777,29 @@ func (e *Engine) makeClaim(dev ident.ID, name string, ar *arb, c control.Claim) 
 // releaseClaim ends a source's claim on an arbitrated capability. It reports false when the
 // capability isn't arbitrated.
 func (e *Engine) releaseClaim(ctx context.Context, dev ident.ID, name, source string) bool {
-	b := batchOf(ctx)
+	in, batched := batchOf(ctx)
 	end := ClaimChange{Device: dev, Capability: name, Source: source}
 	if e.Arbitration != nil {
-		if b == nil {
+		if !batched {
 			return e.Arbitration.ReleaseClaim(ctx, dev, name, source)
 		}
 		if !e.arbitrated(dev, name) {
 			return false
 		}
-		b.add(ident.ID{}, end)
+		in.add(ident.ID{}, end)
 		return true
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if b != nil {
+	if batched {
 		if e.arbiter(dev, name) == nil {
 			return false
 		}
-		b.add(ident.ID{}, end)
+		in.add(ident.ID{}, end)
 		return true
 	}
 	ok := e.releaseHere(dev, name, source)
-	e.flushWrites(ctx)
+	e.flushWrites()
 	return ok
 }
 
@@ -804,22 +820,25 @@ func (e *Engine) releaseHere(dev ident.ID, name, source string) bool {
 // commit makes a batch's claims and ends together, so every arbiter they touch settles before any
 // device is written. A claim for a rule that has gone meanwhile isn't made: its end has been. A
 // claim on a capability that turns out not to be arbitrated, as when its device's claims can't be
-// read, is written instead, as a single claim would be.
+// read, is written instead, as a single claim would be, and a hold write whose write fails is told,
+// so it tries again.
 func (e *Engine) commit(ctx context.Context, b *claimBatch) {
-	if len(b.changes) == 0 {
-		return
-	}
 	e.mu.Lock()
-	changes := make([]ClaimChange, 0, len(b.changes))
+	var changes []ClaimChange
+	var writes []*batchWrite
 	for i, c := range b.changes {
 		if c.Claim == nil || ctx.Err() == nil && e.rules[b.rules[i]] != nil {
-			changes = append(changes, c)
+			changes, writes = append(changes, c), append(writes, b.writes[i])
 		}
+	}
+	if len(changes) == 0 {
+		e.mu.Unlock()
+		return
 	}
 	var unarbitrated []int
 	if e.Arbitration == nil {
 		unarbitrated = e.changeAll(changes)
-		e.flushWrites(ctx)
+		e.flushWrites()
 		e.mu.Unlock()
 	} else {
 		e.mu.Unlock()
@@ -829,16 +848,30 @@ func (e *Engine) commit(ctx context.Context, b *claimBatch) {
 			return
 		}
 	}
-	writes := map[ident.ID][]driver.Write{}
+	// By device, each capability once: the batch's first claim on it, at the highest level.
+	sets := map[ident.ID][]driver.Write{}
+	owners := map[ident.ID][]*batchWrite{}
 	for _, i := range unarbitrated {
-		if c := changes[i]; c.Claim != nil {
-			w := driver.Write{Capability: c.Capability, Value: ValueOf(c.Capability, c.Claim.Value), By: c.Claim.Source}
-			writes[c.Device] = append(writes[c.Device], w)
+		c := changes[i]
+		if c.Claim == nil || slices.ContainsFunc(sets[c.Device], func(w driver.Write) bool { return w.Capability == c.Capability }) {
+			continue
 		}
+		w := driver.Write{Capability: c.Capability, Value: ValueOf(c.Capability, c.Claim.Value), By: c.Claim.Source}
+		sets[c.Device] = append(sets[c.Device], w)
+		owners[c.Device] = append(owners[c.Device], writes[i])
 	}
-	for dev, set := range writes {
-		if err := e.Setter.Set(ctx, dev, set...); err != nil && ctx.Err() == nil {
-			e.Log.Error("Failed to write hold", "err", err, "device", ref(dev), "capabilities", slices.Collect(maps.Keys(driver.Values(set))))
+	for dev, set := range sets {
+		err := e.Setter.Set(ctx, dev, set...)
+		if err == nil || ctx.Err() != nil {
+			continue
+		}
+		names := make([]string, len(set))
+		for i, w := range set {
+			names[i] = w.Capability
+		}
+		e.Log.Error("Failed to write hold", "err", err, "device", ref(dev), "capabilities", names)
+		for _, w := range owners[dev] {
+			w.failed = true
 		}
 	}
 }
@@ -877,13 +910,18 @@ func (e *Engine) change(c ClaimChange) bool {
 func (e *Engine) Claims(ctx context.Context, changes []ClaimChange) ([]int, error) {
 	e.mu.Lock()
 	unarbitrated := e.changeAll(changes)
-	e.flushWrites(ctx)
+	e.flushWrites()
 	e.mu.Unlock()
-	devices := make([]ident.ID, 0, len(changes))
-	for _, c := range changes {
-		devices = append(devices, c.Device)
+	var changed []ident.ID
+	for i, c := range changes {
+		if !slices.Contains(unarbitrated, i) {
+			changed = append(changed, c.Device)
+		}
 	}
-	return unarbitrated, e.flushControls(ctx, devices...)
+	if len(changed) == 0 {
+		return unarbitrated, nil
+	}
+	return unarbitrated, e.flushControls(ctx, changed...)
 }
 
 // ReleaseClaim ends a source's claim for a rule that runs elsewhere, and returns once that's saved.
@@ -891,7 +929,7 @@ func (e *Engine) Claims(ctx context.Context, changes []ClaimChange) ([]int, erro
 func (e *Engine) ReleaseClaim(ctx context.Context, dev ident.ID, name, source string) (bool, error) {
 	e.mu.Lock()
 	ok := e.releaseHere(dev, name, source)
-	e.flushWrites(ctx)
+	e.flushWrites()
 	e.mu.Unlock()
 	if !ok {
 		return false, nil
@@ -904,7 +942,7 @@ func (e *Engine) ReleaseClaim(ctx context.Context, dev ident.ID, name, source st
 func (e *Engine) ReleaseClaims(ctx context.Context, source string, below control.Level) error {
 	e.mu.Lock()
 	changed := e.releaseSource(source, below)
-	e.flushWrites(ctx)
+	e.flushWrites()
 	e.mu.Unlock()
 	if len(changed) == 0 {
 		return nil
@@ -921,7 +959,7 @@ func (e *Engine) endClaims(ctx context.Context, source string, below control.Lev
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.releaseSource(source, below)
-	e.flushWrites(ctx)
+	e.flushWrites()
 	return nil
 }
 

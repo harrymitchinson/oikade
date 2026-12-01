@@ -945,6 +945,10 @@ func (s *server) answer(m wire.Message) wire.Message {
 		for i, w := range m.Writes {
 			writes[i] = driver.Write{Capability: w.Capability, Value: w.Value, By: ruleWriter(w.Source)}
 		}
+		if len(driver.Values(writes)) != len(writes) || len(writes) == 0 {
+			err = errors.New("a set needs writes, each capability once")
+			break
+		}
 		err = s.setter.Set(s.ctx, key(m.Device), writes...)
 	case wire.TypeSaveHold:
 		if m.Hold == nil {

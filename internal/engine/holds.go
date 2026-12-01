@@ -490,10 +490,9 @@ func (e *Engine) startWrites(ctx context.Context) {
 		e.goBusy(func() {
 			defer done.Done()
 			b := &claimBatch{}
-			batch := withBatch(ctx, b)
 			finish := make([]func(), len(group))
 			for i, w := range group {
-				finish[i] = w.run(batch)
+				finish[i] = w.run(withBatch(ctx, b, &batchWrite{}))
 			}
 			e.commit(ctx, b)
 			for _, f := range finish {
@@ -645,44 +644,36 @@ func lookAgain(h *hold, st HoldState, next, now time.Time) time.Time {
 func (e *Engine) write(ctx context.Context, key ident.ID, hs *holdState, st HoldState, active bool, end *HoldTarget,
 	claim control.Claim, reclaim, rewrite bool, joined, left []ident.ID, only []string,
 ) (finish func()) {
-	// retry holds up the hold's next change, and joinRetry only the members still to write.
-	var retry, joinRetry time.Duration
-	// started is what a start wrote. added are the members that joined and were written.
-	var started, added []ident.ID
-	// partial is a group's or a room's start that reached some members and failed on others.
-	startedOrEnded, joinFailed, partial := false, false, false
-	ended := true
+	w := holdWritten{st: st, ended: true}
 	if end != nil {
 		if _, d, err := e.applyHold(ctx, key, *end, false, claim); err != nil {
-			retry, ended = d, false
+			w.retry, w.ended = d, false
 		}
 	}
-	// saved is set once st is on disk as it ends up.
-	saved := false
-	if ended && active != st.Active {
+	if w.ended && active != st.Active {
 		var since time.Time
 		if active {
 			since = e.Clock.Now()
-			saved = e.saveStart(ctx, key, st, since)
+			w.saved = e.saveStart(ctx, key, st, since)
 		}
 		written, d, err := e.applyHold(ctx, key, onlyMembers(st.Target, only), active, claim)
 		if err != nil && active && len(written) > 0 && isGroup(st.Target) {
 			// A write to one member failed. What it reached is held: inactive, nothing would end those
 			// claims. The rest join it at the retry, as members that join a room hold do.
-			joinRetry, saved, partial = d, false, true
+			w.joinRetry, w.saved, w.partial = d, false, true
 			err = nil
 		}
 		if err != nil {
-			retry, saved = d, false
+			w.retry, w.saved = d, false
 		} else {
-			st.Active, st.Since, started, startedOrEnded = active, since, written, true
+			w.st.Active, w.st.Since, w.started, w.startedOrEnded = active, since, written, true
 		}
-	} else if ended {
+	} else if w.ended {
 		switch {
 		case rewrite:
 			if _, d, err := e.applyHold(ctx, key, st.Target, true, claim); err != nil {
 				// The value isn't saved as written, so the next look writes it again.
-				retry, st.Target = d, hs.saved.Target
+				w.retry, w.st.Target = d, hs.saved.Target
 			}
 		case reclaim:
 			e.claimHold(ctx, key, st.Target, claim)
@@ -694,50 +685,73 @@ func (e *Engine) write(ctx context.Context, key ident.ID, hs *holdState, st Hold
 			}
 		}
 		var d time.Duration
-		added, d = e.holdJoined(ctx, key, st.Target, claim, joined)
-		joinRetry, joinFailed = d, len(added) < len(joined)
+		w.added, d = e.holdJoined(ctx, key, st.Target, claim, joined)
+		w.joinRetry, w.joinFailed = d, len(w.added) < len(joined)
 	}
-	return func() {
-		if startedOrEnded && st.Active {
-			fault.Hit(fault.ClientHoldStarted)
-		}
-		// When the old target couldn't be ended, nothing is saved, and the next look loads the saved
-		// state again and retries.
-		if ended && !saved {
-			if err := e.States.Put(ctx, key, st); err != nil && ctx.Err() == nil {
-				e.Log.Error("Failed to save hold state", "err", err, "rule", e.ruleRef(key))
-			}
-		}
+	w.batch, _ = batchOf(ctx)
+	return func() { e.finishWrite(ctx, key, hs, w) }
+}
 
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		hs.writing = false
-		if hs.deleted {
-			// The Rule was deleted while this ran: its state stays deleted.
-			e.goBusy(func() { e.deleteState(key) })
-			return
+// holdWritten is what a hold's write did, for finishWrite.
+type holdWritten struct {
+	st HoldState
+	// retry holds up the hold's next change, and joinRetry only the members still to write.
+	retry, joinRetry time.Duration
+	// started is what a start wrote. added are the members that joined and were written.
+	started, added []ident.ID
+	// ended is false when an edited hold's old target couldn't be ended, and saved is set once st
+	// is on disk as it ends up. partial is a group's or a room's start that reached some members
+	// and failed on others.
+	ended, saved, startedOrEnded, joinFailed, partial bool
+	batch                                             inBatch
+}
+
+// finishWrite saves what a hold's write did, once its batch is in.
+func (e *Engine) finishWrite(ctx context.Context, key ident.ID, hs *holdState, w holdWritten) {
+	st, retry := w.st, w.retry
+	if w.startedOrEnded && st.Active {
+		fault.Hit(fault.ClientHoldStarted)
+	}
+	// When the old target couldn't be ended, nothing is saved, and the next look loads the saved
+	// state again and retries.
+	if w.ended && !w.saved {
+		if err := e.States.Put(ctx, key, st); err != nil && ctx.Err() == nil {
+			e.Log.Error("Failed to save hold state", "err", err, "rule", e.ruleRef(key))
 		}
-		if ended {
-			hs.saved = st
-		} else {
-			hs.loaded = false
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	hs.writing = false
+	if hs.deleted {
+		// The Rule was deleted while this ran: its state stays deleted.
+		e.goBusy(func() { e.deleteState(key) })
+		return
+	}
+	if w.ended {
+		hs.saved = st
+	} else {
+		hs.loaded = false
+	}
+	if w.batch.w != nil && w.batch.w.failed {
+		// A claim written instead failed: the hold claims again at the retry, which writes it.
+		hs.claimed, retry = nil, max(retry, retryFailed)
+	}
+	switch {
+	case w.startedOrEnded:
+		hs.held, hs.heldKnown, hs.heldGen, hs.heldStale = w.started, st.Active, e.membersGen, w.partial
+	default:
+		// After a failed join, compare again once the retry is due.
+		hs.held, hs.heldStale = append(hs.held, w.added...), hs.heldStale || w.joinFailed
+	}
+	hs.retryIn(e.Clock.Now(), retry, w.joinRetry)
+	// The hold may have been reloaded or unloaded meanwhile; a reload keeps hs.
+	if s := e.rules[key]; s != nil && s.hold == hs {
+		s.next = fire{At: e.Clock.Now()}
+		if retry != 0 {
+			s.next = fire{At: hs.retry}
 		}
-		switch {
-		case startedOrEnded:
-			hs.held, hs.heldKnown, hs.heldGen, hs.heldStale = started, st.Active, e.membersGen, partial
-		default:
-			// After a failed join, compare again once the retry is due.
-			hs.held, hs.heldStale = append(hs.held, added...), hs.heldStale || joinFailed
-		}
-		hs.retryIn(e.Clock.Now(), retry, joinRetry)
-		// The hold may have been reloaded or unloaded meanwhile; a reload keeps hs.
-		if s := e.rules[key]; s != nil && s.hold == hs {
-			s.next = fire{At: e.Clock.Now()}
-			if retry != 0 {
-				s.next = fire{At: hs.retry}
-			}
-			e.signal()
-		}
+		e.signal()
 	}
 }
 

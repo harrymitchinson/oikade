@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -103,4 +104,32 @@ func TestABatchSettlesBeforeItWrites(t *testing.T) {
 	if got := r.sets(); got != "[]" {
 		t.Errorf("sets %s, want none", got)
 	}
+}
+
+// unarbitrating is a host that arbitrates none of the capabilities it's sent claims on, as when
+// their device's claims can't be read.
+type unarbitrating struct{ claimWatch }
+
+func (u *unarbitrating) Claims(_ context.Context, changes []ClaimChange) ([]int, error) {
+	all := make([]int, len(changes))
+	for i := range changes {
+		all[i] = i
+	}
+	return all, nil
+}
+
+// A claim the host doesn't arbitrate is written instead, and a hold whose write fails tries again
+// at its retry, as a write it made itself would.
+func TestAClaimWrittenInsteadIsTriedAgain(t *testing.T) {
+	r := startRigWith(t, rigOptions{
+		now:         local("2026-10-21 20:00 BST"),
+		arbitration: &unarbitrating{},
+		values:      map[string]map[string]any{"hall-motion": {capability.Occupied: false}, "hall-light": {capability.On: false}},
+		control:     map[string][]control.Entry{"hall-light": {entry(capability.On, "false", control.NameOverride, "1h")}},
+	}, holdRule(t, "hall-on", Hold{Device: "hall-light", Capability: capability.On, Value: true, When: isTrue("hall-motion", capability.Occupied)}))
+	r.failing("hall-light")
+	r.change("hall-motion", capability.Occupied, true)
+	r.wrote(1, "the write in place of the claim")
+	r.at("2026-10-21 20:01 BST")
+	r.wrote(2, "the write again at the retry")
 }
