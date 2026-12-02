@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.2.0-alpha.7](https://github.com/harrymitchinson/oikade/compare/v0.2.0-alpha.6...v0.2.0-alpha.7) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* oikade.Set is now oikade.Write, its For, UntilReleased and UntilNext return an oikade.Claim, and oikadetest's Report takes oikade.Write.
+* The host protocol is version 11, so a home built against an older oikade.dev is turned away until it's rebuilt.
+* contract.SetCommand's Capability and Value are now Values []SetValue, and a plugin's Set takes sets of one or more.
+
+### Features
+
+* a /set carries several capabilities, applied as one change ([#453](https://github.com/harrymitchinson/oikade/issues/453)) ([71d38fe](https://github.com/harrymitchinson/oikade/commit/71d38fe06431118f6a07aa73bf0eec5782c231ec))
+* check refuses a write that can never win, and says where ([#461](https://github.com/harrymitchinson/oikade/issues/461)) ([48580c8](https://github.com/harrymitchinson/oikade/commit/48580c80074d883598da6b2360daa58677531008))
+* **control:** a capability with no winner ([#457](https://github.com/harrymitchinson/oikade/issues/457)) ([0c59f4f](https://github.com/harrymitchinson/oikade/commit/0c59f4fdd8ce478a4fb779b701865e1c3ce777ed))
+* looks in flows, and flows in the scene list ([#460](https://github.com/harrymitchinson/oikade/issues/460)) ([93ae2ca](https://github.com/harrymitchinson/oikade/commit/93ae2ca657ef47f5e54c279bfa19599fe6754501))
+* looks, scenes and the scene list ([#458](https://github.com/harrymitchinson/oikade/issues/458)) ([35a6809](https://github.com/harrymitchinson/oikade/commit/35a6809da6470370617d659d5677b2e05423a373))
+* one batch, one set per device ([#455](https://github.com/harrymitchinson/oikade/issues/455)) ([b6e5b0b](https://github.com/harrymitchinson/oikade/commit/b6e5b0b7104ab31484299ededb12fa50b84f3595))
+* scenes inside scenes ([#459](https://github.com/harrymitchinson/oikade/issues/459)) ([1e79e66](https://github.com/harrymitchinson/oikade/commit/1e79e66a4b8f036af2fc84f4c799de7ff3226946))
+* Write, Claim, and a flow's Set of several ([#456](https://github.com/harrymitchinson/oikade/issues/456)) ([cf446b3](https://github.com/harrymitchinson/oikade/commit/cf446b321d187d2e62c2a9298074f49153ecd2be))
+
+
+### Bug Fixes
+
+* **engine:** a flow's room claim leaves a member to its own decision ([#462](https://github.com/harrymitchinson/oikade/issues/462)) ([56c7ec7](https://github.com/harrymitchinson/oikade/commit/56c7ec79b8ce2e723a742d50ef85844ce8538739))
+* **zigbee2mqtt:** a brightness written to an off light waits for its on ([#463](https://github.com/harrymitchinson/oikade/issues/463)) ([e10015e](https://github.com/harrymitchinson/oikade/commit/e10015ebe0aee12ec50f3fb77bede664e5b877be))
+
 ## [0.2.0-alpha.6](https://github.com/harrymitchinson/oikade/compare/v0.2.0-alpha.5...v0.2.0-alpha.6) (2026-11-26)
 
 
