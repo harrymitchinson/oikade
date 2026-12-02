@@ -45,7 +45,7 @@ func fanAbove(threshold float64) *oikade.Home {
 
 func options(t *testing.T, home *oikade.Home) simhome.Options {
 	t.Helper()
-	simulated, err := simhome.FromHome(home)
+	simulated, err := simhome.FromHome(home, time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}

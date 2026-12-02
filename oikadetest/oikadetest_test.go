@@ -506,7 +506,7 @@ func TestADayWithNoSunsetDoesNothing(t *testing.T) {
 	svalbard := oikade.Options{Location: oikade.NewLocation(78.22, 15.65)}
 	home := oikade.NewHome(svalbard)
 	home.Flow("dusk", setting(light.To(false))).At(oikade.Sunset(0))
-	home.Decide(pump).Case("evening", true, oikade.Daily(oikade.Sunset(0), oikade.Clock("23:30"))).Default(false)
+	home.Decide(pump).Case("night", true, oikade.Daily(oikade.Sunset(0), oikade.Sunrise(0))).Default(false)
 	h := oikadetest.New(t, home, oikadetest.Options{
 		Devices: devices(), Start: time.Date(2030, 6, 21, 0, 0, 0, 0, time.UTC),
 	})
@@ -550,6 +550,34 @@ func TestADailyInsideAnyAgreesWithAHoldsDailyAtSunset(t *testing.T) {
 	w := oikade.Daily(oikade.Sunset(0), oikade.Clock("23:30"))
 	start := time.Date(2030, 3, 20, 12, 0, 0, 0, time.UTC)
 	agree(t, w, greenwich, start, 12*time.Hour)
+}
+
+// String lights on from sunset until two hours after, but never after 22:00, which is their end on a
+// midsummer evening and not a midwinter one.
+func TestADailyWithALimitedEndClosesAtTheEarlier(t *testing.T) {
+	evening := oikade.Daily(oikade.Sunset(0), oikade.Sunset(2*time.Hour).NeverAfter(oikade.Clock("22:00")))
+	midsummer := time.Date(2030, 6, 21, 0, 0, 0, 0, time.UTC)
+	midwinter := time.Date(2030, 12, 21, 0, 0, 0, 0, time.UTC)
+	for start, closes := range map[time.Time]time.Time{
+		midsummer: midsummer.Add(22 * time.Hour),
+		midwinter: sunset(t, midwinter).Add(2 * time.Hour),
+	} {
+		h := oikadetest.New(t, decided(greenwich, light, "evening", true, evening), oikadetest.Options{
+			Devices: devices(), Start: start,
+		})
+		h.Advance(sunset(t, start).Add(time.Minute).Sub(start))
+		h.ExpectValue(light, true)
+		h.Advance(closes.Add(-time.Minute).Sub(h.Now()))
+		h.ExpectValue(light, true)
+		h.Advance(2 * time.Minute)
+		h.ExpectValue(light, false)
+	}
+}
+
+// A Daily whose end is limited agrees too, on a midsummer evening when the limit is its end.
+func TestADailyInsideAnyAgreesWithAHoldsDailyWithALimit(t *testing.T) {
+	w := oikade.Daily(oikade.Sunset(0), oikade.Sunset(2*time.Hour).NeverAfter(oikade.Clock("22:00")))
+	agree(t, w, greenwich, time.Date(2030, 6, 21, 12, 0, 0, 0, time.UTC), 12*time.Hour)
 }
 
 // agree runs a hold whose When is w, which the engine times by its edges, beside one whose When is

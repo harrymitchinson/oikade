@@ -37,7 +37,7 @@ func awaySim(t *testing.T, signal func(oikade.Signal) oikade.Signal, decide func
 	anyoneHome := signal(home.Signal("anyone-home", presence.Occupied.Any()))
 	home.Decide(towelRail).Case("away", 7, oikade.Not(anyoneHome)).Default(19)
 	decide(home)
-	simulated, err := simhome.FromHome(home)
+	simulated, err := simhome.FromHome(home, time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestASignalOfOneOfflineSensorIsFalse(t *testing.T) {
 	home := oikade.NewHome(oikade.Options{})
 	hallBusy := home.Signal("hall-busy", hallSensor)
 	home.Decide(hallLamp).Case("busy", true, hallBusy).Default(false)
-	simulated, err := simhome.FromHome(home)
+	simulated, err := simhome.FromHome(home, time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}

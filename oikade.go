@@ -239,12 +239,21 @@ func evaluate(v engine.Vars, f func(Snapshot)) (err error) {
 	return nil
 }
 
-// Time is a time of day, in At and Daily. Clock, Sunrise and Sunset make one.
+// Time is a time of day, in At and Daily. Clock, Sunrise and Sunset make one, and NeverBefore and
+// NeverAfter limit one.
 type Time struct {
 	clock string
 	// sun is the event of a sunrise or sunset, and zero for a clock time.
 	sun    sun.Event
 	offset time.Duration
+	// limit is set for a limited time, which has nothing else.
+	limit *timeLimit
+}
+
+// timeLimit is a time kept on one side of another, its limit.
+type timeLimit struct {
+	of, by Time
+	after  bool
 }
 
 // Clock is a wall-clock time, "HH:MM" from 00:00 to 23:59, in the host's time zone. A time that
@@ -258,12 +267,76 @@ func Sunrise(offset time.Duration) Time { return Time{sun: sun.Sunrise, offset: 
 // Sunset is the day's sunset at the home's location, moved by offset, as Sunrise is.
 func Sunset(offset time.Duration) Time { return Time{sun: sun.Sunset, offset: offset} }
 
-func (t Time) isSun() bool { return t.sun != 0 }
+// NeverBefore is t, or limit when t is earlier, both worked out on the same day, the day of t's
+// sunrise or sunset: oikade.Clock("06:30").NeverBefore(oikade.Sunrise(0)) is 06:30, but not while
+// it's still dark. A day t doesn't happen, nor does the limited time, and a day limit doesn't, it
+// limits nothing. It chains with a NeverAfter, and one that can never matter fails oikade check.
+func (t Time) NeverBefore(limit Time) Time { return Time{limit: &timeLimit{of: t, by: limit}} }
+
+// NeverAfter is t, or limit when t is later, as NeverBefore is: oikade.Sunset(2*time.Hour).
+// NeverAfter(oikade.Clock("22:00")) is two hours after sunset, but 22:00 on a summer evening.
+func (t Time) NeverAfter(limit Time) Time {
+	return Time{limit: &timeLimit{of: t, by: limit, after: true}}
+}
+
+// usesSun reports whether t needs the home's location.
+func (t Time) usesSun() bool {
+	return t.sun != 0 || t.limit != nil && (t.limit.of.usesSun() || t.limit.by.usesSun())
+}
+
+// fixed reports whether t and u are both clock times, or both the same sunrise or sunset. Such two
+// keep one order every day, so a limit of one by the other always or never applies.
+func (t Time) fixed(u Time) bool {
+	return t != (Time{}) && u != (Time{}) && t.limit == nil && u.limit == nil && t.sun == u.sun
+}
+
+// check says what's wrong with t's limits: a limit with a limit of its own, two limits of one kind,
+// or one that never matters.
+func (t Time) check() error {
+	var before, after []Time
+	for l := t.limit; l != nil; l = l.of.limit {
+		switch {
+		case l.by.limit != nil:
+			return fmt.Errorf("%s: a limit can't have a limit of its own: limit the time itself again", t)
+		case l.of.fixed(l.by) && l.by.sun == 0:
+			return fmt.Errorf("%s: a clock time limited by a clock time is always one of them: give that one", t)
+		case l.of.fixed(l.by):
+			return fmt.Errorf("%s: a time limited by the same sun event is always one of them: give that one", t)
+		case l.after:
+			after = append(after, l.by)
+		default:
+			before = append(before, l.by)
+		}
+	}
+	switch {
+	case len(before) > 1:
+		return fmt.Errorf("%s has two NeverBefores: give it one", t)
+	case len(after) > 1:
+		return fmt.Errorf("%s has two NeverAfters: give it one", t)
+	case len(before) == 1 && len(after) == 1 && before[0].fixed(after[0]) && before[0].sun == 0 &&
+		before[0].clock >= after[0].clock:
+		return fmt.Errorf("%s: its NeverBefore isn't before its NeverAfter, so it's always one of them", t)
+	}
+	return nil
+}
+
+// checkTimes says what's wrong with times in a rule: one that needs a location the home hasn't got,
+// or a limit that never matters.
+func checkTimes(o Options, times ...Time) error {
+	errs := make([]error, 0, 1+len(times))
+	errs = append(errs, needsLocation(o, times...))
+	for _, t := range times {
+		errs = append(errs, t.check())
+	}
+	return errors.Join(errs...)
+}
 
 // timer is the engine's time. A zero Time is none, which the engine rejects.
 func (t Time) timer() engine.Timer {
 	switch {
-	case t.isSun():
+	case t.limit != nil:
+		return engine.Limited{Time: t.limit.of.timer(), Limit: t.limit.by.timer(), NeverAfter: t.limit.after}
+	case t.sun != 0:
 		return engine.SunTime{Event: t.sun, Offset: t.offset}
 	case t == (Time{}):
 		return nil
@@ -277,7 +350,7 @@ func lingerUntil(t *Time, o Options) (engine.Timer, error) {
 	if t == nil {
 		return nil, nil
 	}
-	err := needsLocation(o, *t)
+	err := checkTimes(o, *t)
 	if err == nil {
 		err = engine.CheckTime(t.timer())
 	}
@@ -289,7 +362,7 @@ func lingerUntil(t *Time, o Options) (engine.Timer, error) {
 
 // needsLocation says, for a rule with these times, why it can't run in a home without a location.
 func needsLocation(o Options, times ...Time) error {
-	if o.site() == nil && slices.ContainsFunc(times, Time.isSun) {
+	if o.site() == nil && slices.ContainsFunc(times, Time.usesSun) {
 		return errors.New("a sunrise or sunset needs the home's location: set Location in Options with oikade.NewLocation")
 	}
 	return nil
@@ -739,6 +812,16 @@ type Options struct {
 	// at most 32 bytes. Empty is "Oikade". A deploy renames the bridge in place, with no pairing
 	// again.
 	MatterName string
+	// zone is the time zone a window is checked in: the host's, which is this machine's when nil, or a
+	// simulated home's.
+	zone *time.Location
+}
+
+func (o Options) timeZone() *time.Location {
+	if o.zone == nil {
+		return time.Local
+	}
+	return o.zone
 }
 
 func (o Options) check() error {
@@ -940,7 +1023,7 @@ func (h *Home) compile() ([]*engine.Compiled, map[string]*flow.Flow, error) {
 		flows[r.name] = f
 		c, err := engine.NewFlow(f.Key, r.toEngine(f))
 		add(r.name, c, errors.Join(err, r.once.err(), nilChange(r.on), h.checkSignalChanges(r.on),
-			needsLocation(h.options, r.at...), checkCondition(r.cond, h.options)))
+			checkTimes(h.options, r.at...), checkCondition(r.cond, h.options)))
 	}
 	plugins := map[string]bool{}
 	for _, p := range h.plugins {
@@ -1153,12 +1236,14 @@ func (b *Budget) toSchedule() *schedule.Spec {
 	return s
 }
 
-// clockOnly rejects a sunrise or sunset in a budget's windows, which are planned in slots.
+// clockOnly rejects a sunrise, a sunset or a limit in a budget's windows, which are planned in slots.
 func (b *Budget) clockOnly() error {
-	sunEdged := func(h Hours) bool { return h.start.isSun() || h.end.isSun() }
-	preferred := func(p prefer) bool { return sunEdged(p.hours) }
-	if slices.ContainsFunc(b.forbid, sunEdged) || slices.ContainsFunc(b.prefer, preferred) {
-		return errors.New("a budget's windows take clock times only, not a sunrise or sunset")
+	notClock := func(h Hours) bool {
+		return h.start.sun != 0 || h.end.sun != 0 || h.start.limit != nil || h.end.limit != nil
+	}
+	preferred := func(p prefer) bool { return notClock(p.hours) }
+	if slices.ContainsFunc(b.forbid, notClock) || slices.ContainsFunc(b.prefer, preferred) {
+		return errors.New("a budget's windows take clock times only, not a sunrise, a sunset or a limit")
 	}
 	return nil
 }

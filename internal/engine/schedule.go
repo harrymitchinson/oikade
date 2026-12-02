@@ -30,6 +30,20 @@ type timeTrigger struct {
 	offset  time.Duration
 	// days is empty for every day.
 	days []time.Weekday
+	// limits keep the time on one side of others, in order.
+	limits []timeLimit
+}
+
+// timeLimit is a Limited's limit, worked out on the time's own day.
+type timeLimit struct {
+	by timeTrigger
+	// after takes the earlier of the time and by, and otherwise the later.
+	after bool
+}
+
+// usesSun reports whether the trigger depends on a sunrise or sunset, its limits' included.
+func (t timeTrigger) usesSun() bool {
+	return t.typ == TypeSun || slices.ContainsFunc(t.limits, func(l timeLimit) bool { return l.by.usesSun() })
 }
 
 var hhmm = regexp.MustCompile(`^([01][0-9]|2[0-3]):([0-5][0-9])$`)
@@ -121,6 +135,11 @@ func (t timeTrigger) on(y int, m time.Month, d int, loc *time.Location, suns *su
 			return time.Time{}, false
 		}
 		at = ev.Add(t.offset)
+	}
+	for _, l := range t.limits {
+		if by, ok := l.by.on(y, m, d, loc, suns); ok && (l.after && by.Before(at) || !l.after && by.After(at)) {
+			at = by
+		}
 	}
 	if len(t.days) > 0 && !slices.Contains(t.days, at.In(loc).Weekday()) {
 		return time.Time{}, false

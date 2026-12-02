@@ -215,7 +215,7 @@ func runDev(h *Home) error {
 	if len(os.Args) != 2 {
 		return errors.New("run this with oikade dev")
 	}
-	home, err := h.simulated()
+	home, err := h.simulated(time.Local)
 	if err != nil {
 		return err
 	}
@@ -236,7 +236,7 @@ func runReplay(h *Home) error {
 	if len(os.Args) != 4 {
 		return errors.New("run this with oikade replay")
 	}
-	home, err := h.simulated()
+	home, err := h.simulated(time.Local)
 	if err != nil {
 		return err
 	}
@@ -255,29 +255,31 @@ func runReplay(h *Home) error {
 	return os.WriteFile(os.Args[3], raw, 0o600)
 }
 
-// simulated is the home for a simulated one to run.
-func (h *Home) simulated() (simhome.Home, error) {
-	if _, _, err := h.compile(); err != nil {
+// simulated is the home for a simulated one to run in zone, which its windows are checked in.
+func (h *Home) simulated(zone *time.Location) (simhome.Home, error) {
+	in := *h
+	in.options.zone = zone
+	if _, _, err := in.compile(); err != nil {
 		return simhome.Home{}, err
 	}
-	settings, err := h.settings()
+	settings, err := in.settings()
 	if err != nil {
 		return simhome.Home{}, err
 	}
-	signals := h.engineSignals()
+	signals := in.engineSignals()
 	return simhome.Home{
-		Compile: h.compile, Control: settings, Site: h.options.site(), Averages: averagesUsed, Signals: signals,
+		Compile: in.compile, Control: settings, Site: in.options.site(), Averages: averagesUsed, Signals: signals,
 		Inventory: inventory(),
 	}, nil
 }
 
 func init() {
-	simhome.FromHome = func(home any) (simhome.Home, error) {
+	simhome.FromHome = func(home any, zone *time.Location) (simhome.Home, error) {
 		h, ok := home.(*Home)
 		if !ok {
 			return simhome.Home{}, fmt.Errorf("%T isn't an *oikade.Home", home)
 		}
-		return h.simulated()
+		return h.simulated(zone)
 	}
 	simhome.FromWrite = func(write any) (string, string, any, error) {
 		w, ok := write.(Write)

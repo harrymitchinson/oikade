@@ -19,7 +19,7 @@ func TestACaseWhoseRoomLosesItsLastMemberWarnsOnce(t *testing.T) {
 			return s.Any(hall.Occupied)
 		})).Linger(time.Minute).
 		Default(false)
-	simulated, err := simhome.FromHome(home)
+	simulated, err := simhome.FromHome(home, time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestARoomsDecisionHoldsTheDevicesThereNow(t *testing.T) {
 		Default(false)
 	// The lamp's Flows line would rank the room's case as a flow's claim, but it's the lamp's own.
 	home.Decide(switchOf("lamp")).Flows().Default(false)
-	simulated, err := simhome.FromHome(home)
+	simulated, err := simhome.FromHome(home, time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}

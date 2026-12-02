@@ -169,15 +169,28 @@ func (h Hours) explain(s Snapshot, want bool) string {
 }
 
 func (h Hours) check(o Options) error {
-	if err := needsLocation(o, h.start, h.end); err != nil {
+	if err := checkTimes(o, h.start, h.end); err != nil {
 		return err
 	}
-	// Any day will do: it's the times that are checked.
-	if _, err := h.toEngine().Contains(time.Date(2026, 6, 21, 12, 0, 0, 0, time.UTC), time.UTC, o.site()); err != nil {
+	day, crosses, ok, err := h.toEngine().CrossingChange(sunYear, o.timeZone(), o.site())
+	switch {
+	case err != nil:
 		return fmt.Errorf("Daily(%s): %w", h, err)
+	case !ok:
+		return nil
 	}
-	return nil
+	change := "starts"
+	if !crosses {
+		change = "stops"
+	}
+	return fmt.Errorf("Daily(%s) crosses midnight on some days of the year and not others (it %s crossing on %s), "+
+		"and is open for nearly a day on those it crosses: write a window that's empty on some days as two "+
+		"conditions, which must both hold", h, change, day.Format("2 Jan"))
 }
+
+// sunYear is the year whose days oikade check looks at for a window: the sun's times repeat to
+// within a minute from one year to the next.
+const sunYear = 2026
 
 // String is the window as it's written, such as "22:00 to 06:00".
 func (h Hours) String() string {
@@ -196,9 +209,17 @@ func (h Hours) toEngine() *engine.Window {
 	return &engine.Window{Start: h.start.timer(), End: h.end.timer(), Days: h.days}
 }
 
-// String is the time as it's written: "06:30", "sunrise" or "sunset-20m".
+// String is the time as it's written: "06:30", "sunrise", "sunset-20m0s" or
+// "sunset+2h0m0s, never after 22:00".
 func (t Time) String() string {
-	if !t.isSun() {
+	if t.limit != nil {
+		never := ", never before "
+		if t.limit.after {
+			never = ", never after "
+		}
+		return t.limit.of.String() + never + t.limit.by.String()
+	}
+	if t.sun == 0 {
 		return t.clock
 	}
 	name := "sunrise"

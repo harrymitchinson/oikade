@@ -451,6 +451,50 @@ func TestSunWindowFollowsTheDay(t *testing.T) {
 	}
 }
 
+func TestWindowCrossingChange(t *testing.T) {
+	sunrise, sunset := SunTime{Event: sun.Sunrise}, SunTime{Event: sun.Sunset}
+	terrace := Window{
+		Start: sunset,
+		End:   Limited{Time: SunTime{Event: sun.Sunset, Offset: 2 * time.Hour}, Limit: At{Time: "22:00"}, NeverAfter: true},
+	}
+	reykjavik := testkit.Location("Atlantic/Reykjavik")
+	reykjavikSite := &sun.Site{Latitude: 64.15, Longitude: -21.94}
+	for name, tc := range map[string]struct {
+		w       Window
+		loc     *time.Location
+		site    *sun.Site
+		day     string
+		crosses bool
+	}{
+		// Sunrise is 06:30:28 on 8 March, and 06:28 on the 9th.
+		"a clock start and a sunrise end": {Window{Start: At{Time: "06:30"}, End: sunrise}, london, londonSite, "9 Mar", true},
+		// Sunset+3h is past 22:00 once the clocks go forward.
+		"a clock start and a sunset end": {
+			Window{Start: At{Time: "22:00"}, End: SunTime{Event: sun.Sunset, Offset: 3 * time.Hour}}, london, londonSite,
+			"29 Mar", false,
+		},
+		"a limited end, where the sun sets after its limit": {terrace, reykjavik, reykjavikSite, "4 May", true},
+		"a limited end, where it never does":                {terrace, london, londonSite, "", false},
+		"one that always crosses":                           {Window{Start: sunset, End: sunrise}, london, londonSite, "", false},
+		"one that never does":                               {Window{Start: sunrise, End: sunset}, london, londonSite, "", false},
+		"clock times":                                       {Window{Start: At{Time: "22:00"}, End: At{Time: "06:00"}}, london, nil, "", false},
+		"days that count": {
+			Window{Start: At{Time: "06:30"}, End: sunrise, Days: []time.Weekday{time.Saturday}}, london, londonSite,
+			"14 Mar", true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			day, crosses, ok, err := tc.w.CrossingChange(2026, tc.loc, tc.site)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := day.Format("2 Jan"); ok != (tc.day != "") || ok && (got != tc.day || crosses != tc.crosses) {
+				t.Errorf("got %s, crossing %v, %v; want %q, crossing %v", got, crosses, ok, tc.day, tc.crosses)
+			}
+		})
+	}
+}
+
 // declareAlso adds devices to the rig's store, in rooms, undiscovered.
 func (r *rig) declareAlso(rooms map[string]string) {
 	metas := map[ident.ID]hub.Meta{}
