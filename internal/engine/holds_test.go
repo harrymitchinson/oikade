@@ -473,6 +473,11 @@ func TestWindowCrossingChange(t *testing.T) {
 			Window{Start: At{Time: "22:00"}, End: SunTime{Event: sun.Sunset, Offset: 3 * time.Hour}}, london, londonSite,
 			"29 Mar", false,
 		},
+		// From 26 May, sunset+5h is after 02:00, and the window is open until the 02:00 after that.
+		"a sun start past its end": {
+			Window{Start: SunTime{Event: sun.Sunset, Offset: 5 * time.Hour}, End: At{Time: "02:00"}}, london, londonSite,
+			"26 May", true,
+		},
 		"a limited end, where the sun sets after its limit": {terrace, reykjavik, reykjavikSite, "4 May", true},
 		"a limited end, where it never does":                {terrace, london, londonSite, "", false},
 		"one that always crosses":                           {Window{Start: sunset, End: sunrise}, london, londonSite, "", false},

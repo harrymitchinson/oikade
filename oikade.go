@@ -270,7 +270,7 @@ func Sunset(offset time.Duration) Time { return Time{sun: sun.Sunset, offset: of
 // NeverBefore is t, or limit when t is earlier, both worked out on the same day, the day of t's
 // sunrise or sunset: oikade.Clock("06:30").NeverBefore(oikade.Sunrise(0)) is 06:30, but not while
 // it's still dark. A day t doesn't happen, nor does the limited time, and a day limit doesn't, it
-// limits nothing. It chains with a NeverAfter, and one that can never matter fails oikade check.
+// limits nothing. It chains with a NeverAfter, and one that plainly can't matter fails oikade check.
 func (t Time) NeverBefore(limit Time) Time { return Time{limit: &timeLimit{of: t, by: limit}} }
 
 // NeverAfter is t, or limit when t is later, as NeverBefore is: oikade.Sunset(2*time.Hour).
@@ -291,9 +291,12 @@ func (t Time) fixed(u Time) bool {
 }
 
 // check says what's wrong with t's limits: a limit with a limit of its own, two limits of one kind,
-// or one that never matters.
+// or one that plainly never matters.
 func (t Time) check() error {
-	var before, after []Time
+	var before, after int
+	// floors and ceilings are the clock times t is never before and never after, its own included.
+	var floors, ceilings []string
+	base := t
 	for l := t.limit; l != nil; l = l.of.limit {
 		switch {
 		case l.by.limit != nil:
@@ -303,22 +306,41 @@ func (t Time) check() error {
 		case l.of.fixed(l.by):
 			return fmt.Errorf("%s: a time limited by the same sun event is always one of them: give that one", t)
 		case l.after:
-			after = append(after, l.by)
+			after++
+			if l.by.isClock() {
+				ceilings = append(ceilings, l.by.clock)
+			}
 		default:
-			before = append(before, l.by)
+			before++
+			if l.by.isClock() {
+				floors = append(floors, l.by.clock)
+			}
 		}
+		base = l.of
 	}
 	switch {
-	case len(before) > 1:
+	case before > 1:
 		return fmt.Errorf("%s has two NeverBefores: give it one", t)
-	case len(after) > 1:
+	case after > 1:
 		return fmt.Errorf("%s has two NeverAfters: give it one", t)
-	case len(before) == 1 && len(after) == 1 && before[0].fixed(after[0]) && before[0].sun == 0 &&
-		before[0].clock >= after[0].clock:
-		return fmt.Errorf("%s: its NeverBefore isn't before its NeverAfter, so it's always one of them", t)
+	}
+	if base.isClock() {
+		floors, ceilings = append(floors, base.clock), append(ceilings, base.clock)
+	}
+	for i, floor := range floors {
+		for j, ceiling := range ceilings {
+			// Its own clock time is the last of each.
+			own := base.isClock() && i == len(floors)-1 && j == len(ceilings)-1
+			if !own && floor >= ceiling {
+				return fmt.Errorf("%s: its clock times leave it no room, so it's always one of them", t)
+			}
+		}
 	}
 	return nil
 }
+
+// isClock reports whether t is a clock time with no limit.
+func (t Time) isClock() bool { return t.clock != "" && t.limit == nil }
 
 // checkTimes says what's wrong with times in a rule: one that needs a location the home hasn't got,
 // or a limit that never matters.

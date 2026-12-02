@@ -160,6 +160,16 @@ func TestALimitedTimeIsTheEarlierOrLaterOnItsDay(t *testing.T) {
 	}
 }
 
+// A clock time that a sunrise limits fires as a sun trigger on the days the sunrise wins.
+func TestALimitedTimeFiresAsTheTimeThatWins(t *testing.T) {
+	c := compiled(t, Limited{Time: atTrigger("06:30"), Limit: SunTime{Event: sun.Sunrise}})
+	for from, want := range map[string]string{"2026-06-20 12:00 BST": TypeAt, "2026-12-20 12:00 GMT": TypeSun} {
+		if f, ok := c.nextFire(local(from), london, newSunCache(londonSite)); !ok || f.Typ != want {
+			t.Errorf("after %s: %+v, %v; want a %s fire", from, f, ok, want)
+		}
+	}
+}
+
 func TestCompileTimeTriggers(t *testing.T) {
 	for name, tc := range map[string]struct {
 		trigger Timer

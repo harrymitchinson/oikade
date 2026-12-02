@@ -236,7 +236,11 @@ func runReplay(h *Home) error {
 	if len(os.Args) != 4 {
 		return errors.New("run this with oikade replay")
 	}
-	home, err := h.simulated(time.Local)
+	zone, err := simhome.ReplayZone(os.Args[2])
+	if err != nil {
+		return err
+	}
+	home, err := h.simulated(zone)
 	if err != nil {
 		return err
 	}
@@ -257,8 +261,7 @@ func runReplay(h *Home) error {
 
 // simulated is the home for a simulated one to run in zone, which its windows are checked in.
 func (h *Home) simulated(zone *time.Location) (simhome.Home, error) {
-	in := *h
-	in.options.zone = zone
+	in := h.inZone(zone)
 	if _, _, err := in.compile(); err != nil {
 		return simhome.Home{}, err
 	}
@@ -268,9 +271,17 @@ func (h *Home) simulated(zone *time.Location) (simhome.Home, error) {
 	}
 	signals := in.engineSignals()
 	return simhome.Home{
-		Compile: in.compile, Control: settings, Site: in.options.site(), Averages: averagesUsed, Signals: signals,
+		Compile: func() ([]*engine.Compiled, map[string]*flow.Flow, error) { return h.inZone(zone).compile() },
+		Control: settings, Site: in.options.site(), Averages: averagesUsed, Signals: signals,
 		Inventory: inventory(),
 	}, nil
+}
+
+// inZone is h with its windows checked in zone, as a copy, since h may be simulated in several.
+func (h *Home) inZone(zone *time.Location) *Home {
+	in := *h
+	in.options.zone = zone
+	return &in
 }
 
 func init() {

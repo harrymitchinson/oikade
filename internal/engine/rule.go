@@ -562,9 +562,10 @@ func (w *Window) Contains(t time.Time, loc *time.Location, site *sun.Site) (bool
 }
 
 // CrossingChange returns the first day of year, in loc and at site, on which the window starts or
-// stops crossing midnight, its end that day at or before its start, and whether it crosses from
-// then. It reports false when the window crosses on every day or on none, as one of clock times
-// does. Days that aren't among Days, or when either edge doesn't happen, are left out.
+// stops crossing midnight, and whether it crosses from then. One whose start passes its end is open
+// until the next end, so its length jumps by about a day. It reports false when that never changes,
+// as for a window of clock times. Days that aren't among Days, or when either edge doesn't happen,
+// are left out.
 func (w *Window) CrossingChange(year int, loc *time.Location, site *sun.Site) (day time.Time, crosses, ok bool, err error) {
 	c, err := w.compile()
 	if err != nil || !c.start.usesSun() && !c.end.usesSun() {
@@ -572,21 +573,28 @@ func (w *Window) CrossingChange(year int, loc *time.Location, site *sun.Site) (d
 	}
 	suns := newSunCache(site)
 	first := true
-	var was bool
+	var was time.Duration
 	for d := time.Date(year, time.January, 1, 12, 0, 0, 0, loc); d.Year() == year; d = d.AddDate(0, 0, 1) {
-		start, startOK := c.start.on(d.Year(), d.Month(), d.Day(), loc, suns)
-		end, endOK := c.end.on(d.Year(), d.Month(), d.Day(), loc, suns)
-		if !startOK || !endOK || len(c.days) > 0 && !slices.Contains(c.days, start.In(loc).Weekday()) {
+		start, ok := c.start.on(d.Year(), d.Month(), d.Day(), loc, suns)
+		if !ok || len(c.days) > 0 && !slices.Contains(c.days, start.In(loc).Weekday()) {
 			continue
 		}
-		crossing := !end.After(start)
-		if !first && crossing != was {
-			return time.Date(year, d.Month(), d.Day(), 0, 0, 0, 0, loc), crossing, true, nil
+		end, ok := c.endAfter(start, loc, suns)
+		if !ok {
+			continue
 		}
-		first, was = false, crossing
+		open := end.Sub(start)
+		if !first && (open-was > crossingJump || was-open > crossingJump) {
+			return time.Date(year, d.Month(), d.Day(), 0, 0, 0, 0, loc), open > was, true, nil
+		}
+		first, was = false, open
 	}
 	return time.Time{}, false, false, nil
 }
+
+// crossingJump is more than a window's length moves from one day to the next as the sun does, or as
+// the clocks change, and less than the day it moves when it starts or stops crossing midnight.
+const crossingJump = 12 * time.Hour
 
 func windowTime(t Timer) (timeTrigger, error) {
 	tt, err := compileTimer(t)

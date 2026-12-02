@@ -128,13 +128,19 @@ func TestCompileRejectsAnUnsoundHome(t *testing.T) {
 			homeWith(greenwich, func(h *Home) {
 				h.Flow("dusk", nothing).At(Sunset(0).NeverBefore(Clock("21:00")).NeverAfter(Clock("21:00")))
 			}),
-			"its NeverBefore isn't before its NeverAfter",
+			"sunset, never before 21:00, never after 21:00: its clock times leave it no room",
 		},
 		"two NeverAfters": {
 			homeWith(greenwich, func(h *Home) {
 				h.Flow("dusk", nothing).At(Sunset(0).NeverAfter(Clock("22:00")).NeverAfter(Clock("21:00")))
 			}),
 			"sunset, never after 22:00, never after 21:00 has two NeverAfters",
+		},
+		"clock times that leave no room": {
+			homeWith(greenwich, func(h *Home) {
+				h.Flow("wake", nothing).At(Clock("09:00").NeverBefore(Sunrise(0)).NeverAfter(Clock("08:00")))
+			}),
+			"09:00, never before sunrise, never after 08:00: its clock times leave it no room",
 		},
 		"a limit with a limit of its own": {
 			homeWith(greenwich, func(h *Home) {
@@ -1070,6 +1076,7 @@ func TestAWindowThatAlwaysOrNeverCrossesMidnightPasses(t *testing.T) {
 		Daily("22:00", "06:00"),
 		Daily("06:30", "12:00"),
 		Daily(Clock("06:30").NeverBefore(Sunrise(0)), Clock("12:00")),
+		Daily(Clock("06:30").NeverBefore(Sunrise(0)).NeverAfter(Clock("08:00")), Clock("12:00")),
 		Daily(Sunset(0), Sunset(2*time.Hour).NeverAfter(Clock("22:00"))),
 	} {
 		if err := w.check(greenwich); err != nil {

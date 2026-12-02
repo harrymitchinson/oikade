@@ -192,7 +192,7 @@ Two decimals are about a kilometre, which moves sunset by seconds, so your home'
 
 - **A time that isn't one,** such as `Clock("25:00")`, a sun time with no location, or an offset over 6 hours, fails `oikade check`, naming the rule.
 - **A `Daily` takes two strings or two times,** so one with a sun edge writes its clock edge as `oikade.Clock("23:30")`.
-- **A `Daily` that crosses midnight on some days of the year and not others fails `oikade check`,** naming the first date it changes. It's worked out at the home's location, in the zone of the machine that checks it: the host's on a deploy, and the simulated home's in `oikadetest`. A `Daily` ends at the first end after its start, so one whose end comes at or before its start crosses midnight, and on such a day `Daily(Clock("06:30"), Sunrise(0))` would be open from 06:30 until the next day's sunrise. A window that always crosses, such as `Daily(Sunset(0), Sunrise(0))`, or never does, passes. One that should be empty on some days is two conditions, which must both hold: `Daily("06:30", "12:00"), Daily(Sunset(0), Sunrise(0))` is 06:30 until sunrise while it's still dark.
+- **A `Daily` that crosses midnight on some days of the year and not others fails `oikade check`,** naming the first date it changes. It's worked out at the home's location, in the zone of the machine that checks it: the host's on a deploy, and the simulated home's in `oikadetest`. A `Daily` ends at the first end after its start, so one whose start comes at or after its end crosses midnight, and on such a day `Daily(Clock("06:30"), Sunrise(0))` would be open from 06:30 until the next day's sunrise. A window that always crosses, such as `Daily(Sunset(0), Sunrise(0))`, or never does, passes. One that should be empty on some days is two conditions, which must both hold: `Daily("06:30", "12:00"), Daily(Sunset(0), Sunrise(0))` is 06:30 until sunrise while it's still dark.
 - **A day the sun doesn't rise or set,** as near the poles, that time doesn't fire, and a window with it as an edge stays shut.
 - **A time the clocks skip** when daylight saving starts fires when they go forward, and a time that happens twice when it ends fires the first time.
 
@@ -210,7 +210,7 @@ home.Decide(TerraceLights.On).
 - **The limit can be any time,** a sun time included: `Clock("06:30").NeverBefore(Sunrise(0))` is 06:30, but not while it's still dark. A time takes one `NeverBefore` and one `NeverAfter`, and they apply in the order they're written.
 - **A day a time doesn't happen,** it doesn't happen limited either, and a day its limit doesn't happen, it isn't limited.
 - **`oikade status` says the limit,** as in `sunset+2h0m0s, never after 22:00`.
-- **A limit that can never matter fails `oikade check`:** a clock time limited by a clock time, a sunset limited by a sunset, or a `NeverBefore` at or after its `NeverAfter` when both are clock times.
+- **A limit that plainly can't matter fails `oikade check`:** a clock time limited by a clock time, a sunset limited by a sunset, or clock times that leave no room, such as a `NeverBefore` at or after a `NeverAfter`, or `Clock("09:00").NeverBefore(Sunrise(0)).NeverAfter(Clock("08:00"))`, which is always 08:00.
 
 ## Arbitration
 
