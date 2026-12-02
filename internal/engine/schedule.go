@@ -30,6 +30,20 @@ type timeTrigger struct {
 	offset  time.Duration
 	// days is empty for every day.
 	days []time.Weekday
+	// limits keep the time on one side of others, in order.
+	limits []timeLimit
+}
+
+// timeLimit is a Limited's limit, worked out on the time's own day.
+type timeLimit struct {
+	by timeTrigger
+	// after takes the earlier of the time and by, and otherwise the later.
+	after bool
+}
+
+// usesSun reports whether the trigger depends on a sunrise or sunset, its limits' included.
+func (t timeTrigger) usesSun() bool {
+	return t.typ == TypeSun || slices.ContainsFunc(t.limits, func(l timeLimit) bool { return l.by.usesSun() })
 }
 
 var hhmm = regexp.MustCompile(`^([01][0-9]|2[0-3]):([0-5][0-9])$`)
@@ -111,21 +125,35 @@ func (c *sunCache) time(e sun.Event, y int, m time.Month, d int, loc *time.Locat
 // on returns when the trigger fires on the local calendar day y-m-d, if it does. A sun trigger
 // without a site never fires.
 func (t timeTrigger) on(y int, m time.Month, d int, loc *time.Location, suns *sunCache) (time.Time, bool) {
+	at, _, ok := t.onTyped(y, m, d, loc, suns)
+	return at, ok
+}
+
+// onTyped is on, with the trigger type of the time it fires at, which is a limit's when the limit
+// wins.
+func (t timeTrigger) onTyped(y int, m time.Month, d int, loc *time.Location, suns *sunCache) (time.Time, string, bool) {
 	var at time.Time
+	typ := t.typ
 	switch t.typ {
 	case TypeAt:
 		at = wallClock(y, m, d, t.minutes, loc)
 	case TypeSun:
 		ev, ok := suns.time(t.event, y, m, d, loc)
 		if !ok {
-			return time.Time{}, false
+			return time.Time{}, "", false
 		}
 		at = ev.Add(t.offset)
 	}
-	if len(t.days) > 0 && !slices.Contains(t.days, at.In(loc).Weekday()) {
-		return time.Time{}, false
+	for _, l := range t.limits {
+		by, byType, ok := l.by.onTyped(y, m, d, loc, suns)
+		if ok && (l.after && by.Before(at) || !l.after && by.After(at)) {
+			at, typ = by, byType
+		}
 	}
-	return at, true
+	if len(t.days) > 0 && !slices.Contains(t.days, at.In(loc).Weekday()) {
+		return time.Time{}, "", false
+	}
+	return at, typ, true
 }
 
 // after returns the trigger's first time after from. It reports false when none is due within a
@@ -177,8 +205,8 @@ func (c *Compiled) fires(from, to time.Time, loc *time.Location, suns *sunCache)
 	last := to.In(loc).AddDate(0, 0, 1)
 	for day := time.Date(first.Year(), first.Month(), first.Day(), 12, 0, 0, 0, loc); !day.After(last); day = day.AddDate(0, 0, 1) {
 		for _, t := range c.timers {
-			if at, ok := t.on(day.Year(), day.Month(), day.Day(), loc, suns); ok {
-				out = append(out, fire{At: at, Typ: t.typ})
+			if at, typ, ok := t.onTyped(day.Year(), day.Month(), day.Day(), loc, suns); ok {
+				out = append(out, fire{At: at, Typ: typ})
 			}
 		}
 	}

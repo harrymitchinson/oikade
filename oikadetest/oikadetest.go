@@ -98,7 +98,7 @@ func New(t testing.TB, home *oikade.Home, o Options) *Home {
 			DeviceTypes: devicetype.Of(typ, "", d.Capabilities),
 		})
 	}
-	compiled, err := simhome.FromHome(home)
+	compiled, err := simhome.FromHome(home, o.Start.Location())
 	if err != nil {
 		t.Fatalf("Your home has mistakes in it: %v", err)
 	}

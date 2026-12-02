@@ -93,6 +93,20 @@ func ReplayFile(o Options, path string) (Report, error) {
 	return Replay(o, head, events)
 }
 
+// ReplayZone is the host's time zone, from the event log at path, which ReplayFile runs the home in.
+func ReplayZone(path string) (*time.Location, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	var head ReplayHeader
+	if err := json.NewDecoder(bufio.NewReader(f)).Decode(&head); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+	return location(head.Log), nil
+}
+
 // Replay runs your code against what happened, on a fake clock, and compares its writes with the
 // ones the deployed version made. It's a Sim like any other, so a write goes nowhere but into a list:
 // there's no socket, no plugin and no device here to send one to.

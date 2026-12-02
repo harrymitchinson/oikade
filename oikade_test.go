@@ -17,6 +17,8 @@ import (
 	"oikade.dev/internal/hub"
 	"oikade.dev/internal/ident"
 	"oikade.dev/internal/logging"
+	"oikade.dev/internal/sun"
+	"oikade.dev/internal/testkit"
 	"oikade.dev/sdk/plugin"
 )
 
@@ -113,6 +115,59 @@ func TestCompileRejectsAnUnsoundHome(t *testing.T) {
 		},
 		"a bridge name that isn't UTF-8": {
 			deciding(Options{MatterName: "Caf\xe9"}, "a", when), "isn't valid UTF-8",
+		},
+		"a clock time limited by a clock time": {
+			decide(func(h *Home) { h.Flow("wake", nothing).At(Clock("06:30").NeverAfter(Clock("08:00"))) }),
+			"rule wake: 06:30, never after 08:00: a clock time limited by a clock time is always one of them",
+		},
+		"a sun time limited by the same sun event": {
+			homeWith(greenwich, func(h *Home) { h.Flow("dusk", nothing).At(Sunset(0).NeverAfter(Sunset(time.Hour))) }),
+			"sunset, never after sunset+1h0m0s: a time limited by the same sun event is always one of them",
+		},
+		"a NeverBefore that isn't before its NeverAfter": {
+			homeWith(greenwich, func(h *Home) {
+				h.Flow("dusk", nothing).At(Sunset(0).NeverBefore(Clock("21:00")).NeverAfter(Clock("21:00")))
+			}),
+			"sunset, never before 21:00, never after 21:00: its clock times leave it no room",
+		},
+		"two NeverAfters": {
+			homeWith(greenwich, func(h *Home) {
+				h.Flow("dusk", nothing).At(Sunset(0).NeverAfter(Clock("22:00")).NeverAfter(Clock("21:00")))
+			}),
+			"sunset, never after 22:00, never after 21:00 has two NeverAfters",
+		},
+		"clock times that leave no room": {
+			homeWith(greenwich, func(h *Home) {
+				h.Flow("wake", nothing).At(Clock("09:00").NeverBefore(Sunrise(0)).NeverAfter(Clock("08:00")))
+			}),
+			"09:00, never before sunrise, never after 08:00: its clock times leave it no room",
+		},
+		"a limit with a limit of its own": {
+			homeWith(greenwich, func(h *Home) {
+				h.Flow("wake", nothing).At(Clock("06:30").NeverBefore(Sunrise(0).NeverAfter(Clock("07:00"))))
+			}),
+			"a limit can't have a limit of its own",
+		},
+		"a sun limit with no site": {
+			decide(func(h *Home) { h.Flow("wake", nothing).At(Clock("06:30").NeverBefore(Sunrise(0))) }),
+			"rule wake: a sunrise or sunset needs the home's location",
+		},
+		"a limit on a LingerUntil": {
+			decide(func(h *Home) {
+				h.Signal("anyone-home", d).LingerUntil(Clock("00:00").NeverBefore(Clock("23:00")))
+			}),
+			"LingerUntil: 00:00, never before 23:00: a clock time limited by a clock time",
+		},
+		"a limit in a window": {
+			deciding(greenwich, "a", Daily(Sunset(0), Clock("23:00").NeverAfter(Clock("22:00")))),
+			"23:00, never after 22:00: a clock time limited by a clock time",
+		},
+		// The middle of the day, from six hours after sunrise to two before sunset, is less than nothing
+		// in midwinter, when the day is shorter than eight hours.
+		"a window that crosses midnight on some days": {
+			deciding(greenwich, "a", Daily(Sunrise(6*time.Hour), Sunset(-2*time.Hour))),
+			"Daily(sunrise+6h0m0s to sunset-2h0m0s) crosses midnight on some days of the year and not others " +
+				"(it stops crossing on 4 Jan)",
 		},
 		"an offset too far": {
 			homeWith(Options{Location: NewLocation(51.48, 0)}, func(h *Home) {
@@ -956,11 +1011,91 @@ func TestMetaHasTheRoomsSettingForItsKinds(t *testing.T) {
 }
 
 func TestABudgetTakesClockTimesOnly(t *testing.T) {
-	b := NewBudget(func(Snapshot) int { return 60 }).Prefer(Daily(Sunset(0), Clock("23:00")), 3)
-	home := budgetHome(pumpLimits, b)
-	home.options = Options{Location: NewLocation(51.48, -0.01)}
-	if _, _, err := home.compile(); err == nil || !strings.Contains(err.Error(), "clock times only") {
-		t.Fatalf("got %v, want a budget's windows to take clock times only", err)
+	for name, window := range map[string]Hours{
+		"a sunset":         Daily(Sunset(0), Clock("23:00")),
+		"a limited clock":  Daily(Clock("06:30").NeverBefore(Sunrise(0)), Clock("09:00")),
+		"a clock by clock": Daily(Clock("06:30"), Clock("09:00").NeverAfter(Clock("08:00"))),
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := budgetHome(pumpLimits, NewBudget(func(Snapshot) int { return 60 }).Prefer(window, 3))
+			home.options = greenwich
+			if _, _, err := home.compile(); err == nil || !strings.Contains(err.Error(), "clock times only") {
+				t.Fatalf("got %v, want a budget's windows to take clock times only", err)
+			}
+		})
+	}
+}
+
+// greenwich is a home's location, and its zone, which its windows are checked in.
+var greenwich = Options{Location: NewLocation(51.48, -0.01), zone: testkit.Location("Europe/London")}
+
+func TestATimeWithALimitSaysSo(t *testing.T) {
+	for want, limited := range map[string]Time{
+		"sunset+2h0m0s, never after 22:00": Sunset(2 * time.Hour).NeverAfter(Clock("22:00")),
+		"06:30, never before sunrise":      Clock("06:30").NeverBefore(Sunrise(0)),
+		"06:30, never before sunrise-10m0s, never after 08:00": Clock("06:30").
+			NeverBefore(Sunrise(-10 * time.Minute)).NeverAfter(Clock("08:00")),
+	} {
+		if got := limited.String(); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+// A window from sunset until two hours after, but never after 22:00, ends at 22:00 on a midsummer
+// evening, and at sunset+2h in midwinter.
+func TestADailyWithALimitedEnd(t *testing.T) {
+	evening := Daily(Sunset(0), Sunset(2*time.Hour).NeverAfter(Clock("22:00")))
+	london := testkit.Location("Europe/London")
+	site := greenwich.site()
+	set, _ := site.Time(sun.Sunset, 2026, time.December, 21, london)
+	for _, tc := range []struct {
+		at   time.Time
+		want bool
+	}{
+		{time.Date(2026, 6, 21, 21, 59, 0, 0, london), true},
+		{time.Date(2026, 6, 21, 22, 0, 0, 0, london), false},
+		{set.Add(2*time.Hour - time.Minute), true},
+		{set.Add(2 * time.Hour), false},
+	} {
+		in, err := toEngine(evening)(engine.Vars{"now": tc.at, "location": london, "site": site})
+		if err != nil || in != tc.want {
+			t.Errorf("at %s: %v, %v; want %v", tc.at, in, err, tc.want)
+		}
+	}
+	if err := evening.check(greenwich); err != nil {
+		t.Errorf("check: %v", err)
+	}
+}
+
+// The windows that cross midnight every day or never pass oikade check, limited or not.
+func TestAWindowThatAlwaysOrNeverCrossesMidnightPasses(t *testing.T) {
+	for _, w := range []Hours{
+		Daily(Sunset(0), Sunrise(0)),
+		Daily(Sunrise(0), Sunset(0)),
+		Daily("22:00", "06:00"),
+		Daily("06:30", "12:00"),
+		Daily(Clock("06:30").NeverBefore(Sunrise(0)), Clock("12:00")),
+		Daily(Clock("06:30").NeverBefore(Sunrise(0)).NeverAfter(Clock("08:00")), Clock("12:00")),
+		Daily(Sunset(0), Sunset(2*time.Hour).NeverAfter(Clock("22:00"))),
+	} {
+		if err := w.check(greenwich); err != nil {
+			t.Errorf("Daily(%s): %v", w, err)
+		}
+	}
+}
+
+// Whether a window crosses midnight on some days depends on the zone its clock times are in, and a
+// simulated home's windows are checked in its own.
+func TestAWindowIsCheckedInTheHomesZone(t *testing.T) {
+	// Greenwich's latest sunset is 20:21 UTC, which is 22:21 in Paris.
+	home := deciding(greenwich, "evening", Daily(Sunset(0), Clock("22:00")))
+	if _, err := home.simulated(time.UTC); err != nil {
+		t.Errorf("in UTC: %v", err)
+	}
+	_, err := home.simulated(testkit.Location("Europe/Paris"))
+	if err == nil || !strings.Contains(err.Error(), "(it starts crossing on ") {
+		t.Errorf("in Paris: got %v, want it to cross midnight on some days", err)
 	}
 }
 
@@ -1026,7 +1161,7 @@ func TestAnEmptyHomeIsValid(t *testing.T) {
 }
 
 func TestASimulatedHomeReportsAMistakeInIt(t *testing.T) {
-	_, err := decide(func(h *Home) { h.Flow("a", nothing) }).simulated()
+	_, err := decide(func(h *Home) { h.Flow("a", nothing) }).simulated(time.UTC)
 	if err == nil || !strings.Contains(err.Error(), "rule a") {
 		t.Fatalf("got %v", err)
 	}

@@ -152,7 +152,7 @@ func (c Change) checkSignal() []error {
 	return errs
 }
 
-// Timer is a time of day: At or SunTime.
+// Timer is a time of day: At, SunTime or Limited.
 type Timer interface {
 	timer() (timeTrigger, error)
 }
@@ -185,6 +185,28 @@ func (s SunTime) timer() (timeTrigger, error) {
 	}
 	t := timeTrigger{typ: TypeSun, event: s.Event, offset: s.Offset, days: slices.Clone(s.Days)}
 	return t, errors.Join(checkSunOffset(s.Offset), checkDays(s.Days))
+}
+
+// Limited is Time kept on one side of Limit, both worked out on the same local day, the day of
+// Time's sunrise or sunset: the earlier of the two with NeverAfter, and the later without. A day Time
+// doesn't happen, nor does Limited, and a day Limit doesn't happen, it limits nothing. Limit takes no
+// days, and Time's apply to the limited time.
+type Limited struct {
+	Time, Limit Timer
+	NeverAfter  bool
+}
+
+func (l Limited) timer() (timeTrigger, error) {
+	t, err := compileTimer(l.Time)
+	by, byErr := compileTimer(l.Limit)
+	if byErr == nil && len(by.days) > 0 {
+		byErr = errors.New("days belong on the time, not its limit")
+	}
+	if byErr != nil {
+		byErr = fmt.Errorf("limit: %w", byErr)
+	}
+	t.limits = append(slices.Clip(t.limits), timeLimit{by: by, after: l.NeverAfter})
+	return t, errors.Join(err, byErr)
 }
 
 // Action is what a flow applies: Set, Sets, Delay or Release.
@@ -538,6 +560,41 @@ func (w *Window) Contains(t time.Time, loc *time.Location, site *sun.Site) (bool
 	in, _ := c.at(t, loc, newSunCache(site))
 	return in, nil
 }
+
+// CrossingChange returns the first day of year, in loc and at site, on which the window starts or
+// stops crossing midnight, and whether it crosses from then. One whose start passes its end is open
+// until the next end, so its length jumps by about a day. It reports false when that never changes,
+// as for a window of clock times. Days that aren't among Days, or when either edge doesn't happen,
+// are left out.
+func (w *Window) CrossingChange(year int, loc *time.Location, site *sun.Site) (day time.Time, crosses, ok bool, err error) {
+	c, err := w.compile()
+	if err != nil || !c.start.usesSun() && !c.end.usesSun() {
+		return time.Time{}, false, false, err
+	}
+	suns := newSunCache(site)
+	first := true
+	var was time.Duration
+	for d := time.Date(year, time.January, 1, 12, 0, 0, 0, loc); d.Year() == year; d = d.AddDate(0, 0, 1) {
+		start, ok := c.start.on(d.Year(), d.Month(), d.Day(), loc, suns)
+		if !ok || len(c.days) > 0 && !slices.Contains(c.days, start.In(loc).Weekday()) {
+			continue
+		}
+		end, ok := c.endAfter(start, loc, suns)
+		if !ok {
+			continue
+		}
+		open := end.Sub(start)
+		if !first && (open-was > crossingJump || was-open > crossingJump) {
+			return time.Date(year, d.Month(), d.Day(), 0, 0, 0, 0, loc), open > was, true, nil
+		}
+		first, was = false, open
+	}
+	return time.Time{}, false, false, nil
+}
+
+// crossingJump is more than a window's length moves from one day to the next as the sun does, or as
+// the clocks change, and less than the day it moves when it starts or stops crossing midnight.
+const crossingJump = 12 * time.Hour
 
 func windowTime(t Timer) (timeTrigger, error) {
 	tt, err := compileTimer(t)

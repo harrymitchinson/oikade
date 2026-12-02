@@ -96,6 +96,80 @@ func TestSunFollowsTheDay(t *testing.T) {
 	}
 }
 
+func TestALimitedTimeIsTheEarlierOrLaterOnItsDay(t *testing.T) {
+	sunrise := SunTime{Event: sun.Sunrise}
+	sunTime := func(e sun.Event, month time.Month, day int, offset time.Duration) string {
+		at, _ := londonSite.Time(e, 2026, month, day, london)
+		return at.Add(offset).Truncate(time.Minute).In(london).Format("2006-01-02 15:04 MST")
+	}
+	for name, tc := range map[string]struct {
+		timer Timer
+		from  string
+		site  *sun.Site
+		want  []string
+	}{
+		// Midsummer's sunset+3h is after midnight, and 22:00 on its own day wins.
+		"never after, in summer": {
+			Limited{Time: sunsetTrigger(3 * time.Hour), Limit: atTrigger("22:00"), NeverAfter: true},
+			"2026-06-20 12:00 BST", londonSite, []string{"2026-06-20 22:00 BST", "2026-06-21 22:00 BST"},
+		},
+		"never after, in winter": {
+			Limited{Time: sunsetTrigger(3 * time.Hour), Limit: atTrigger("22:00"), NeverAfter: true},
+			"2026-12-20 12:00 GMT", londonSite,
+			[]string{sunTime(sun.Sunset, time.December, 20, 3*time.Hour), sunTime(sun.Sunset, time.December, 21, 3*time.Hour)},
+		},
+		"never before, in summer": {
+			Limited{Time: atTrigger("06:30"), Limit: sunrise}, "2026-06-20 12:00 BST", londonSite,
+			[]string{"2026-06-21 06:30 BST", "2026-06-22 06:30 BST"},
+		},
+		"never before, in winter": {
+			Limited{Time: atTrigger("06:30"), Limit: sunrise}, "2026-12-20 12:00 GMT", londonSite,
+			[]string{sunTime(sun.Sunrise, time.December, 21, 0), sunTime(sun.Sunrise, time.December, 22, 0)},
+		},
+		"a limit that doesn't happen limits nothing": {
+			Limited{Time: atTrigger("06:30"), Limit: sunrise}, "2026-12-20 12:00 GMT", nil,
+			[]string{"2026-12-21 06:30 GMT", "2026-12-22 06:30 GMT"},
+		},
+		"a time that doesn't happen doesn't happen limited": {
+			Limited{Time: sunsetTrigger(0), Limit: atTrigger("22:00"), NeverAfter: true}, "2026-12-20 12:00 GMT", nil, nil,
+		},
+		"the time's days are the limited time's": {
+			Limited{Time: atTrigger("06:30", time.Saturday), Limit: sunrise}, "2026-12-14 12:00 GMT", londonSite,
+			[]string{sunTime(sun.Sunrise, time.December, 19, 0)},
+		},
+		// The limit that comes last has the last word, on a day the two cross.
+		"limits apply in order": {
+			Limited{
+				Time:       Limited{Time: atTrigger("20:00"), Limit: sunsetTrigger(0)},
+				Limit:      atTrigger("21:00"),
+				NeverAfter: true,
+			},
+			"2026-06-20 12:00 BST", londonSite, []string{"2026-06-20 21:00 BST"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := follow(compiled(t, tc.timer), local(tc.from), len(tc.want)+1, tc.site)
+			for i := range got {
+				got[i] = got[i].Truncate(time.Minute)
+			}
+			if len(got) > len(tc.want) {
+				got = got[:len(tc.want)]
+			}
+			expectTimes(t, got, tc.want...)
+		})
+	}
+}
+
+// A clock time that a sunrise limits fires as a sun trigger on the days the sunrise wins.
+func TestALimitedTimeFiresAsTheTimeThatWins(t *testing.T) {
+	c := compiled(t, Limited{Time: atTrigger("06:30"), Limit: SunTime{Event: sun.Sunrise}})
+	for from, want := range map[string]string{"2026-06-20 12:00 BST": TypeAt, "2026-12-20 12:00 GMT": TypeSun} {
+		if f, ok := c.nextFire(local(from), london, newSunCache(londonSite)); !ok || f.Typ != want {
+			t.Errorf("after %s: %+v, %v; want a %s fire", from, f, ok, want)
+		}
+	}
+}
+
 func TestCompileTimeTriggers(t *testing.T) {
 	for name, tc := range map[string]struct {
 		trigger Timer
@@ -106,6 +180,13 @@ func TestCompileTimeTriggers(t *testing.T) {
 		"bad day":       {atTrigger("07:00", 7), "unknown day"},
 		"long offset":   {sunsetTrigger(7 * time.Hour), "between -6h and 6h"},
 		"unknown event": {SunTime{Event: 9}, "unknown event"},
+		"a limit that isn't a time": {
+			Limited{Time: atTrigger("06:30"), Limit: atTrigger("7:00")}, `limit: time "7:00" is not HH:MM`,
+		},
+		"a limit with days": {
+			Limited{Time: atTrigger("06:30"), Limit: atTrigger("07:00", time.Monday)}, "days belong on the time",
+		},
+		"no time to limit": {Limited{Limit: atTrigger("07:00")}, "no time"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := NewFlow(goKey("timed"), Flow{Timers: []Timer{tc.trigger}, Body: noop})

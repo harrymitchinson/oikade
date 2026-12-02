@@ -2,7 +2,10 @@ package simhome_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -45,7 +48,7 @@ func fanAbove(threshold float64) *oikade.Home {
 
 func options(t *testing.T, home *oikade.Home) simhome.Options {
 	t.Helper()
-	simulated, err := simhome.FromHome(home)
+	simulated, err := simhome.FromHome(home, time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +117,28 @@ var damp = []reading{
 
 func head(now time.Time) simhome.ReplayHeader {
 	return simhome.ReplayHeader{Log: api.EventLog{Now: now, Zone: "UTC"}, Since: monday}
+}
+
+// A replay runs the home in the host's zone, which a log names, or gives as an offset from an older
+// host.
+func TestReplayZoneIsTheHosts(t *testing.T) {
+	for want, log := range map[string]api.EventLog{
+		"Europe/Paris": {Zone: "Europe/Paris"},
+		"host":         {Offset: 3600},
+	} {
+		raw, err := json.Marshal(simhome.ReplayHeader{Log: log})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "events.jsonl")
+		if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		zone, err := simhome.ReplayZone(path)
+		if err != nil || zone.String() != want {
+			t.Errorf("got %v, %v; want %s", zone, err, want)
+		}
+	}
 }
 
 func TestUnchangedCodeShowsNoDifferences(t *testing.T) {
