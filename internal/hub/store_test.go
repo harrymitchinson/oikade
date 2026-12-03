@@ -181,6 +181,22 @@ func TestAMoveKeepsLiveStateAndLogsTheDevicesRef(t *testing.T) {
 	}
 }
 
+// A change is logged at Debug, so a host at its default level leaves it to the event log.
+func TestAChangeIsLoggedAtDebug(t *testing.T) {
+	log := testkit.Logs(t)
+	s := NewStore(log.Logger)
+	instance := driver.InstanceKey{Driver: driver.Plugin, Name: "ewelink-lan"}
+	pump := ident.ID{Name: "ewelink-lan/1002a9b9e2"}
+	s.SetDevices(instance, map[ident.ID]Meta{pump: {Instance: instance}})
+	s.Changed(driver.Update{Device: pump, Capability: "temperature", Value: 8.9})
+	if n := log.Count(`msg="Changed capability"`, "capability=temperature"); n != 1 {
+		t.Fatalf("logged it %d times", n)
+	}
+	if !log.Has("level=DEBUG", `msg="Changed capability"`) {
+		t.Errorf("not at Debug:\n%s", strings.Join(log.Lines(), "\n"))
+	}
+}
+
 // A device going offline, and coming back, is logged once each, and a first report online isn't.
 // Went hears the same, for the event log.
 func TestStoreLogsADeviceGoingOffline(t *testing.T) {

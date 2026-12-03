@@ -81,6 +81,7 @@ docker exec oikade oikade-host add client/laptop
 | `--stop-timeout DURATION` | `10s` | How long [stopping](#stopping) may take. Keep it under systemd's `TimeoutStopSec` |
 | `--event-log-age DURATION` | `336h` | How long the [event log](working-with-a-home.md#how-far-back) keeps events |
 | `--event-log-mib MIB` | `64` | The most the event log holds, in MiB |
+| `--log-level LEVEL` | `info` | The least a line of the host's own [log](metrics.md#logs) must be: `debug`, `info`, `warn` or `error`. Every capability change but `link-quality`'s is at `debug` |
 | `--home BINARY` | none | Your home's binary, until one is deployed |
 | `--broker URL`, `--outside-plugins LIST`, `--broker-password-secret NAME` | none | For [outside plugins](plugin-contract.md#an-outside-process), which speak the contract over a broker of yours |
 | `--simulate FILE` | none | A JSON file of simulated devices, for testing |

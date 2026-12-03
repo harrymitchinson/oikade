@@ -228,8 +228,9 @@ func (r *rig) launchWithout(args ...string) {
 	t.Helper()
 	r.exit = make(chan error, 1)
 	r.probe = false
-	base := make([]string, 0, 5+len(args))
-	base = append(base, "--data-dir", r.dir, "--metrics-addr=127.0.0.1:0", "--matter-port=0", settle)
+	base := make([]string, 0, 6+len(args))
+	// At debug for the Changed capability lines, which say a change has reached the host.
+	base = append(base, "--data-dir", r.dir, "--metrics-addr=127.0.0.1:0", "--matter-port=0", "--log-level=debug", settle)
 	cmd := exec.Command(hostBin, append(base, args...)...)
 	cmd.Env = append(os.Environ(), r.env...)
 	r.cmd = cmd

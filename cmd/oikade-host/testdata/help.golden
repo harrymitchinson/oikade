@@ -28,6 +28,10 @@ Flags:
   --heartbeat-timeout DURATION   How long your process may go without answering.
                                  (default 10s)
   --home BINARY                  Your home's binary, until one is deployed.
+  --log-level LEVEL              The least a line of the host's own log must be:
+                                 debug, info, warn or error. Every capability
+                                 change but link-quality's is at debug. (default
+                                 info)
   --matter-interfaces LIST       Comma-separated interfaces to advertise Matter
                                  on. Empty means every multicast interface.
   --matter-port PORT             The Matter bridge's UDP port. 0 turns Matter
