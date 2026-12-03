@@ -79,7 +79,7 @@ A ref, and `--json`, leave them out.
 
 | Ref | Shows |
 |---|---|
-| `hardware/toshiba/5f1c0c2e` | The device in full: [why each value is what it is](#why-a-value-is-what-it-is), and its last 10 events, with [a reading's runs folded](#history) as `oikade history` does. An offline device says when it went offline |
+| `hardware/toshiba/5f1c0c2e` | The device in full: [why each value is what it is](#why-a-value-is-what-it-is), and its last 10 events. An offline device says when it went offline |
 | `hardware/toshiba/5f1c0c2e/on` | Only that capability |
 | `room/utility` | The room's devices, a line each, by the name its `oikade.Room` gives it |
 | `case/toshiba/5f1c0c2e/on/too-warm`, `flow/morning` | The rule's line, and for a case the capability it decides |
@@ -186,7 +186,7 @@ Each event is a line: its time, the ref of what it's about, what happened, and w
 - **A change with no write before it** was made at the device, by its switch or its maker's app.
 - **A refusal** names what holds the capability: `refused a Matter write of true  case/zigbee/0x00124b0000000004/on/hall-too-humid holds it at Safety`.
 - **A deploy, and your automations connecting or going down,** show whatever you ask for, dimmed, because they're often the reason.
-- **A reading that changes often is one line,** such as a temperature sitting between two values: `20:23:59–20:25:14  hardware/ewelink-lan/1002a9b9e2/temperature  8.9–9°C, 6 changes  was 8.9°C, last 8.9°C`. A run of changes to one number goes on while each comes within 10 minutes of the one before, on the same day. A write to that capability ends it, as does its device going offline or coming back. On/off, text and the like never fold, and `--json` and [`oikade tail`](#following-it-live) show every change.
+- **A reading that changes often is one line,** such as a temperature sitting between two values: `20:23:59–20:25:14  hardware/ewelink-lan/1002a9b9e2/temperature  8.9–9°C, 6 changes  was 8.9°C, last 8.9°C`. A run of changes to one number goes on while each comes within 10 minutes of the one before, on the same day. Its device going offline or coming back ends it, and so does any write, rule run or signal change, so the value a rule saw shows before what it did. On/off, text and the like never fold, and `--json` and [`oikade tail`](#following-it-live) show every change.
 
 A history with nothing in it says so, and whether the host has such a thing on record.
 
