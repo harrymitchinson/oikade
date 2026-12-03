@@ -36,14 +36,13 @@ func main() {
 	os.Exit(code)
 }
 
-// logLevel is --log-level.
 type logLevel struct{ slog.Level }
 
 func (l *logLevel) String() string { return strings.ToLower(l.Level.String()) }
 
 func (l *logLevel) Set(s string) error {
 	for _, lv := range []slog.Level{slog.LevelDebug, slog.LevelInfo, slog.LevelWarn, slog.LevelError} {
-		if s == strings.ToLower(lv.String()) {
+		if strings.EqualFold(s, lv.String()) {
 			l.Level = lv
 			return nil
 		}
@@ -84,7 +83,7 @@ func runHost(ctx context.Context, args []string) error {
 		"How long stopping may take before the rest is cut off. Keep it under systemd's TimeoutStopSec.")
 	level := logLevel{slog.LevelInfo}
 	fs.Var(&level, "log-level", "The least a line of the host's own log must be: debug, info, warn or error. "+
-		"Every capability change is at debug.")
+		"Every capability change but link-quality's is at debug.")
 	for name, why := range removed {
 		fs.Func(name, "Gone: "+why+".", func(string) error { return fmt.Errorf("--%s is gone: %s", name, why) })
 	}

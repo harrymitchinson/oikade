@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,6 +68,25 @@ func TestHostHelpAndUsage(t *testing.T) {
 			t.Errorf("oikade-host %s exits %d, want %d", strings.Join(tc.args, " "), code, tc.code)
 		}
 		testkit.Golden(t, tc.golden, fmt.Appendf(nil, "exit %d\n--- stdout\n%s--- stderr\n%s", code, stdout, stderr))
+	}
+}
+
+// --log-level takes a level in any case, and only the four.
+func TestLogLevelTakesTheFourLevels(t *testing.T) {
+	for in, want := range map[string]slog.Level{
+		"debug": slog.LevelDebug, "DEBUG": slog.LevelDebug, "Info": slog.LevelInfo,
+		"warn": slog.LevelWarn, "error": slog.LevelError,
+	} {
+		var l logLevel
+		if err := l.Set(in); err != nil || l.Level != want {
+			t.Errorf("--log-level %s: %v, %v", in, l.Level, err)
+		}
+	}
+	for _, in := range []string{"warning", "info+2", ""} {
+		var l logLevel
+		if err := l.Set(in); err == nil {
+			t.Errorf("--log-level %q: took it as %v", in, l.Level)
+		}
 	}
 }
 
