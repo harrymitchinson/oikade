@@ -211,6 +211,25 @@ func TestStatusJSONKeepsItsShape(t *testing.T) {
 	}
 }
 
+// A device's view folds a run of changes to a reading into one line, as oikade history does.
+func TestADevicesViewFoldsAReadingsRuns(t *testing.T) {
+	now := time.Now()
+	st := *aHealthyHome()
+	events := make([]api.Event, 0, 6)
+	for i := range 6 {
+		events = append(events, api.Event{
+			Type: api.EventChange, Ref: "hardware/opentherm/b1/temperature", Capability: "temperature",
+			Value: 8.9 + float64(i%2)/10, Time: now.Add(time.Duration(i-10) * time.Second),
+		})
+	}
+	dir, _ := aHost(t, api.EventLog{}, events, st)
+	out, errs, code := runOikade(t, cli.Plain, "status", "hardware/opentherm/b1", "--data-dir", dir)
+	if code != 0 || strings.Count(out, "hardware/opentherm/b1/temperature  ") != 1 ||
+		!strings.Contains(out, "hardware/opentherm/b1/temperature  8.9–9°C, 6 changes  last 9°C") {
+		t.Errorf("status hardware/opentherm/b1 exits %d:\n%s%s", code, out, errs)
+	}
+}
+
 // A device's view says since when it's offline, and ends with its last events, at most ten, without
 // the home's own.
 func TestADevicesViewEndsWithItsLastEvents(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -141,7 +142,7 @@ func (h history) print(ctx context.Context, stdout, stderr *cli.Printer) error {
 		said.Do(func() {})
 	}
 
-	lines := &chronicle{p: stdout, now: h.now, narrowed: len(h.refs) > 0, hold: true}
+	lines := &chronicle{p: stdout, now: h.now, narrowed: len(h.refs) > 0, hold: true, fold: true}
 	if h.asJSON {
 		lines.json = json.NewEncoder(stdout)
 	}
@@ -154,6 +155,9 @@ func (h history) print(ctx context.Context, stdout, stderr *cli.Printer) error {
 		return lines.add(e)
 	})
 	quiet()
+	if flushed := lines.flush(); err == nil {
+		err = flushed
+	}
 	if err != nil {
 		return err
 	}
@@ -281,7 +285,20 @@ type chronicle struct {
 	// have printed. A tail of what's happening now starts under today's, unsaid.
 	day   string
 	about int
+	// fold holds the lines back until flush, which prints a run of changes to one reading as one.
+	fold    bool
+	pending []queued
 }
+
+// queued is an event a chronicle prints, and whether it's the home's own.
+type queued struct {
+	e   api.Event
+	own bool
+}
+
+// foldGap is how long a reading may go without a change and still fold into one line with the
+// changes before it.
+const foldGap = 10 * time.Minute
 
 // homes says an event is the home's own, which comes whatever was asked for.
 func homes(e api.Event) bool { return e.Type == api.EventProcess || e.Type == api.EventDeploy }
@@ -305,21 +322,111 @@ func (c *chronicle) add(e api.Event) error {
 }
 
 func (c *chronicle) line(e api.Event, own bool) error {
-	if c.json != nil {
+	switch {
+	case c.json != nil:
 		return c.json.Encode(e)
-	}
-	if day := cli.Day(e.Time, c.now); day != c.day {
-		if _, err := fmt.Fprintln(c.p, c.p.Bold(day)); err != nil {
-			return err
-		}
-		c.day = day
+	case c.fold:
+		c.pending = append(c.pending, queued{e, own})
+		return nil
 	}
 	line := eventLine(c.p, e)
 	if own {
 		line = c.p.Dim(eventLine(cli.Plain(io.Discard, 0), e))
 	}
+	return c.print(e.Time, line)
+}
+
+// print prints a line, under its day's heading if the last line wasn't.
+func (c *chronicle) print(at time.Time, line string) error {
+	if day := cli.Day(at, c.now); day != c.day {
+		if _, err := fmt.Fprintln(c.p, c.p.Bold(day)); err != nil {
+			return err
+		}
+		c.day = day
+	}
 	_, err := fmt.Fprintln(c.p, line)
 	return err
+}
+
+// flush prints the lines fold held back, each run of changes to one reading as one line at its
+// first change.
+func (c *chronicle) flush() error {
+	pending := c.pending
+	c.pending = nil
+	for _, r := range runs(pending, c.now) {
+		if r.n > 1 {
+			if err := c.print(r.first.Time, runLine(c.p, r)); err != nil {
+				return err
+			}
+			continue
+		}
+		line := eventLine(c.p, r.first)
+		if r.own {
+			line = c.p.Dim(eventLine(cli.Plain(io.Discard, 0), r.first))
+		}
+		if err := c.print(r.first.Time, line); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// run is the events a line stands for: one, or a run of changes to one reading, a number.
+type run struct {
+	first, last api.Event
+	own         bool
+	// device is the ref of the reading's device, and low and high the least and most it read.
+	device    string
+	low, high float64
+	n         int
+}
+
+// runs gathers each run of changes to one reading into one, at its first change. A run goes on while
+// each change comes within foldGap of the one before, on the same day. Anything else of that
+// capability, such as a write, ends it, as does its device going offline, coming back or being
+// forgotten.
+func runs(events []queued, now time.Time) []*run {
+	out := make([]*run, 0, len(events))
+	open := map[string]*run{}
+	for _, s := range events {
+		e := s.e
+		if v, ok := e.Value.(float64); ok && e.Type == api.EventChange {
+			r := open[e.Ref]
+			if r != nil && e.Time.Sub(r.last.Time) <= foldGap && cli.Day(e.Time, now) == cli.Day(r.first.Time, now) {
+				r.last, r.n = e, r.n+1
+				r.low, r.high = min(r.low, v), max(r.high, v)
+				continue
+			}
+			r = &run{first: e, last: e, device: strings.TrimSuffix(e.Ref, "/"+e.Capability), low: v, high: v, n: 1}
+			open[e.Ref] = r
+			out = append(out, r)
+			continue
+		}
+		delete(open, e.Ref)
+		if e.Type == api.EventAvailability || e.Type == api.EventForget {
+			maps.DeleteFunc(open, func(_ string, r *run) bool { return r.device == e.Ref })
+		}
+		out = append(out, &run{first: e, last: e, own: s.own, n: 1})
+	}
+	return out
+}
+
+// runLine is a run of changes as one line: when it went from and to, the reading's ref, the least
+// and most it read and how many changes, and what it was before and last, dimmed.
+func runLine(p *cli.Printer, r *run) string {
+	name := r.first.Capability
+	read := valueText(name, r.high)
+	if r.low != r.high {
+		read = strconv.FormatFloat(r.low, 'f', -1, 64) + "–" + read
+	}
+	cause := "last " + valueText(name, r.last.Value)
+	if r.first.Previous != nil {
+		cause = "was " + valueText(name, r.first.Previous) + ", " + cause
+	}
+	return strings.Join([]string{
+		r.first.Time.Local().Format("15:04:05") + "–" + r.last.Time.Local().Format("15:04:05"),
+		r.first.Ref, fmt.Sprintf("%s, %d changes", read, r.n), p.Dim(cause),
+	}, "  ")
 }
 
 // following is what oikade tail says once the host is listening, so a quiet house doesn't look hung.

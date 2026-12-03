@@ -504,10 +504,11 @@ func printLastEvents(out, stderr *cli.Printer, ref string, events func(string) (
 		out.Println(out.Dim("No events of " + ref + " in the host's event log."))
 		return
 	}
-	lines := &chronicle{p: out, now: now}
+	lines := &chronicle{p: out, now: now, fold: true}
 	for _, e := range got {
 		_ = lines.add(e)
 	}
+	_ = lines.flush()
 }
 
 // printRule prints a rule's line, as status does, and for a case, the capability it decides, with
