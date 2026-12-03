@@ -36,6 +36,21 @@ func main() {
 	os.Exit(code)
 }
 
+// logLevel is --log-level.
+type logLevel struct{ slog.Level }
+
+func (l *logLevel) String() string { return strings.ToLower(l.Level.String()) }
+
+func (l *logLevel) Set(s string) error {
+	for _, lv := range []slog.Level{slog.LevelDebug, slog.LevelInfo, slog.LevelWarn, slog.LevelError} {
+		if s == strings.ToLower(lv.String()) {
+			l.Level = lv
+			return nil
+		}
+	}
+	return fmt.Errorf("--log-level is debug, info, warn or error, not %q", s)
+}
+
 func runHost(ctx context.Context, args []string) error {
 	fs := newFlags(hostCommand)
 	dataDir := fs.String("data-dir", cli.DefaultDataDir, "Directory with all the host's state.")
@@ -67,6 +82,9 @@ func runHost(ctx context.Context, args []string) error {
 		"How long a plugin's Set may run before the plugin counts as hung.")
 	stopTimeout := fs.Duration("stop-timeout", host.DefaultStopTimeout,
 		"How long stopping may take before the rest is cut off. Keep it under systemd's TimeoutStopSec.")
+	level := logLevel{slog.LevelInfo}
+	fs.Var(&level, "log-level", "The least a line of the host's own log must be: debug, info, warn or error. "+
+		"Every capability change is at debug.")
 	for name, why := range removed {
 		fs.Func(name, "Gone: "+why+".", func(string) error { return fmt.Errorf("--%s is gone: %s", name, why) })
 	}
@@ -83,7 +101,7 @@ func runHost(ctx context.Context, args []string) error {
 		return cli.UsageErrorf("--broker and --broker-password-secret are only for --outside-plugins: " +
 			"a plugin your home imports takes its broker in its Config, such as zigbee2mqtt.Config's Broker and Password")
 	}
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level.Level}))
 	if *brokerPassword != "" {
 		dir := filepath.Join(*dataDir, host.SecretsDir)
 		// The host makes the directory as it starts anyway, so that only the file is left to you.

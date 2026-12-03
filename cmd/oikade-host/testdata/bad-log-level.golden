@@ -1,0 +1,7 @@
+exit 2
+--- stdout
+--- stderr
+Error: --log-level is debug, info, warn or error, not "loud"
+Usage:
+  oikade-host [FLAGS]
+Hint: oikade-host --help says more

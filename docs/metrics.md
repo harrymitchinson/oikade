@@ -65,7 +65,7 @@ Some lines worth searching for:
 
 | Message | |
 |---|---|
-| `Changed capability` | Every capability change but `link-quality`'s, with the device, the capability, the value and the one before |
+| `Changed capability` | Every capability change but `link-quality`'s, with the device, the capability, the value and the one before. It's at Debug, so only a host started with `--log-level debug` writes it: [`oikade tail`](working-with-a-home.md#following-it-live) follows changes from the event log instead |
 | `Device went offline`, `Device came back online` | A device's plugin said so |
 | `Serving API over TLS` | The [network API](running-a-home.md#the-network-api) is up, with its `pin` |
 | `Could not evaluate hold; keeping its state until it can` | A case reads a value nobody has reported. See [A value nobody has reported](automations.md#a-value-nobody-has-reported) |

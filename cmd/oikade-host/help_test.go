@@ -57,6 +57,7 @@ func TestHostHelpAndUsage(t *testing.T) {
 		{"unknown-command-deploy", []string{"deploy"}, cli.ExitUsage},
 		{"unknown-flag", []string{"install", "--bogus"}, cli.ExitUsage},
 		{"bad-flag-value", []string{"--settle", "soon"}, cli.ExitUsage},
+		{"bad-log-level", []string{"--log-level", "loud"}, cli.ExitUsage},
 		{"usage-error", []string{"add", "device/porch-light"}, cli.ExitUsage},
 		{"client-add", []string{"client", "add", "laptop"}, cli.ExitUsage},
 		{"secrets-dir", []string{"--secrets-dir", "/etc/oikade/secrets"}, cli.ExitUsage},

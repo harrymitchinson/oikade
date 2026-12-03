@@ -331,9 +331,10 @@ func (s *Store) Changed(changes ...driver.Update) {
 		return
 	}
 	for i, u := range known {
-		// Link quality changes on almost every message; logging it would drown the rest.
+		// Link quality changes on almost every message, so it isn't logged at all. The rest are at
+		// Debug because the event log keeps each one.
 		if u.Capability != capability.LinkQuality {
-			s.Log.Info("Changed capability", "device", names[i],
+			s.Log.Debug("Changed capability", "device", names[i],
 				"capability", u.Capability, "value", u.Value, "previous", u.Previous)
 		}
 	}
