@@ -215,6 +215,86 @@ func aNight() []api.Event {
 	}
 }
 
+// aNoisyEvening is a pool's water temperature sitting between 8.9 and 9°C, among other events: runs
+// of its changes folded, and ended by a gap, a write, a rule's write to another device, its device
+// going offline and midnight.
+func aNoisyEvening() []api.Event {
+	at := func(day, h, m, s int) time.Time { return time.Date(2026, 11, day, h, m, s, 0, time.Local) }
+	const pump, lamp, sensor = "ewelink-lan/1002a9b9e2", "hue/0x2", "hue/0x5"
+	changed := func(t time.Time, device, name string, value, previous any) api.Event {
+		return api.Event{Time: t, Type: api.EventChange, Device: device, Ref: "hardware/" + device + "/" + name,
+			Capability: name, Value: value, Previous: previous}
+	}
+	wrote := func(t time.Time, device, name string, value any, by string) api.Event {
+		return api.Event{Time: t, Type: api.EventWrite, Device: device, Ref: "hardware/" + device + "/" + name,
+			Capability: name, Value: value, By: by}
+	}
+	water := func(t time.Time, value, previous float64) api.Event {
+		return changed(t, pump, "temperature", value, previous)
+	}
+	went := func(t time.Time, message string) api.Event {
+		return api.Event{Time: t, Type: api.EventAvailability, Device: pump, Ref: "hardware/" + pump, Message: message}
+	}
+	return []api.Event{
+		water(at(18, 20, 23, 59), 9, 8.9),
+		water(at(18, 20, 24, 4), 8.9, 9),
+		water(at(18, 20, 24, 9), 9, 8.9),
+		changed(at(18, 20, 24, 10), sensor, "temperature", 21.06, 21.1),
+		water(at(18, 20, 24, 14), 8.9, 9),
+		changed(at(18, 20, 24, 25), sensor, "occupied", true, false),
+		water(at(18, 20, 24, 39), 9, 8.9),
+		changed(at(18, 20, 24, 50), sensor, "occupied", false, true),
+		water(at(18, 20, 25, 14), 8.9, 9),
+		// Over foldGap since the last.
+		water(at(18, 20, 40, 0), 9, 8.9),
+		water(at(18, 20, 41, 0), 8.9, 9),
+		changed(at(18, 21, 0, 0), lamp, "brightness", 40.0, 100.0),
+		changed(at(18, 21, 0, 30), lamp, "brightness", 45.0, 40.0),
+		wrote(at(18, 21, 1, 0), lamp, "brightness", 60.0, "flow/evening"),
+		changed(at(18, 21, 1, 1), lamp, "brightness", 60.0, 45.0),
+		water(at(18, 22, 0, 0), 9, 8.9),
+		water(at(18, 22, 1, 0), 8.9, 9),
+		wrote(at(18, 22, 1, 30), lamp, "on", true, "case/hue/0x2/on/evening"),
+		changed(at(18, 22, 1, 31), lamp, "on", true, false),
+		water(at(18, 22, 2, 0), 9, 8.9),
+		water(at(18, 22, 3, 0), 8.9, 9),
+		water(at(18, 23, 50, 0), 9, 8.9),
+		water(at(18, 23, 51, 0), 8.9, 9),
+		went(at(18, 23, 52, 0), api.AvailabilityOffline),
+		went(at(18, 23, 53, 0), api.AvailabilityOnline),
+		water(at(18, 23, 54, 0), 9, 8.9),
+		water(at(18, 23, 58, 0), 8.9, 9),
+		water(at(19, 0, 2, 0), 9, 8.9),
+		water(at(19, 0, 3, 0), 8.9, 9),
+	}
+}
+
+// oikade history prints each line once nothing more can fold into it, not when the log ends, so a
+// long history starts at once.
+func TestHistoryPrintsALineOnceItsRunEnds(t *testing.T) {
+	var out bytes.Buffer
+	lines := &chronicle{p: cli.Plain(&out, 80), now: thursday, fold: true}
+	events := aNoisyEvening()
+	for _, e := range events[:11] {
+		if err := lines.add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The first run ended at the gap before 20:40, and the second may yet go on.
+	want := "Wed 18 Nov, yesterday\n" +
+		"20:23:59–20:25:14  hardware/ewelink-lan/1002a9b9e2/temperature  8.9–9°C, 6 changes  was 8.9°C, last 8.9°C\n" +
+		"20:24:10  hardware/hue/0x5/temperature  21.06°C  was 21.1°C\n" +
+		"20:24:25  hardware/hue/0x5/occupied  true  was false\n" +
+		"20:24:50  hardware/hue/0x5/occupied  false  was true\n"
+	if out.String() != want {
+		t.Errorf("printed:\n%s\nwant:\n%s", out.String(), want)
+	}
+	last := "20:40:00–20:41:00  hardware/ewelink-lan/1002a9b9e2/temperature  8.9–9°C, 2 changes  was 8.9°C, last 8.9°C\n"
+	if err := lines.flush(); err != nil || out.String() != want+last {
+		t.Errorf("after flush, %v:\n%s", err, out.String())
+	}
+}
+
 // oikade history prints a line an event under a heading for each day, with the home's own dimmed
 // when it's of some refs, says where the log starts if that's after --since, and, with nothing to
 // show, says so and what would fill it.
@@ -237,6 +317,7 @@ func TestHistoryLooksTheSame(t *testing.T) {
 	}{
 		{"device", history{refs: porch, filter: api.EventFilter{Since: since}}, started, aNight()},
 		{"everything", history{filter: api.EventFilter{Since: since}}, started, aNight()},
+		{"folds", history{filter: api.EventFilter{Since: since}}, started, aNoisyEvening()},
 		{"log-starts-later", history{refs: porch, filter: api.EventFilter{Since: longAgo}}, started, aNight()},
 		// Only the home's own events came, so there's nothing of the device to show.
 		{"empty-typo", history{refs: typo, filter: api.EventFilter{Since: since}}, started, aNight()[:2]},
@@ -282,6 +363,12 @@ func TestHistoryAsJSONIsALineAnEvent(t *testing.T) {
 			t.Errorf("line %d is %s, %v, want event %+v", i, line, err, want)
 		}
 	}
+	// Nothing folds.
+	dir, _ = aHost(t, api.EventLog{}, aNoisyEvening(), api.Status{})
+	out, _, _ = runOikade(t, cli.Plain, "history", "--json", "--data-dir", dir)
+	if n := strings.Count(out, "\n"); n != len(aNoisyEvening()) {
+		t.Errorf("%d lines of JSON for %d events", n, len(aNoisyEvening()))
+	}
 	from := time.Date(2026, 11, 18, 16, 0, 0, 0, time.Local)
 	want := api.EventFilter{
 		Since: from, Until: from.Add(20 * time.Hour), Refs: []string{"hardware/hue/0x2", "flow/morning"},
@@ -319,6 +406,21 @@ func TestTailSaysARefNamesNothing(t *testing.T) {
 	_, errs, _ = runOikade(t, cli.Plain, "tail", "hardware/hue/0x2", "--data-dir", dir)
 	if !strings.HasPrefix(errs, "Following hardware/hue/0x2 on this machine's host\nError: ") {
 		t.Errorf("stderr of a tail of a device on record:\n%s", errs)
+	}
+}
+
+// oikade tail prints every change as it comes, folding none.
+func TestTailFoldsNothing(t *testing.T) {
+	var out bytes.Buffer
+	lines := &chronicle{p: cli.Plain(&out, 80), now: thursday}
+	for _, e := range aNoisyEvening() {
+		if err := lines.add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A heading for each of the two days.
+	if n := strings.Count(out.String(), "\n"); n != len(aNoisyEvening())+2 {
+		t.Errorf("%d lines for %d events:\n%s", n, len(aNoisyEvening()), out.String())
 	}
 }
 

@@ -141,7 +141,7 @@ func (h history) print(ctx context.Context, stdout, stderr *cli.Printer) error {
 		said.Do(func() {})
 	}
 
-	lines := &chronicle{p: stdout, now: h.now, narrowed: len(h.refs) > 0, hold: true}
+	lines := &chronicle{p: stdout, now: h.now, narrowed: len(h.refs) > 0, hold: true, fold: true}
 	if h.asJSON {
 		lines.json = json.NewEncoder(stdout)
 	}
@@ -154,6 +154,9 @@ func (h history) print(ctx context.Context, stdout, stderr *cli.Printer) error {
 		return lines.add(e)
 	})
 	quiet()
+	if flushed := lines.flush(); err == nil {
+		err = flushed
+	}
 	if err != nil {
 		return err
 	}
@@ -281,7 +284,17 @@ type chronicle struct {
 	// have printed. A tail of what's happening now starts under today's, unsaid.
 	day   string
 	about int
+	// fold holds lines back while a change could join them, to print a run of changes to one
+	// reading as one line. rows are the lines held, oldest first, and open the runs among them a
+	// change could still join, by their reading's ref.
+	fold bool
+	rows []*run
+	open map[string]*run
 }
+
+// foldGap is how long a reading may go without a change and still fold into one line with the
+// changes before it.
+const foldGap = 10 * time.Minute
 
 // homes says an event is the home's own, which comes whatever was asked for.
 func homes(e api.Event) bool { return e.Type == api.EventProcess || e.Type == api.EventDeploy }
@@ -305,21 +318,136 @@ func (c *chronicle) add(e api.Event) error {
 }
 
 func (c *chronicle) line(e api.Event, own bool) error {
-	if c.json != nil {
+	switch {
+	case c.json != nil:
 		return c.json.Encode(e)
+	case c.fold:
+		c.gather(e, own)
+		return c.printClosed()
 	}
-	if day := cli.Day(e.Time, c.now); day != c.day {
+	return c.printRun(&run{first: e, last: e, own: own, n: 1})
+}
+
+// gather adds an event to the rows: a change to a number joins its reading's open run, or starts
+// one. A run goes on while each change comes within foldGap of the one before, on the same day.
+// Anything else of that capability ends it, as does its device going offline, coming back or being
+// forgotten, and a write, a rule's run or a signal changing ends every run, since any reading might
+// be why, so each shows what it read last before it.
+func (c *chronicle) gather(e api.Event, own bool) {
+	if c.open == nil {
+		c.open = map[string]*run{}
+	}
+	for ref, r := range c.open {
+		if e.Time.Sub(r.last.Time) > foldGap || cli.Day(e.Time, c.now) != cli.Day(r.first.Time, c.now) {
+			c.end(ref)
+		}
+	}
+	if v, ok := e.Value.(float64); ok && e.Type == api.EventChange {
+		if r := c.open[e.Ref]; r != nil {
+			r.last, r.n = e, r.n+1
+			r.low, r.high = min(r.low, v), max(r.high, v)
+			return
+		}
+		device := e.Device
+		if device == "" {
+			device = strings.TrimSuffix(e.Ref, "/"+e.Capability)
+		}
+		r := &run{first: e, last: e, device: device, low: v, high: v, n: 1}
+		c.open[e.Ref] = r
+		c.rows = append(c.rows, r)
+		return
+	}
+	for ref, r := range c.open {
+		switch e.Type {
+		case api.EventWrite, api.EventRule, api.EventSignal:
+			c.end(ref)
+		case api.EventAvailability, api.EventForget:
+			if r.device == e.Ref || e.Device != "" && r.device == e.Device {
+				c.end(ref)
+			}
+		}
+	}
+	c.end(e.Ref)
+	c.rows = append(c.rows, &run{first: e, last: e, own: own, n: 1, closed: true})
+}
+
+// end closes the run of a reading's ref, if one is open.
+func (c *chronicle) end(ref string) {
+	if r := c.open[ref]; r != nil {
+		r.closed = true
+		delete(c.open, ref)
+	}
+}
+
+// printClosed prints the rows up to the first a change could still join.
+func (c *chronicle) printClosed() error {
+	for len(c.rows) > 0 && c.rows[0].closed {
+		if err := c.printRun(c.rows[0]); err != nil {
+			return err
+		}
+		c.rows = c.rows[1:]
+	}
+	return nil
+}
+
+// flush prints the rows fold still holds, once there are no more events.
+func (c *chronicle) flush() error {
+	for ref := range c.open {
+		c.end(ref)
+	}
+	return c.printClosed()
+}
+
+// printRun prints a row: an event, or a run of changes as one line, under its day's heading if the
+// last line wasn't.
+func (c *chronicle) printRun(r *run) error {
+	var line string
+	switch {
+	case r.n > 1:
+		line = runLine(c.p, r)
+	case r.own:
+		line = c.p.Dim(eventLine(cli.Plain(io.Discard, 0), r.first))
+	default:
+		line = eventLine(c.p, r.first)
+	}
+	if day := cli.Day(r.first.Time, c.now); day != c.day {
 		if _, err := fmt.Fprintln(c.p, c.p.Bold(day)); err != nil {
 			return err
 		}
 		c.day = day
 	}
-	line := eventLine(c.p, e)
-	if own {
-		line = c.p.Dim(eventLine(cli.Plain(io.Discard, 0), e))
-	}
 	_, err := fmt.Fprintln(c.p, line)
 	return err
+}
+
+// run is what a line stands for: an event, or a run of changes to one reading, a number. closed is
+// whether nothing more can join it.
+type run struct {
+	first, last api.Event
+	own, closed bool
+	// device is the reading's device, as its key or its ref, and low and high the least and most it
+	// read.
+	device    string
+	low, high float64
+	n         int
+}
+
+// runLine is a run of changes as one line: when it went from and to, the reading's ref, the least
+// and most it read and how many changes, and what it was before and last, dimmed.
+func runLine(p *cli.Printer, r *run) string {
+	name := r.first.Capability
+	read := valueText(name, r.high)
+	if r.low != r.high {
+		read = strconv.FormatFloat(r.low, 'f', -1, 64) + "–" + read
+	}
+	cause := "last " + valueText(name, r.last.Value)
+	if r.first.Previous != nil {
+		cause = "was " + valueText(name, r.first.Previous) + ", " + cause
+	}
+	return strings.Join([]string{
+		r.first.Time.Local().Format("15:04:05") + "–" + r.last.Time.Local().Format("15:04:05"),
+		r.first.Ref, fmt.Sprintf("%s, %d changes", read, r.n), p.Dim(cause),
+	}, "  ")
 }
 
 // following is what oikade tail says once the host is listening, so a quiet house doesn't look hung.

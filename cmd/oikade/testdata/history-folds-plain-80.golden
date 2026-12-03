@@ -1,0 +1,20 @@
+Wed 18 Nov, yesterday
+20:23:59–20:25:14  hardware/ewelink-lan/1002a9b9e2/temperature  8.9–9°C, 6 changes  was 8.9°C, last 8.9°C
+20:24:10  hardware/hue/0x5/temperature  21.06°C  was 21.1°C
+20:24:25  hardware/hue/0x5/occupied  true  was false
+20:24:50  hardware/hue/0x5/occupied  false  was true
+20:40:00–20:41:00  hardware/ewelink-lan/1002a9b9e2/temperature  8.9–9°C, 2 changes  was 8.9°C, last 8.9°C
+21:00:00–21:00:30  hardware/hue/0x2/brightness  40–45%, 2 changes  was 100%, last 45%
+21:01:00  hardware/hue/0x2/brightness  wrote 60%  by flow/evening
+21:01:01  hardware/hue/0x2/brightness  60%  was 45%
+22:00:00–22:01:00  hardware/ewelink-lan/1002a9b9e2/temperature  8.9–9°C, 2 changes  was 8.9°C, last 8.9°C
+22:01:30  hardware/hue/0x2/on  wrote true  by case/hue/0x2/on/evening
+22:01:31  hardware/hue/0x2/on  true  was false
+22:02:00–22:03:00  hardware/ewelink-lan/1002a9b9e2/temperature  8.9–9°C, 2 changes  was 8.9°C, last 8.9°C
+23:50:00–23:51:00  hardware/ewelink-lan/1002a9b9e2/temperature  8.9–9°C, 2 changes  was 8.9°C, last 8.9°C
+23:52:00  hardware/ewelink-lan/1002a9b9e2  went offline
+23:53:00  hardware/ewelink-lan/1002a9b9e2  came back online
+23:54:00–23:58:00  hardware/ewelink-lan/1002a9b9e2/temperature  8.9–9°C, 2 changes  was 8.9°C, last 8.9°C
+Thu 19 Nov, today
+00:02:00–00:03:00  hardware/ewelink-lan/1002a9b9e2/temperature  8.9–9°C, 2 changes  was 8.9°C, last 8.9°C
+--- stderr
