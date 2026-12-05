@@ -189,7 +189,7 @@ func TestStateChanges(t *testing.T) {
 
 // A Device follows its IEEE address, not its friendly name, which is Zigbee2MQTT's: after a rename
 // in the Zigbee2MQTT web UI, even to a name with a slash, its state and commands still work.
-func TestRenamedInFrontend(t *testing.T) {
+func TestRenamedInTheWebUI(t *testing.T) {
 	ctx := t.Context()
 	i, bus, rec := setup(t)
 

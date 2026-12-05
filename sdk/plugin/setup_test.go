@@ -90,6 +90,9 @@ func TestSetupDialogue(t *testing.T) {
 		if _, err := s.Ask(ctx, ""); err == nil { // invalid, and takes no number
 			return "", errors.New("asked with no prompt")
 		}
+		if _, err := s.AskSecret(ctx, ""); err == nil {
+			return "", errors.New("asked for a secret with no prompt")
+		}
 		id, err := s.Ask(ctx, "App ID")
 		if err != nil {
 			return "", err
