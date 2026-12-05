@@ -14,6 +14,7 @@ JOB_BUDGET="${FACTORY_JOB_BUDGET:-30}"
 DAY_BUDGET="${FACTORY_DAY_BUDGET:-300}"
 INTERVAL="${FACTORY_INTERVAL:-300}"
 FAILURES="${FACTORY_FAILURES:-2}"
+FIX_TRIES="${FACTORY_FIX_TRIES:-3}"
 LIMIT_PAUSE="${FACTORY_LIMIT_PAUSE:-1800}"
 POLL="${FACTORY_POLL:-1}"
 LABEL="${FACTORY_LABEL:-dev.oikade.factory}"
@@ -46,7 +47,7 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # digits TIME: an ISO 8601 time, or a comment file's name, as digits that compare.
 digits() { tr -cd 0-9 <<<"$1" | cut -c1-14; }
 plan() { CLAUDECODE=1 "$PLAN" "$@"; }
-dirs() { mkdir -p "$STATE/jobs" "$STATE/logs" "$STATE/waiting" "$STATE/stopped" "$STATE/failures"; }
+dirs() { mkdir -p "$STATE/jobs" "$STATE/logs" "$STATE/waiting" "$STATE/stopped" "$STATE/failures" "$STATE/fixes"; }
 domain() { echo "gui/$(id -u)"; }
 loaded() { launchctl print "$(domain)/$LABEL" >/dev/null 2>&1; }
 
@@ -145,7 +146,8 @@ repo() { if git -C "$WT" rev-parse --git-dir >/dev/null 2>&1; then echo "$WT"; e
 
 # release_ours RUN: give up the feature's claim if the job took it and left it
 # behind, which a claim taken while the job ran says, but never another
-# session's. A claim's commit says when it was taken.
+# session's. A claim's commit says when it was taken. A job fixing a PR takes
+# no claim of its own, so only one hack/plan merge left behind is its.
 release_ours() {
 	local issue sha t r
 	issue=$(jq -r .issue <<<"$1")
@@ -153,6 +155,9 @@ release_ours() {
 	sha=$(git -C "$r" ls-remote origin "refs/heads/claim/$issue" 2>/dev/null | cut -f1) || true
 	[[ -n "$sha" ]] || return 0
 	git -C "$r" fetch -q origin "refs/heads/claim/$issue" 2>/dev/null || return 0
+	if [[ "$(jq -r '.fix // ""' <<<"$1")" == "#"* && "$(git -C "$r" log -1 --format=%s "$sha")" != *" to merge PR "* ]]; then
+		return 0
+	fi
 	t=$(digits "$(git -C "$r" log -1 --format=%b "$sha" | awk '{print $3}')")
 	[[ -n "$t" ]] || return 0
 	if ((t >= $(digits "$(jq -r .started <<<"$1")") && t <= $(digits "$(jq -r .ended <<<"$1")"))); then
@@ -242,9 +247,12 @@ answered() {
 	return 1
 }
 
-# busy ISSUE: the factory mustn't start a job on the feature now.
+STARTED=" "
+# busy ISSUE: the factory mustn't start a job on the feature now. A job this
+# tick started counts before its process shows as its session.
 busy() {
 	local f
+	[[ "$STARTED" != *" $1 "* ]] || return 0
 	for f in $(live); do
 		[[ "$(jq -r .issue "$f")" != "$1" ]] || return 0
 	done
@@ -287,6 +295,8 @@ start_job() {
 			pid: $pid, session: $session, started: $started} + (if $fix == "" then {} else {fix: $fix, red: $red} end)' \
 		>"$STATE/jobs/$job.json.tmp"
 	mv "$STATE/jobs/$job.json.tmp" "$STATE/jobs/$job.json"
+	STARTED+="$issue "
+	[[ -z "$fix" ]] || echo "$job" >>"$STATE/fixes/$(fix_key "$issue" "$fix")"
 	echo "Started a job on $issue${fix:+ to fix $fix$why} (session $session)"
 }
 
@@ -296,18 +306,24 @@ start_job() {
 and_list() { paste -sd, - | sed -E 's/,([^,]*)$/ and \1/; s/,/, /g'; }
 
 # main_red: "WORKFLOW<TAB>STATE<TAB>RUN<TAB>URL<TAB>SHA" for each workflow
-# whose latest finished run on main failed. STATE is red, or pending while a
-# newer run is still going. Nothing means main is green. It fails if GitHub
-# can't be asked.
+# that's red on main: its newest run failed (red), or that run is still going
+# after one that failed, or while main was red (pending), as a rerun of a red
+# run does. RUN is the run's ID and attempt, since a rerun keeps its ID.
+# Nothing means main is green. It fails if GitHub can't be asked.
 main_red() {
-	local w runs
+	local w runs was
 	for w in "${MAIN_WORKFLOWS[@]}"; do
-		runs=$(gh run list --branch main --workflow "$w" --limit 10 --json databaseId,status,conclusion,headSha,url) || return 1
-		jq -r --arg w "$w" '
-			(map(.status == "completed" and (.conclusion | IN("success", "failure", "timed_out", "startup_failure"))) | index(true)) as $i
-			| select($i != null and .[$i].conclusion != "success")
-			| [$w, (if .[:$i] | any(.status != "completed") then "pending" else "red" end), .[$i].databaseId, .[$i].url, .[$i].headSha[:7]]
-			| @tsv' <<<"${runs:-[]}" || return 1
+		runs=$(gh run list --branch main --workflow "$w" --limit 10 --json databaseId,attempt,status,conclusion,headSha,url) || return 1
+		was=$(awk -F'\t' -v w="$w" '$1 == w' "$STATE/main-red" 2>/dev/null | head -1)
+		jq -r --arg w "$w" --arg was "$was" '
+			def row($s): [$w, $s, "\(.databaseId).\(.attempt // 1)", .url, .headSha[:7]] | @tsv;
+			map(select(.status != "completed" or (.conclusion | IN("success", "failure", "timed_out", "startup_failure"))))
+			| (map(.status == "completed") | index(true)) as $i
+			| if .[0] == null then empty
+			elif .[0].status == "completed" then (if .[0].conclusion == "success" then empty else .[0] | row("red") end)
+			elif $i != null and .[$i].conclusion != "success" then .[$i] | row("pending")
+			elif $was != "" then $was | split("\t") | .[1] = "pending" | join("\t")
+			else empty end' <<<"${runs:-[]}" || return 1
 	done
 }
 
@@ -324,13 +340,19 @@ main_says() {
 	fi
 }
 
-# main_stuck: main is red and no job is fixing it, which only the user can change.
-main_stuck() {
-	local f
-	grep -q $'\tred\t' "$STATE/main-red" 2>/dev/null || return 1
-	for f in $(live); do
-		[[ "$(jq -r '.fix // ""' "$f")" != main ]] || return 1
-	done
+# check_main: what main_red says, kept in main-red for later ticks and the
+# other commands, or what the last tick saw if GitHub can't be asked.
+check_main() {
+	local red
+	if red=$(main_red); then
+		if [[ -n "$red" ]]; then
+			echo "$red" >"$STATE/main-red"
+		else
+			rm -f "$STATE/main-red" "$STATE/main-fix" "$STATE/main-stuck" "$STATE/fixes/main"
+		fi
+	else
+		echo "Could not read main's runs from GitHub, so the tick goes by what it saw last" >&2
+	fi
 }
 
 CLAIMS=""
@@ -349,13 +371,20 @@ claimed() {
 	[[ "$CLAIMS" == unknown || "$CLAIMS" == *" $1 "* ]]
 }
 
-# tried ISSUE FIX RED: a fix job on ISSUE has already ended on the same red
-# runs or PR head, other than by failing or asking, so another would do the same.
+# fixes/KEY lists the fix jobs started on main (KEY main) or on a PR (KEY
+# ISSUE-N) since it was last green, or since the user's retry.
+fix_key() { if [[ "$2" == main ]]; then echo main; else echo "$1-${2#\#}"; fi; }
+fixes() { if [[ -s "$STATE/fixes/$1" ]]; then wc -l <"$STATE/fixes/$1" | tr -d ' '; else echo 0; fi; }
+
+# tried KEY RED: KEY's fix jobs have ended on each of RED's runs, or on the
+# PR's head, other than by failing or asking, so another would do the same.
 tried() {
-	[[ -s "$STATE/runs.jsonl" ]] || return 1
-	jq -se --arg i "$1" --arg f "$2" --arg r "$3" \
-		'any(.[]; .issue == $i and .fix == $f and .red == $r and (.outcome | IN("merged", "pr-open", "nothing")))' \
-		"$STATE/runs.jsonl" >/dev/null
+	[[ -s "$STATE/fixes/$1" && -s "$STATE/runs.jsonl" ]] || return 1
+	jq -se --rawfile jobs "$STATE/fixes/$1" --arg r "$2" '
+		($jobs | split("\n") | map(select(. != ""))) as $mine
+		| [.[] | select(.job as $j | any($mine[]; . == $j)) | select(.outcome | IN("merged", "pr-open", "nothing"))
+			| .red | split(" ")[]] as $done
+		| $r | split(" ") | all(.[]; . as $x | any($done[]; . == $x))' "$STATE/runs.jsonl" >/dev/null
 }
 
 # open_issue ISSUE: the issue is in the plan, and neither done nor canceled.
@@ -383,13 +412,25 @@ file_fix() {
 }
 
 # fix_main RED: a job on the Bug the factory files for main's red runs, one
-# Bug while it's open. A run that turns red meanwhile is noted on it.
+# Bug while it's open. A run that turns red meanwhile is noted on it. Once
+# fix jobs have ended on every red run, or FIX_TRIES have started, main waits
+# on the user (main-stuck).
 fix_main() {
-	local runs issue="" known="" new
+	local runs issue="" known="" new f fixing=""
+	rm -f "$STATE/main-stuck"
 	runs=$(awk -F'\t' '$2 == "red" {print $3}' <<<"$1" | sort -n | paste -sd' ' -)
 	[[ -n "$runs" ]] || return 0
+	for f in $(live); do
+		[[ "$(jq -r '.fix // ""' "$f")" != main ]] || fixing=1
+	done
+	if [[ -z "$fixing" ]] && { tried main "$runs" || (($(fixes main) >= FIX_TRIES)); }; then
+		touch "$STATE/main-stuck"
+		return 0
+	fi
 	if [[ -s "$STATE/main-fix" ]]; then IFS=$'\t' read -r issue known <"$STATE/main-fix"; fi
 	if [[ -z "$issue" ]] || ! open_issue "$issue"; then
+		# A job outlives its Bug, which its merge marks Done.
+		[[ -z "$fixing" ]] || return 0
 		issue=$(file_fix "$1") || { echo "Could not file a Bug for main, which is red" >&2; return 0; }
 		echo "Filed $issue, as main is red on $(awk -F'\t' '$2 == "red" {print $1}' <<<"$1" | and_list)"
 		known=$runs
@@ -397,7 +438,7 @@ fix_main() {
 	new=$(awk -F'\t' -v k=" $known " '$2 == "red" && !index(k, " " $3 " ") {printf "%s failed on %s: %s. ", $1, $5, $4}' <<<"$1")
 	if [[ -n "$new" ]]; then plan note "$issue" "Main is red on more: ${new% }" >/dev/null || true; fi
 	printf '%s\t%s\n' "$issue" "$runs" >"$STATE/main-fix"
-	if busy "$issue" || claimed "$issue" || tried "$issue" main "$runs"; then return 0; fi
+	if [[ -n "$fixing" ]] || busy "$issue" || claimed "$issue"; then return 0; fi
 	start_job "$issue" main "$runs" ", which is red on $(awk -F'\t' '$2 == "red" {print $1}' <<<"$1" | and_list)"
 	SLOTS=$((SLOTS - 1))
 }
@@ -422,14 +463,25 @@ red_prs() {
 }
 
 # fix_prs: a job on each red step PR whose feature nobody is on: no job,
-# claim, question or stop. One a feature, oldest PR first.
+# claim, question or stop. One a feature, oldest PR first. A PR still red
+# after FIX_TRIES fix jobs stops its feature.
 fix_prs() {
-	local prs pr issue head why
+	local prs pr issue head why key f
 	((SLOTS > 0)) || return 0
 	prs=$(red_prs) || { echo "Could not read the open PRs from GitHub, so the tick fixes none" >&2; return 0; }
+	for f in "$STATE"/fixes/*-*; do
+		[[ -e "$f" ]] || continue
+		grep -q "^#${f##*-}"$'\t' <<<"$prs" || rm -f "$f"
+	done
 	while IFS=$'\t' read -r pr issue head why && ((SLOTS > 0)); do
 		[[ -n "$pr" ]] || continue
-		if busy "$issue" || claimed "$issue" || tried "$issue" "$pr" "$head"; then continue; fi
+		key=$(fix_key "$issue" "$pr")
+		if busy "$issue" || claimed "$issue" || tried "$key" "$head"; then continue; fi
+		if (($(fixes "$key") >= FIX_TRIES)); then
+			echo "PR $pr is still red after $FIX_TRIES fix jobs: it $why" >"$STATE/stopped/$issue"
+			notify "Stopped $issue: $(cat "$STATE/stopped/$issue")"
+			continue
+		fi
 		start_job "$issue" "$pr" "$head" ", which $why"
 		SLOTS=$((SLOTS - 1))
 	done <<<"$prs"
@@ -476,6 +528,7 @@ cmd_tick() {
 		unload
 		return 0
 	fi
+	check_main
 	if paused || over_budget; then
 		inbox_notify
 		return 0
@@ -484,12 +537,7 @@ cmd_tick() {
 	SLOTS=$((JOBS - $(live | wc -l)))
 	n=$(room "$(live | wc -l)")
 	if ((n < SLOTS)); then SLOTS=$n; fi
-	if red=$(main_red); then
-		if [[ -n "$red" ]]; then echo "$red" >"$STATE/main-red"; else rm -f "$STATE/main-red" "$STATE/main-fix"; fi
-	else
-		echo "Could not read main's runs from GitHub, so the tick goes by what it saw last" >&2
-		red=$(cat "$STATE/main-red" 2>/dev/null || true)
-	fi
+	red=$(cat "$STATE/main-red" 2>/dev/null || true)
 	if [[ -n "$red" ]]; then
 		if ((SLOTS > 0)); then fix_main "$red"; fi
 	else
@@ -680,7 +728,7 @@ inbox_keys() {
 		echo "$(basename "$(dirname "$f")"):$(basename "$f")"
 	done
 	held_prs | cut -f1 | sed 's/^/pr:/'
-	if main_stuck; then echo main; fi
+	if [[ -e "$STATE/main-stuck" ]]; then echo main; fi
 	find "$PLAN_DIR/triage" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed -E "s#.*/($TEAM-[0-9]+).*#idea:\1#"
 	if over_budget; then echo budget; fi
 }
@@ -719,8 +767,8 @@ cmd_inbox() {
 	local out n
 	dirs
 	out=$(
-		section "Main is red, and no job is fixing it, so the factory builds nothing" \
-			"$(if main_stuck; then awk -F'\t' '$2 == "red" {printf "%s\tfailed on %s: %s\n", $1, $5, $4}' "$STATE/main-red"; fi)"
+		section "Main is red, and the factory has stopped fixing it, so it builds nothing (hack/factory retry main)" \
+			"$(if [[ -e "$STATE/main-stuck" ]]; then awk -F'\t' '$2 == "red" {printf "%s\tfailed on %s: %s\n", $1, $5, $4}' "$STATE/main-red"; fi)"
 		section "Designs in Design Review, for you to approve or comment on" "$(designs)"
 		section "Questions, which a comment on the issue answers" "$(listed waiting 2)"
 		section "Features the factory stopped after their jobs failed (hack/factory retry ID)" "$(listed stopped 1)"
@@ -735,7 +783,8 @@ cmd_inbox() {
 cmd_retry() {
 	local id="${1:?usage: hack/factory retry ID}"
 	dirs
-	rm -f "$STATE/stopped/$id" "$STATE/failures/$id" "$STATE/waiting/$id"
+	rm -f "$STATE/stopped/$id" "$STATE/failures/$id" "$STATE/waiting/$id" "$STATE/fixes/$id" "$STATE/fixes/$id"-*
+	if [[ "$id" == main ]]; then rm -f "$STATE/main-stuck"; fi
 	echo "The factory may start $id again, at its next tick"
 }
 
@@ -942,8 +991,8 @@ Usage: hack/factory <command>
   status          Whether it's running, its jobs and their sessions, and today's spend
   stream [ID]     Follow the running jobs as they work, and each new one a tick starts, until Ctrl-C
   report [--all]  What the jobs that finished since you last looked did and decided
-  inbox           What waits on you: a red main nobody is fixing, designs, questions, stopped features, held PRs and ideas
-  retry ID        Let the factory start ID again after it stopped it or it asked a question
+  inbox           What waits on you: a red main the factory stopped fixing, designs, questions, stopped features, held PRs and ideas
+  retry ID        Let the factory start ID, or fixing main, again after it stopped it or it asked a question
   tick            One pass: record finished jobs, fix a red main or else red PRs, then start one on each ready feature, up to the cap
 
 Each job is /work ID --factory, with fix main or fix #PR for a fix, in a fresh claude -p session. FACTORY_JOBS ($JOBS), FACTORY_JOB_BUDGET
