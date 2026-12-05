@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io/fs"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"oikade.dev/internal/cli"
 	"oikade.dev/internal/host/api"
@@ -197,9 +200,165 @@ func runLogin(ctx context.Context, args []string) error {
 	}
 	switch who {
 	case "":
-		fmt.Printf("Logged in to %s, with the token in %s. Commands use it as %s.\n", address, tokenEnv, *name)
+		fmt.Printf("Logged in to %s, with the token in %s. Commands use it as %s.\n", address, tokenEnv,
+			contextRef(*name))
 	default:
-		fmt.Printf("Logged in to %s as %s. Commands use it as %s, unless you give --data-dir.\n", address, who, *name)
+		fmt.Printf("Logged in to %s as %s. Commands use it as %s, unless you give --data-dir.\n", address, who,
+			contextRef(*name))
 	}
 	return nil
+}
+
+// contextKind starts a context's ref, as in context/lab. A context is this machine's, not the host's,
+// and its name is whatever oikade login was given, so it isn't one of ident's kinds.
+const contextKind = "context"
+
+// verbUse makes a context the current one.
+const verbUse = "use"
+
+func contextRef(name string) string { return contextKind + "/" + url.PathEscape(name) }
+
+// contextOf is the name of the context arg names by its ref, and false if arg isn't a context's ref.
+func contextOf(arg string) (string, bool, error) {
+	rest, ok := strings.CutPrefix(arg, contextKind+"/")
+	if !ok {
+		return "", false, nil
+	}
+	name, err := url.PathUnescape(rest)
+	if err != nil || name == "" {
+		return "", true, cli.UsageErrorf("%s isn't a context's ref: give one as context/NAME, as oikade list contexts "+
+			"shows it", arg)
+	}
+	return name, true, nil
+}
+
+// noContexts is the error for contexts this machine hasn't saved, and what became of the rest.
+func noContexts(names []string, so string) error {
+	refs := make([]string, len(names))
+	for i, n := range names {
+		refs[i] = contextRef(n)
+	}
+	msg := fmt.Sprintf("there's no %s on this machine", andList(refs))
+	if so != "" {
+		msg += ", so " + so
+	}
+	return cli.Errorf("%s", msg).WithHint("oikade list contexts lists them")
+}
+
+// hostless refuses --context and --data-dir for a command about this machine's contexts, which asks no
+// host.
+func hostless(flags *flag.FlagSet, what string) error {
+	var target string
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == flagContext || f.Name == flagDataDir {
+			target = f.Name
+		}
+	})
+	if target != "" {
+		return cli.UsageErrorf("--%s picks a host, and %s asks none", target, what)
+	}
+	return nil
+}
+
+// runUse makes a context the current one, which commands use when they're given no --context.
+func runUse(_ context.Context, args []string) error {
+	flags := newFlags(verbUse)
+	asJSON := flags.Bool("json", false, "Print JSON, whose fields stay stable for scripts.")
+	words := cli.Parse(flags, args)
+	if len(words) != 1 {
+		return cli.UsageErrorf("oikade use takes one context, such as context/lab")
+	}
+	name, ok, err := contextOf(words[0])
+	switch {
+	case err != nil:
+		return err
+	case !ok && !strings.Contains(words[0], "/"):
+		return cli.UsageErrorf("oikade use takes context/NAME, not %s", words[0]).
+			WithHint("oikade use context/%s", words[0])
+	case !ok:
+		return cli.UsageErrorf("oikade use takes context/NAME, not %s", words[0]).
+			WithHint("oikade list contexts lists them")
+	}
+	ref := contextRef(name)
+	cfg, err := loadConfig()
+	if err != nil {
+		return failedJSON(*asJSON, ref, err)
+	}
+	c, ok := cfg.Contexts[name]
+	if !ok {
+		return failedJSON(*asJSON, ref, noContexts([]string{name}, ""))
+	}
+	was := cfg.Current
+	if was != name {
+		cfg.Current = name
+		if err := saveConfig(cfg); err != nil {
+			return failedJSON(*asJSON, ref, err)
+		}
+	}
+	switch {
+	case *asJSON:
+		return printJSON(std.out, changedJSON{OK: true, Ref: ref})
+	case was == name:
+		std.out.Printf("Commands already use %s, at %s\n", ref, c.Address)
+	default:
+		std.out.Done("Commands use %s now, at %s, unless you give --context or --data-dir", ref, c.Address)
+	}
+	return nil
+}
+
+// removeContexts deletes contexts from this machine's config, and says what commands use now.
+func removeContexts(names []string, asJSON bool) error {
+	refs := make([]string, len(names))
+	for i, n := range names {
+		refs[i] = contextRef(n)
+	}
+	failed := func(err error) error {
+		if asJSON {
+			_ = printJSON(std.out, refsJSON{OK: false, Error: err.Error(), Refs: []string{}})
+		}
+		return err
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return failed(err)
+	}
+	var missing []string
+	for _, n := range names {
+		if _, ok := cfg.Contexts[n]; !ok {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) > 0 {
+		return failed(noContexts(missing, "nothing was removed"))
+	}
+	current := ""
+	for _, n := range names {
+		delete(cfg.Contexts, n)
+		if cfg.Current == n {
+			current, cfg.Current = n, ""
+		}
+	}
+	if err := saveConfig(cfg); err != nil {
+		return failed(err)
+	}
+	if asJSON {
+		return printJSON(std.out, refsJSON{OK: true, Refs: refs})
+	}
+	printRemovedContexts(std.out, std.err, refs, current, len(cfg.Contexts) > 0)
+	return nil
+}
+
+// printRemovedContexts says remove took refs off this machine and left the host alone, and, if one
+// was current, where commands go now. others says some contexts are left.
+func printRemovedContexts(out, stderr *cli.Printer, refs []string, current string, others bool) {
+	for _, ref := range refs {
+		out.Done("Removed %s from this machine, not its client from the host", ref)
+	}
+	if current != "" {
+		out.Printf("%s was current, so commands go to this machine's host now\n", contextRef(current))
+		if others {
+			stderr.Hint("oikade use context/NAME picks another, as oikade list contexts names them")
+		}
+	}
+	stderr.Hint("oikade remove client/NAME removes a client from the host, and its token stops working")
 }

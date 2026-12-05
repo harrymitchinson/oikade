@@ -227,11 +227,14 @@ var groups = []group{
 		},
 		{
 			Name:    "oikade remove",
-			Summary: "Remove clients from the host, for good.",
-			Usage:   []string{"oikade remove client/NAME... [--json]"},
+			Summary: "Remove clients from the host, or contexts from this machine.",
+			Usage:   []string{"oikade remove client/NAME... [--json]", "oikade remove context/NAME... [--json]"},
 			About: "It checks every one is there before it removes any. A client's token stops working at once, and " +
-				"a client waiting for its login has its code cancelled. Devices are forgotten, with oikade forget.",
-			Example: []string{"oikade remove client/old-laptop", "oikade remove client/ci client/spare-laptop"},
+				"a client waiting for its login has its code cancelled. A context goes from this machine alone, and " +
+				"its client stays on the host. Devices are forgotten, with oikade forget.",
+			Example: []string{
+				"oikade remove client/old-laptop", "oikade remove client/ci client/spare-laptop", "oikade remove context/lab",
+			},
 		},
 	}},
 	{"Host access", []cli.Command{
@@ -242,7 +245,14 @@ var groups = []group{
 			About:   "oikade-host add client/NAME, on the host's machine, prints the line to run.",
 			Example: []string{"oikade login pi.home:8443 --pin sha256:9f2c… --code k7Qx…"},
 		},
-
+		{
+			Name:    "oikade use",
+			Summary: "Use a context you logged in to from now on.",
+			Usage:   []string{"oikade use context/NAME [--json]"},
+			About: "Commands go to its host when they're given no --context or --data-dir. oikade list contexts " +
+				"names them, with the current one marked, and oikade remove context/NAME removes one.",
+			Example: []string{"oikade use context/lab"},
+		},
 		{
 			Name:    "oikade backup",
 			Summary: "Back up the host's store, on the host, and print where it went.",
@@ -267,7 +277,7 @@ func runners() map[string]func(ctx context.Context, args []string) error {
 		"pause":  func(ctx context.Context, args []string) error { return runPause(ctx, args, true) },
 		"resume": func(ctx context.Context, args []string) error { return runPause(ctx, args, false) },
 		"forget": runForget, verbRemove: runRemove, "setup": runSetup, "pair": runPair,
-		"login": runLogin, "backup": runBackup, "version": runVersion,
+		"login": runLogin, verbUse: runUse, "backup": runBackup, "version": runVersion,
 	}
 }
 
@@ -325,8 +335,8 @@ var overviewAfter = []string{
 		"help device, lists the commands that take one: " + orList(kindWords()) + ".",
 	"Every command that talks to a host takes --data-dir DIR, for the host on this machine, and --context " +
 		"NAME, which reaches a host you logged in to over its network API. Without either, a command uses the " +
-		"context oikade login last saved, or the host on this machine. OIKADE_TOKEN is the token of a context " +
-		"saved without one. Every command takes --debug, or OIKADE_DEBUG=1, to show an error in full.",
+		"current context, which oikade login and oikade use set, or the host on this machine. OIKADE_TOKEN is " +
+		"the token of a context saved without one. Every command takes --debug, or OIKADE_DEBUG=1, to show an error in full.",
 }
 
 // find is the command named word, as in oikade help deploy.
@@ -383,6 +393,10 @@ var instead = map[string]string{
 	"rm":      "oikade remove client/NAME removes a client, and oikade forget hardware/PLUGIN/ID forgets a device",
 	"delete":  "oikade remove client/NAME removes a client, and oikade forget hardware/PLUGIN/ID forgets a device",
 	"add":     "oikade-host add client/NAME, on the host's machine, adds a client",
+	"context": "oikade list contexts lists them, oikade use context/NAME picks one, and oikade remove context/NAME " +
+		"removes one",
+	"logout": "oikade remove context/NAME removes a context from this machine, and oikade remove client/NAME a " +
+		"client from the host",
 	"secret":  valuesHint,
 	"secrets": valuesHint,
 	"matter":  "oikade status matter shows the Matter bridge, and oikade pair matter opens its window to pair one",

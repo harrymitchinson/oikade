@@ -137,7 +137,7 @@ func TestListJSONIsAnArray(t *testing.T) {
 		if each == "" {
 			each = `"name":"`
 		}
-		if l.kind != kindContexts && strings.Count(out.String(), `"ref":"`) != strings.Count(out.String(), each) {
+		if strings.Count(out.String(), `"ref":"`) != strings.Count(out.String(), each) {
 			t.Errorf("list %s --json has a thing with no ref: %s", l.kind, out.String())
 		}
 		out.Reset()

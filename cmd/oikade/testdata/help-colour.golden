@@ -29,10 +29,11 @@ exit 0
   setup     Give a plugin what it needs, such as a sign-in, on the host.
   pair      Open the Matter bridge's window to pair a controller.
   forget    Forget devices a plugin reports, or every device of a plugin.
-  remove    Remove clients from the host, for good.
+  remove    Remove clients from the host, or contexts from this machine.
 
 [1mHost access[0m
   login     Trust a host's network API, and use it from now on.
+  use       Use a context you logged in to from now on.
   backup    Back up the host's store, on the host, and print where it went.
   version   Print this oikade's version, and its host's when one answers.
 
@@ -42,8 +43,8 @@ capability, room, case, flow, signal, scene, plugin, client, context or matter.
 
 Every command that talks to a host takes --data-dir DIR, for the host on this
 machine, and --context NAME, which reaches a host you logged in to over its
-network API. Without either, a command uses the context oikade login last saved,
-or the host on this machine. OIKADE_TOKEN is the token of a context saved
-without one. Every command takes --debug, or OIKADE_DEBUG=1, to show an error in
-full.
+network API. Without either, a command uses the current context, which oikade
+login and oikade use set, or the host on this machine. OIKADE_TOKEN is the token
+of a context saved without one. Every command takes --debug, or OIKADE_DEBUG=1,
+to show an error in full.
 --- stderr

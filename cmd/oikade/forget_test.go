@@ -85,9 +85,13 @@ func TestForgetAndRemoveNameEachOther(t *testing.T) {
 
 // The same thing twice is removed, or forgotten, once.
 func TestRemoveAndForgetTakeEachOnce(t *testing.T) {
-	refs, err := removable([]string{"client/old-laptop", "client/ci", "client/old-laptop"})
+	refs, _, err := removable([]string{"client/old-laptop", "client/ci", "client/old-laptop"})
 	if err != nil || len(refs) != 2 || refs[0].ref != "client/old-laptop" || refs[1].ref != "client/ci" {
 		t.Errorf("got %+v, %v", refs, err)
+	}
+	if _, contexts, err := removable([]string{"context/lab", "context/ci", "context/lab"}); err != nil ||
+		strings.Join(contexts, " ") != "lab ci" {
+		t.Errorf("got %v, %v", contexts, err)
 	}
 	if names, err := forgettable([]string{"hardware/hue/0x7", "hardware/hue/0x7"}); err != nil || len(names) != 1 {
 		t.Errorf("got %v, %v", names, err)

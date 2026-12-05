@@ -207,8 +207,8 @@ func TestStatusTakesAHardwareRefAndARoom(t *testing.T) {
 }
 
 // startHost starts oikade-host with the simulated devices in devices, the JSON --simulate takes, and
-// returns its data directory once it answers.
-func startHost(t *testing.T, devices string) string {
+// any more of its flags in args, and returns its data directory once it answers.
+func startHost(t *testing.T, devices string, args ...string) string {
 	t.Helper()
 	data, err := os.MkdirTemp("", "oik") //nolint:usetesting // a Unix socket's path has to fit in about 100 bytes
 	if err != nil {
@@ -219,8 +219,8 @@ func startHost(t *testing.T, devices string) string {
 	if err := os.WriteFile(file, []byte(devices), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	host := exec.Command(binary(t, "oikade-host"), "--data-dir", data, "--simulate", file, "--matter-port=0",
-		"--metrics-addr=127.0.0.1:0")
+	host := exec.Command(binary(t, "oikade-host"), append([]string{"--data-dir", data, "--simulate", file,
+		"--matter-port=0", "--metrics-addr=127.0.0.1:0"}, args...)...)
 	log, err := os.Create(filepath.Join(t.TempDir(), "host.log"))
 	if err != nil {
 		t.Fatal(err)

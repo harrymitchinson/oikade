@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,17 +21,22 @@ import (
 func TestEveryVerbExitsAsTheGrammarSays(t *testing.T) {
 	dir := aHostWithNothing(t)
 	stdinOf(t, "a-value\n")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	refs := map[string]string{
 		"device": "hardware/nothing/0x0", "capability": "hardware/nothing/0x0/on", "room": "room/nothing",
 		"case": "case/nothing/0x0/on/never", "flow": "flow/nothing", "plugin": "plugin/nothing",
-		"client": "client/nothing", "matter": "matter",
+		"client": "client/nothing", "context": "context/nothing", "matter": "matter",
 	}
 	// A bare word is a plugin for setup, which takes a plugin first. Every other verb needs a ref.
 	bare := map[string]bool{"setup": true}
 	// The verbs that take one ref. A second is a command typed wrong.
-	one := map[string]bool{"set": true, "pause": true, "resume": true, "pair": true, "setup": true}
+	one := map[string]bool{"set": true, "pause": true, "resume": true, "pair": true, "setup": true, verbUse: true}
+	// A context is this machine's, so a command about one asks no host, and use asks none at all.
 	run := func(args ...string) int {
-		_, _, code := runOikade(t, cli.Plain, append(args, "--data-dir", dir)...)
+		if args[0] != verbUse && !slices.Contains(args, refs["context"]) {
+			args = append(args, "--data-dir", dir)
+		}
+		_, _, code := runOikade(t, cli.Plain, args...)
 		return code
 	}
 	// namesNothing is what a verb exits given something of a kind it takes that isn't on record: 1,
@@ -50,7 +56,9 @@ func TestEveryVerbExitsAsTheGrammarSays(t *testing.T) {
 			t.Errorf("%s exits %d, not %d", what, got, want)
 		}
 	}
-	verbs := []string{"list", "status", "history", "tail", "set", "pause", "resume", "forget", "remove", "setup", "pair"}
+	verbs := []string{
+		"list", "status", "history", "tail", "set", "pause", "resume", "forget", "remove", "setup", "pair", verbUse,
+	}
 	for _, verb := range verbs {
 		for _, k := range kinds {
 			ref, ok := refs[k.word]
@@ -78,7 +86,6 @@ func TestEveryVerbExitsAsTheGrammarSays(t *testing.T) {
 		check("oikade "+verb+" Bad/Ref", run(verb, "Bad/Ref"), cli.ExitUsage)
 	}
 	// A rule's name on its own is typed wrong whether or not a host is there to say the rule's ref.
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	_, _, code := runOikade(t, cli.Plain, "pause", "nothing", "--data-dir", t.TempDir())
 	check("oikade pause nothing, with no host", code, cli.ExitUsage)
 }

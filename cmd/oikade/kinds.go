@@ -97,11 +97,14 @@ var kinds = []kind{
 		{Name: "oikade remove client/NAME", Summary: "Remove it, so its token stops working."},
 		{Name: "oikade-host add client/NAME", Summary: "Add one, on the host's machine."},
 	}},
-	{"context", "A context is a host this machine logged in to. Every command that talks to a host takes " +
-		"--context NAME.", []cli.Command{
-		{Name: "oikade list contexts", Summary: "Each, with the current one marked."},
-		{Name: "oikade login", Summary: "Trust a host's network API, and save it as a context."},
-	}},
+	{"context", "A context is context/NAME, a host this machine logged in to, as oikade list contexts names it. " +
+		"Every command that talks to a host takes --context NAME, and uses the current context without it.",
+		[]cli.Command{
+			{Name: "oikade list contexts", Summary: "Each, with the current one marked."},
+			{Name: "oikade login", Summary: "Trust a host's network API, and save it as a context."},
+			{Name: "oikade use context/NAME", Summary: "Make it the current one, which commands use."},
+			{Name: "oikade remove context/NAME", Summary: "Remove it from this machine, not its client from the host."},
+		}},
 	{string(ident.Matter), "matter is the Matter bridge.", []cli.Command{
 		{Name: "oikade status matter", Summary: "What the bridge is doing, and who's paired."},
 		{Name: "oikade history matter", Summary: "Its window, pairings, and what controllers wrote."},

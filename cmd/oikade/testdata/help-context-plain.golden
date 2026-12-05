@@ -1,0 +1,15 @@
+exit 0
+--- stdout
+A context is context/NAME, a host this machine logged in to, as oikade list
+contexts names it. Every command that talks to a host takes --context NAME, and
+uses the current context without it.
+
+Commands that take a context
+  list contexts        Each, with the current one marked.
+  login                Trust a host's network API, and save it as a context.
+  use context/NAME     Make it the current one, which commands use.
+  remove context/NAME  Remove it from this machine, not its client from the
+                       host.
+
+oikade help COMMAND says more of one.
+--- stderr
