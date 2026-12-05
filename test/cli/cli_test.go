@@ -132,7 +132,7 @@ func TestInitThenTestAndCheckPass(t *testing.T) {
 	if err != nil {
 		t.Fatalf("oikade check: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "1 rules") || strings.Contains(out, "Warning:") {
+	if !strings.Contains(out, "Your home is fine: 1 rule, 0 plugins") || strings.Contains(out, "Warning:") {
 		t.Errorf("oikade check said %q", out)
 	}
 	if out, err := run(t, bin, dir, "", "init", "--source", repo(t)); err == nil {

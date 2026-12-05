@@ -120,7 +120,7 @@ func runCheck(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	fmt.Printf("Your home is fine: %d rules, %d plugins\n", len(m.Rules), len(m.Plugins))
+	fmt.Println(homeIsFine(m))
 	if !reached {
 		return nil
 	}
@@ -129,6 +129,11 @@ func runCheck(ctx context.Context, args []string) error {
 	printHiding(os.Stderr, *devices.Registry, m.HiddenFromMatter, devices.HiddenFromMatter)
 	printUnseen(os.Stderr, *devices.Registry, m.Inventory)
 	return nil
+}
+
+// homeIsFine is what oikade check says of a home that passed it.
+func homeIsFine(m wire.Manifest) string {
+	return fmt.Sprintf("Your home is fine: %s, %s", count(len(m.Rules), "rule"), count(len(m.Plugins), "plugin"))
 }
 
 // homeManifest builds a home and asks it what it is, with your values, as a deploy does.
