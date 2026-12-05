@@ -227,8 +227,9 @@ func TestAPersonsWriteAfterARulesIsntItsAnswer(t *testing.T) {
 	}
 }
 
-// What the log records for a device's history isn't anything your automations did or saw, so a
-// replay of a log with all of it reports what it would without.
+// What the log records for a device's history isn't anything your automations did or saw, and a fan
+// that's away for a minute while nothing is written to it changes nothing, so a replay of a log with
+// all of it reports what it would without.
 func TestALogWithADevicesHistoryReplaysTheSame(t *testing.T) {
 	log := recorded(t, fanAbove(70), damp)
 	want, err := simhome.Replay(options(t, fanAbove(70)), head(monday.Add(end)), log)
@@ -597,5 +598,107 @@ func TestWritesOnStartingAreComparedWhenTheLogHasTheStart(t *testing.T) {
 	}
 	if len(r.Removed)+len(r.Added) != 0 || r.Yours != 0 {
 		t.Errorf("got removed %v, added %v and %d yours, want nothing from before the log", r.Removed, r.Added, r.Yours)
+	}
+}
+
+// awayOptions is a home whose towel rail drops to 7 while the signal anyone-home, over the hall and
+// bathroom sensors, is false. signal adds Linger or MaxAge.
+func awayOptions(t *testing.T, signal func(oikade.Signal) oikade.Signal) simhome.Options {
+	t.Helper()
+	home := oikade.NewHome(oikade.Options{})
+	presence := home.Group("presence", sensor{oikade.Hardware{Key: "hall-sensor"}, hallSensor},
+		sensor{oikade.Hardware{Key: "bathroom-sensor"}, bathroomSensor})
+	anyoneHome := signal(home.Signal("anyone-home", presence.Occupied.Any()))
+	home.Decide(towelRail).Case("away", 7, oikade.Not(anyoneHome)).Default(19)
+	simulated, err := simhome.FromHome(home, time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return simhome.Options{Home: simulated, Start: monday, Log: logging.Discard(), Devices: []simhome.Device{
+		{Name: "hall-sensor", Capabilities: []string{occupied}},
+		{Name: "bathroom-sensor", Capabilities: []string{occupied}},
+		{Name: "towel-rail", Capabilities: []string{setpoint}},
+	}}
+}
+
+func lingering(s oikade.Signal) oikade.Signal { return s.Linger(2 * time.Hour) }
+
+// A sensor that went offline while it saw someone stopped counting in the real home, so the signal's
+// Linger ran out and the towel rail dropped. A replay has it offline too, and does the same.
+func TestASensorOfflineInTheLogLeavesASignal(t *testing.T) {
+	gone := monday.Add(time.Hour)
+	log := []api.Event{
+		{Time: monday, Type: api.EventChange, Device: "hall-sensor", Capability: occupied, Value: true},
+		{Time: monday, Type: api.EventChange, Device: "bathroom-sensor", Capability: occupied, Value: false},
+		{Time: monday, Type: api.EventChange, Device: "towel-rail", Capability: setpoint, Value: 19.0},
+		{Time: gone, Type: api.EventAvailability, Device: "hall-sensor", Message: api.AvailabilityOffline, Result: "no route"},
+		{Time: gone.Add(2 * time.Hour), Type: api.EventWrite, Device: "towel-rail", Capability: setpoint, Value: 7.0, By: "case/towel-rail/setpoint/away"},
+		{Time: gone.Add(2*time.Hour + time.Second), Type: api.EventChange, Device: "towel-rail", Capability: setpoint, Value: 7.0},
+	}
+	r, err := simhome.Replay(awayOptions(t, lingering), head(monday.Add(6*time.Hour)), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Removed)+len(r.Added) != 0 || r.Deployed != 1 || r.Yours != 1 {
+		t.Fatalf("removed %v, added %v, %d deployed and %d yours, want the towel rail dropping as the Linger ran out",
+			r.Removed, r.Added, r.Deployed, r.Yours)
+	}
+
+	// Back online, it counts again, and the towel rail goes back up.
+	back := gone.Add(3 * time.Hour)
+	withBack := slices.Concat(log, []api.Event{
+		{Time: back, Type: api.EventAvailability, Device: "hall-sensor", Message: api.AvailabilityOnline},
+		{Time: back.Add(time.Minute), Type: api.EventWrite, Device: "towel-rail", Capability: setpoint, Value: 19.0},
+		{Time: back.Add(time.Minute + time.Second), Type: api.EventChange, Device: "towel-rail", Capability: setpoint, Value: 19.0},
+	})
+	r, err = simhome.Replay(awayOptions(t, lingering), head(monday.Add(6*time.Hour)), withBack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Removed)+len(r.Added) != 0 || r.Deployed != 2 {
+		t.Fatalf("with the sensor back, removed %v, added %v and %d deployed", r.Removed, r.Added, r.Deployed)
+	}
+}
+
+// A sensor that went offline before the deployed version connected was already left out when it
+// started, so what it wrote on starting is what a signal without the sensor says.
+func TestASensorOfflineBeforeTheStartIsLeftOutFromIt(t *testing.T) {
+	connected := monday.Add(30 * time.Second)
+	log := []api.Event{
+		{Time: monday, Type: api.EventChange, Device: "hall-sensor", Capability: occupied, Value: true},
+		{Time: monday, Type: api.EventChange, Device: "bathroom-sensor", Capability: occupied, Value: false},
+		{Time: monday, Type: api.EventChange, Device: "towel-rail", Capability: setpoint, Value: 19.0},
+		{Time: monday.Add(10 * time.Second), Type: api.EventAvailability, Device: "hall-sensor", Message: api.AvailabilityOffline},
+		{Time: connected, Type: api.EventProcess, Message: "connected"},
+		{Time: connected.Add(40 * time.Millisecond), Type: api.EventWrite, Device: "towel-rail", Capability: setpoint, Value: 7.0},
+		{Time: connected.Add(90 * time.Millisecond), Type: api.EventChange, Device: "towel-rail", Capability: setpoint, Value: 7.0},
+	}
+	r, err := simhome.Replay(awayOptions(t, lingering), head(connected.Add(time.Hour)), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.From.Equal(connected) || len(r.Removed)+len(r.Added) != 0 || r.Deployed != 1 || r.Yours != 1 {
+		t.Fatalf("from %s, removed %v, added %v, %d deployed and %d yours, want the towel rail dropped on starting",
+			r.From, r.Removed, r.Added, r.Deployed, r.Yours)
+	}
+}
+
+// A replay can't see a device go quiet, so a signal's MaxAge only ever leaves out one the log has
+// offline, and the report says so.
+func TestASignalsMaxAgeGetsANote(t *testing.T) {
+	log := []api.Event{{Time: monday, Type: api.EventChange, Device: "hall-sensor", Capability: occupied, Value: true}}
+	r, err := simhome.Replay(awayOptions(t, func(s oikade.Signal) oikade.Signal { return s.MaxAge(time.Hour) }), head(monday.Add(time.Hour)), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(r.Notes, func(n string) bool { return strings.HasPrefix(n, "signal/anyone-home has a MaxAge") }) {
+		t.Fatalf("Notes = %q", r.Notes)
+	}
+	r, err = simhome.Replay(awayOptions(t, lingering), head(monday.Add(time.Hour)), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Notes) != 0 {
+		t.Fatalf("Notes = %q, want none without a MaxAge", r.Notes)
 	}
 }

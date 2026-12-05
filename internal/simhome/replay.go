@@ -8,9 +8,11 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"oikade.dev/internal/control"
+	"oikade.dev/internal/engine"
 	"oikade.dev/internal/host/api"
 	"oikade.dev/internal/ident"
 )
@@ -145,26 +147,8 @@ func Replay(o Options, head ReplayHeader, events []api.Event) (Report, error) {
 	if head.Since.After(r.From) {
 		r.From = head.Since
 	}
-	// A device's changes at the same moment came in one report, which the host took in as a whole.
-	for len(outside) > 0 {
-		e, n := outside[0], 1
-		for n < len(outside) && outside[n].Device == e.Device && outside[n].Time.Equal(e.Time) {
-			n++
-		}
-		report := map[string]any{}
-		for _, c := range outside[:n] {
-			report[c.Capability] = c.Value
-		}
-		outside = outside[n:]
-		if err := sim.replayTo(e.Time); err != nil {
-			return Report{}, err
-		}
-		if err := sim.Report(e.Device, report); err != nil {
-			return Report{}, fmt.Errorf("replaying %s at %s: %w", e.Device, e.Time, err)
-		}
-		if e.Time.After(r.From) {
-			r.Changes += n
-		}
+	if r.Changes, err = sim.feed(outside, r.From); err != nil {
+		return Report{}, err
 	}
 	if err := sim.replayTo(r.To); err != nil {
 		return Report{}, err
@@ -192,6 +176,9 @@ func Replay(o Options, head ReplayHeader, events []api.Event) (Report, error) {
 	r.Skipped = maps.Clone(sim.skipped)
 	sim.mu.Unlock()
 	r.Notes = notes(events, r.From, r.To, o.Location)
+	if aging := maxAged(o.Home.Signals); aging != "" {
+		r.Notes = append(r.Notes, aging+", which a replay can't apply: the event log keeps only changes, so a device counts as reporting while it's online")
+	}
 	if o.Location.String() == hostZone {
 		r.Notes = append(r.Notes, "The host didn't name its time zone, so a clock change in the log throws times of day out")
 	}
@@ -205,8 +192,53 @@ func Replay(o Options, head ReplayHeader, events []api.Event) (Report, error) {
 	return r, nil
 }
 
-// replayTo moves the clock on, with every device still reporting. A device that went quiet in the
-// real home looks alive here, which the log can't tell apart from one with nothing new to say.
+// feed puts what came from outside into the home, each at its time, and counts the changes after from.
+func (s *Sim) feed(outside []api.Event, from time.Time) (int, error) {
+	known := map[string]bool{}
+	for _, d := range s.devices {
+		known[d.Name] = true
+	}
+	changes := 0
+	for len(outside) > 0 {
+		e, n := outside[0], 1
+		if e.Type == api.EventAvailability {
+			outside = outside[1:]
+			if !known[e.Device] {
+				continue
+			}
+			if err := s.replayTo(e.Time); err != nil {
+				return 0, err
+			}
+			if err := s.went(e.Device, e.Message != api.AvailabilityOffline, e.Time); err != nil {
+				return 0, fmt.Errorf("replaying %s at %s: %w", e.Device, e.Time, err)
+			}
+			continue
+		}
+		// A device's changes at the same moment came in one report, which the host took in as a whole.
+		for n < len(outside) && outside[n].Type == api.EventChange && outside[n].Device == e.Device && outside[n].Time.Equal(e.Time) {
+			n++
+		}
+		report := map[string]any{}
+		for _, c := range outside[:n] {
+			report[c.Capability] = c.Value
+		}
+		outside = outside[n:]
+		if err := s.replayTo(e.Time); err != nil {
+			return 0, err
+		}
+		if err := s.Report(e.Device, report); err != nil {
+			return 0, fmt.Errorf("replaying %s at %s: %w", e.Device, e.Time, err)
+		}
+		if e.Time.After(from) {
+			changes += n
+		}
+	}
+	return changes, nil
+}
+
+// replayTo moves the clock on, with every device that's online still reporting. A device that went
+// quiet in the real home looks alive here, which the log can't tell apart from one with nothing new
+// to say.
 func (s *Sim) replayTo(to time.Time) error {
 	for s.clock.Now().Before(to) {
 		if err := s.Advance(min(to.Sub(s.clock.Now()), seenEvery)); err != nil {
@@ -214,12 +246,43 @@ func (s *Sim) replayTo(to time.Time) error {
 		}
 		if now := s.clock.Now(); now.Sub(s.swept) >= seenEvery {
 			s.swept = now
+			live := s.store.Liveness()
 			for _, d := range s.devices {
-				s.store.Seen(key(d.Name), now)
+				if !live[d.Name].Offline {
+					s.store.Seen(key(d.Name), now)
+				}
 			}
 		}
 	}
 	return nil
+}
+
+// went has a device go offline or come back, as the log says it did. One coming back counts as
+// reporting from then, as replayTo counts every device that's online, so a signal's MaxAge doesn't
+// leave it out for the time it was away.
+func (s *Sim) went(device string, online bool, at time.Time) error {
+	if online {
+		s.store.Seen(key(device), at)
+	}
+	return s.Availability(device, online)
+}
+
+// maxAged names the signals with a MaxAge, which leave out a device that has gone quiet, or is empty
+// when there are none.
+func maxAged(signals []engine.Signal) string {
+	var names []string
+	for _, sig := range signals {
+		if sig.MaxAge > 0 {
+			names = append(names, engine.SignalRef(sig.Name).String())
+		}
+	}
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0] + " has a MaxAge"
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + " have a MaxAge"
 }
 
 // processStart is when the deployed version's process started as the log began: the first process
@@ -328,7 +391,7 @@ func startingValues(devices []Device, outside []api.Event, start time.Time) []ap
 	}
 	return slices.DeleteFunc(outside, func(e api.Event) bool {
 		values := byName[e.Device]
-		if _, known := values[e.Capability]; known || e.Time.Sub(start) > startingFor {
+		if _, known := values[e.Capability]; known || e.Type != api.EventChange || e.Time.Sub(start) > startingFor {
 			return false
 		}
 		values[e.Capability] = e.Value
@@ -337,24 +400,33 @@ func startingValues(devices []Device, outside []api.Event, start time.Time) []ap
 }
 
 // valuesAtStart moves every change before start into the devices, the last of each being its value,
-// and returns the changes left. A log that has the deployed version starting has what devices said
-// before it, which the process only saw as how they were when it connected.
+// and whether each was offline, and returns the events left. A log that has the deployed version
+// starting has what devices said before it, which the process only saw as how they were when it
+// connected.
 func valuesAtStart(devices []Device, outside []api.Event, start time.Time) []api.Event {
-	byName := map[string]map[string]any{}
-	for _, d := range devices {
-		byName[d.Name] = d.Values
+	byName := map[string]*Device{}
+	for i := range devices {
+		byName[devices[i].Name] = &devices[i]
 	}
 	return slices.DeleteFunc(outside, func(e api.Event) bool {
 		if !e.Time.Before(start) {
 			return false
 		}
-		byName[e.Device][e.Capability] = e.Value
+		d := byName[e.Device]
+		switch {
+		case d == nil:
+		case e.Type == api.EventAvailability:
+			d.Offline = e.Message == api.AvailabilityOffline
+		default:
+			d.Values[e.Capability] = e.Value
+		}
 		return true
 	})
 }
 
-// withoutEchoes is the changes that came from outside your automations: a person, a sensor. Feeding
-// in the rest would have the deployed version's writes happen whatever your code does. A switch
+// withoutEchoes is what came from outside your automations: a person, a sensor, a device going
+// offline or coming back. Feeding in the rest would have the deployed version's writes happen
+// whatever your code does. A switch
 // answers once with the value written, so anything else is someone changing it. A level may pass
 // through several values on the way, so any change soon after the write is its answer.
 func withoutEchoes(events []api.Event) []api.Event {
@@ -369,6 +441,8 @@ func withoutEchoes(events []api.Event) []api.Event {
 		case e.Type == api.EventWrite:
 			// A person's: what changes next is theirs, not the device answering an earlier write.
 			delete(wrote, t)
+		case e.Type == api.EventAvailability:
+			out = append(out, e)
 		case e.Type == api.EventChange:
 			w, ok := wrote[t]
 			if !ok || e.Time.Sub(w.Time) > echoWindow {
