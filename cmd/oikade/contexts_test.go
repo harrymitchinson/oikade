@@ -88,6 +88,7 @@ func TestTargetChoosesTheHost(t *testing.T) {
 func saveContexts(t *testing.T) {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv(tokenEnv, "")
 	if err := saveConfig(clientConfig{Current: "home", Contexts: map[string]hostContext{
 		"home": {Address: "europa.local:8443", Pin: "sha256:9f2c41d0a7b3e8f6", Token: "oik_x"},
 		"lab":  {Address: "10.0.0.4:8443", Pin: "sha256:0b7d5e2a91c4f3e8", Token: "oik_y"},
@@ -104,7 +105,8 @@ func TestUseAndRemoveContexts(t *testing.T) {
 		saveContexts(t)
 		var b bytes.Buffer
 		for _, args := range []string{
-			"use context/lab", "use context/lab", "use context/nowhere", "remove context/nowhere context/home",
+			"use context/lab", "use context/lab", "use context/ci", "use context/lab", "use context/nowhere",
+			"remove context/nowhere context/home",
 			"remove context/lab", "list contexts", "remove context/home context/ci", "list contexts",
 		} {
 			out, errs, code := runOikade(t, printer, strings.Fields(args)...)
@@ -162,11 +164,12 @@ func TestUseAndRemoveTakeAContext(t *testing.T) {
 	}
 }
 
-// A context's name is whatever oikade login was given, and its ref reads back as that name.
+// A context's name is whatever oikade login was given, and its ref is that name, as oikade list contexts
+// shows it, after context/.
 func TestAContextsRefReadsBack(t *testing.T) {
-	for _, name := range []string{"lab", "pi.home", "fe80::1", "a/b", "50%", "Mon Labo"} {
+	for _, name := range []string{"lab", "pi.home", "fe80::1%en0", "a/b", "50%25", "Mon Labo"} {
 		got, ok, err := contextOf(contextRef(name))
-		if !ok || err != nil || got != name {
+		if !ok || err != nil || got != name || contextRef(name) != "context/"+name {
 			t.Errorf("%q's ref, %s, reads back as %q, %v, %v", name, contextRef(name), got, ok, err)
 		}
 	}

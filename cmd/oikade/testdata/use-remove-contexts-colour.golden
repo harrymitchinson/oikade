@@ -8,6 +8,17 @@ Commands already use context/lab, at 10.0.0.4:8443
 --- stderr
 exit 0
 
+$ oikade use context/ci
+[32m✓[0m Commands use context/ci now, at 10.0.0.5:8443, unless you give --context or --data-dir
+--- stderr
+[33m![0m [33mWarning:[0m context/ci takes its token from OIKADE_TOKEN, which isn't set, so the host refuses commands until it is
+exit 0
+
+$ oikade use context/lab
+[32m✓[0m Commands use context/lab now, at 10.0.0.4:8443, unless you give --context or --data-dir
+--- stderr
+exit 0
+
 $ oikade use context/nowhere
 --- stderr
 [31m✗[0m [31mError:[0m there's no context/nowhere on this machine

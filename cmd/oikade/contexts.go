@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,13 +209,14 @@ func runLogin(ctx context.Context, args []string) error {
 }
 
 // contextKind starts a context's ref, as in context/lab. A context is this machine's, not the host's,
-// and its name is whatever oikade login was given, so it isn't one of ident's kinds.
+// and its name is whatever oikade login was given, so it isn't one of ident's kinds, and its ref is
+// its name as it was given, as --context and oikade list contexts have it.
 const contextKind = "context"
 
 // verbUse makes a context the current one.
 const verbUse = "use"
 
-func contextRef(name string) string { return contextKind + "/" + url.PathEscape(name) }
+func contextRef(name string) string { return contextKind + "/" + name }
 
 // contextOf is the name of the context arg names by its ref, and false if arg isn't a context's ref.
 func contextOf(arg string) (string, bool, error) {
@@ -224,12 +224,11 @@ func contextOf(arg string) (string, bool, error) {
 	if !ok {
 		return "", false, nil
 	}
-	name, err := url.PathUnescape(rest)
-	if err != nil || name == "" {
+	if rest == "" {
 		return "", true, cli.UsageErrorf("%s isn't a context's ref: give one as context/NAME, as oikade list contexts "+
 			"shows it", arg)
 	}
-	return name, true, nil
+	return rest, true, nil
 }
 
 // noContexts is the error for contexts this machine hasn't saved, and what became of the rest.
@@ -295,13 +294,21 @@ func runUse(_ context.Context, args []string) error {
 			return failedJSON(*asJSON, ref, err)
 		}
 	}
+	warning := ""
+	if c.Token == "" && os.Getenv(tokenEnv) == "" {
+		warning = fmt.Sprintf("%s takes its token from %s, which isn't set, so the host refuses commands until it is",
+			ref, tokenEnv)
+	}
 	switch {
 	case *asJSON:
-		return printJSON(std.out, changedJSON{OK: true, Ref: ref})
+		return printJSON(std.out, changedJSON{OK: true, Ref: ref, Warning: warning})
 	case was == name:
 		std.out.Printf("Commands already use %s, at %s\n", ref, c.Address)
 	default:
 		std.out.Done("Commands use %s now, at %s, unless you give --context or --data-dir", ref, c.Address)
+	}
+	if warning != "" {
+		std.err.Warn("%s", warning)
 	}
 	return nil
 }
