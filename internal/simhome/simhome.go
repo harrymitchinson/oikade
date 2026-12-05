@@ -57,8 +57,8 @@ type Home struct {
 
 // Device is a simulated device.
 type Device struct {
-	Name, Room   string
-	Capabilities []string
+	Hardware, Room string
+	Capabilities   []string
 	// DeviceTypes are what it is, which a room write can be limited to.
 	DeviceTypes []devicetype.Type
 	Values      map[string]any
@@ -177,23 +177,23 @@ func New(o Options) (*Sim, error) {
 	s.store = hub.NewStore(logging.Discard())
 	metas := map[ident.ID]hub.Meta{}
 	for _, d := range o.Devices {
-		metas[key(d.Name)] = hub.Meta{
+		metas[key(d.Hardware)] = hub.Meta{
 			Room: d.Room, Instance: instance, Control: s.entries(d), DeviceTypes: d.DeviceTypes,
 		}
 	}
 	s.store.SetDevices(instance, metas)
 	for _, d := range o.Devices {
-		s.store.Discovered(key(d.Name), driver.Info{Found: true, Capabilities: d.Capabilities})
+		s.store.Discovered(key(d.Hardware), driver.Info{Found: true, Capabilities: d.Capabilities})
 		for _, name := range slices.Sorted(maps.Keys(d.Values)) {
 			v, err := capability.Validate(name, d.Values[name])
 			if err != nil {
-				return nil, fmt.Errorf("device %s: %w", d.Name, err)
+				return nil, fmt.Errorf("device %s: %w", d.Hardware, err)
 			}
-			s.store.Changed(driver.Update{Device: key(d.Name), Capability: name, Value: v, Time: o.Start})
+			s.store.Changed(driver.Update{Device: key(d.Hardware), Capability: name, Value: v, Time: o.Start})
 		}
-		s.store.Seen(key(d.Name), o.Start)
+		s.store.Seen(key(d.Hardware), o.Start)
 		if d.Offline {
-			s.store.Availability(key(d.Name), false)
+			s.store.Availability(key(d.Hardware), false)
 		}
 	}
 	if err := s.start(); err != nil {
@@ -207,7 +207,7 @@ func key(name string) ident.ID {
 }
 
 func (s *Sim) entries(d Device) []control.Entry {
-	return wire.SettingsFor(s.home.Control, d.Name, d.Room, d.DeviceTypes, d.Capabilities)
+	return wire.SettingsFor(s.home.Control, d.Hardware, d.Room, d.DeviceTypes, d.Capabilities)
 }
 
 // start begins a process's life, from what the last one left.
@@ -307,7 +307,7 @@ func (s *Sim) start() error {
 // notice has the engine take up the device list, which a restart gives it afresh.
 func (s *Sim) notice(eng *engine.Engine) {
 	for _, d := range s.devices {
-		eng.ControlChanged(key(d.Name))
+		eng.ControlChanged(key(d.Hardware))
 	}
 }
 
@@ -446,7 +446,7 @@ func (s *Sim) Availability(device string, online bool) error {
 // Move puts a device in another room, as a declaration does, then waits for the home to catch
 // up. An empty room is none.
 func (s *Sim) Move(device, room string) error {
-	i := slices.IndexFunc(s.devices, func(d Device) bool { return d.Name == device })
+	i := slices.IndexFunc(s.devices, func(d Device) bool { return d.Hardware == device })
 	if i < 0 {
 		return fmt.Errorf("no device %s", device)
 	}
@@ -454,7 +454,7 @@ func (s *Sim) Move(device, room string) error {
 	s.devices[i].Room = room
 	metas := map[ident.ID]hub.Meta{}
 	for _, d := range s.devices {
-		metas[key(d.Name)] = hub.Meta{
+		metas[key(d.Hardware)] = hub.Meta{
 			Room: d.Room, Instance: instance, Control: s.entries(d), DeviceTypes: d.DeviceTypes,
 		}
 	}

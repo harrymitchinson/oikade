@@ -43,10 +43,10 @@ func awaySim(t *testing.T, signal func(oikade.Signal) oikade.Signal, decide func
 	}
 	log := testkit.Logs(t)
 	sim, err := simhome.New(simhome.Options{Home: simulated, Start: monday, Log: log.Logger, Devices: []simhome.Device{
-		{Name: "hall-sensor", Capabilities: []string{occupied}, Values: map[string]any{occupied: true}},
-		{Name: "bathroom-sensor", Capabilities: []string{occupied}, Values: map[string]any{occupied: false}},
-		{Name: "towel-rail", Capabilities: []string{setpoint}, Values: map[string]any{setpoint: 19.0}},
-		{Name: "hall-lamp", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "hall-sensor", Capabilities: []string{occupied}, Values: map[string]any{occupied: true}},
+		{Hardware: "bathroom-sensor", Capabilities: []string{occupied}, Values: map[string]any{occupied: false}},
+		{Hardware: "towel-rail", Capabilities: []string{setpoint}, Values: map[string]any{setpoint: 19.0}},
+		{Hardware: "hall-lamp", Capabilities: []string{on}, Values: map[string]any{on: false}},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -147,8 +147,8 @@ func TestASignalOfOneOfflineSensorIsFalse(t *testing.T) {
 	}
 	log := testkit.Logs(t)
 	sim, err := simhome.New(simhome.Options{Home: simulated, Start: monday, Log: log.Logger, Devices: []simhome.Device{
-		{Name: "hall-sensor", Capabilities: []string{occupied}, Values: map[string]any{occupied: true}},
-		{Name: "hall-lamp", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "hall-sensor", Capabilities: []string{occupied}, Values: map[string]any{occupied: true}},
+		{Hardware: "hall-lamp", Capabilities: []string{on}, Values: map[string]any{on: false}},
 	}})
 	if err != nil {
 		t.Fatal(err)

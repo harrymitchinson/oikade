@@ -27,8 +27,8 @@ func TestACaseWhoseRoomLosesItsLastMemberWarnsOnce(t *testing.T) {
 	sim, err := simhome.New(simhome.Options{
 		Home: simulated, Start: monday, Log: logs.Logger,
 		Devices: []simhome.Device{
-			{Name: "sensor", Room: "hall", Capabilities: []string{occupied}, Values: map[string]any{occupied: true}},
-			{Name: "lamp", Capabilities: []string{on}, Values: map[string]any{on: false}},
+			{Hardware: "sensor", Room: "hall", Capabilities: []string{occupied}, Values: map[string]any{occupied: true}},
+			{Hardware: "lamp", Capabilities: []string{on}, Values: map[string]any{on: false}},
 		},
 	})
 	if err != nil {
@@ -82,9 +82,9 @@ func TestARoomsDecisionHoldsTheDevicesThereNow(t *testing.T) {
 	sim, err := simhome.New(simhome.Options{
 		Home: simulated, Start: monday,
 		Devices: []simhome.Device{
-			{Name: "ceiling", Room: "hall", Capabilities: []string{on}, Values: map[string]any{on: false}},
-			{Name: "lamp", Room: "hall", Capabilities: []string{on}, Values: map[string]any{on: true}},
-			{Name: "spare", Room: "attic", Capabilities: []string{on}, Values: map[string]any{on: false}},
+			{Hardware: "ceiling", Room: "hall", Capabilities: []string{on}, Values: map[string]any{on: false}},
+			{Hardware: "lamp", Room: "hall", Capabilities: []string{on}, Values: map[string]any{on: true}},
+			{Hardware: "spare", Room: "attic", Capabilities: []string{on}, Values: map[string]any{on: false}},
 		},
 	})
 	if err != nil {

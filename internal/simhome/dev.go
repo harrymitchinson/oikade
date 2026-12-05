@@ -26,11 +26,11 @@ func Declared(inventory []wire.DeviceDeclaration) []Device {
 			typ = ""
 		}
 		out = append(out, Device{
-			Name: d.Hardware, Room: d.Room, Capabilities: d.Capabilities,
+			Hardware: d.Hardware, Room: d.Room, Capabilities: d.Capabilities,
 			DeviceTypes: devicetype.Of(typ, "", d.Capabilities),
 		})
 	}
-	slices.SortFunc(out, func(a, b Device) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(out, func(a, b Device) int { return strings.Compare(a.Hardware, b.Hardware) })
 	return out
 }
 
@@ -151,15 +151,15 @@ func (s *Sim) status(out io.Writer) {
 	_, _ = fmt.Fprintln(out, s.Now().Format("Mon 15:04"))
 	for _, d := range s.devices {
 		for _, name := range d.Capabilities {
-			v, ok := s.Value(d.Name, name)
+			v, ok := s.Value(d.Hardware, name)
 			if !ok {
-				_, _ = fmt.Fprintf(out, "  %s: not reported\n", ident.CapabilityRef(d.Name, name))
+				_, _ = fmt.Fprintf(out, "  %s: not reported\n", ident.CapabilityRef(d.Hardware, name))
 				continue
 			}
-			line := fmt.Sprintf("  %s: %v", ident.CapabilityRef(d.Name, name), v)
-			i := slices.IndexFunc(s.Claims(d.Name, name), func(c Claim) bool { return c.Winner })
+			line := fmt.Sprintf("  %s: %v", ident.CapabilityRef(d.Hardware, name), v)
+			i := slices.IndexFunc(s.Claims(d.Hardware, name), func(c Claim) bool { return c.Winner })
 			if i >= 0 {
-				line += ", held by " + s.Claims(d.Name, name)[i].Source
+				line += ", held by " + s.Claims(d.Hardware, name)[i].Source
 			}
 			_, _ = fmt.Fprintln(out, line)
 		}

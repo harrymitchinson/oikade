@@ -53,8 +53,8 @@ func options(t *testing.T, home *oikade.Home) simhome.Options {
 		t.Fatal(err)
 	}
 	return simhome.Options{Home: simulated, Start: monday, Log: logging.Discard(), Devices: []simhome.Device{
-		{Name: "sensor", Capabilities: []string{humidity}, Values: map[string]any{humidity: 40.0}},
-		{Name: "fan", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "sensor", Capabilities: []string{humidity}, Values: map[string]any{humidity: 40.0}},
+		{Hardware: "fan", Capabilities: []string{on}, Values: map[string]any{on: false}},
 	}}
 }
 
@@ -177,7 +177,7 @@ func TestAPersonsWritesArentYourAutomations(t *testing.T) {
 	)
 	slices.SortStableFunc(log, func(a, b api.Event) int { return a.Time.Compare(b.Time) })
 	opts := options(t, fanAbove(70))
-	opts.Devices = append(opts.Devices, simhome.Device{Name: "lamp", Capabilities: []string{on}, Values: map[string]any{on: false}})
+	opts.Devices = append(opts.Devices, simhome.Device{Hardware: "lamp", Capabilities: []string{on}, Values: map[string]any{on: false}})
 	r, err := simhome.Replay(opts, head(monday.Add(end)), log)
 	if err != nil {
 		t.Fatal(err)
@@ -202,8 +202,8 @@ func TestAPersonsWriteAfterARulesIsntItsAnswer(t *testing.T) {
 	home.Flow("shade", func(r *oikade.FlowRun) { r.Set(blind.To(50)) }).When(contactOf("door"))
 	opts := options(t, home)
 	opts.Devices = append(opts.Devices,
-		simhome.Device{Name: "door", Capabilities: []string{contact}, Values: map[string]any{contact: false}},
-		simhome.Device{Name: "blind", Capabilities: []string{position}, Values: map[string]any{position: 0.0}},
+		simhome.Device{Hardware: "door", Capabilities: []string{contact}, Values: map[string]any{contact: false}},
+		simhome.Device{Hardware: "blind", Capabilities: []string{position}, Values: map[string]any{position: 0.0}},
 	)
 	at := monday.Add(time.Hour)
 	log := []api.Event{
@@ -329,7 +329,7 @@ func TestReplayMakesNoOutsideCalls(t *testing.T) {
 		r.Set(switchOf("fan").To(true))
 	}).When(contactOf("door"))
 	opts := options(t, home)
-	opts.Devices = append(opts.Devices, simhome.Device{Name: "door", Capabilities: []string{contact}, Values: map[string]any{contact: false}})
+	opts.Devices = append(opts.Devices, simhome.Device{Hardware: "door", Capabilities: []string{contact}, Values: map[string]any{contact: false}})
 	log := []api.Event{
 		{Time: monday, Type: api.EventChange, Device: "door", Capability: contact, Value: false},
 		{Time: monday.Add(time.Minute), Type: api.EventChange, Device: "door", Capability: contact, Value: true},
@@ -615,9 +615,9 @@ func awayOptions(t *testing.T, signal func(oikade.Signal) oikade.Signal) simhome
 		t.Fatal(err)
 	}
 	return simhome.Options{Home: simulated, Start: monday, Log: logging.Discard(), Devices: []simhome.Device{
-		{Name: "hall-sensor", Capabilities: []string{occupied}},
-		{Name: "bathroom-sensor", Capabilities: []string{occupied}},
-		{Name: "towel-rail", Capabilities: []string{setpoint}},
+		{Hardware: "hall-sensor", Capabilities: []string{occupied}},
+		{Hardware: "bathroom-sensor", Capabilities: []string{occupied}},
+		{Hardware: "towel-rail", Capabilities: []string{setpoint}},
 	}}
 }
 

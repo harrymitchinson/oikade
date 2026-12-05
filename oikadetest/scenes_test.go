@@ -73,17 +73,17 @@ func filmDevices() []oikadetest.Device {
 	brightness, position := string(oikade.Brightness), string(oikade.Position)
 	light := func(name string) oikadetest.Device {
 		return oikadetest.Device{
-			Name: name, Room: "living", DeviceType: oikade.DimmableLight{}, Capabilities: []string{on, brightness},
+			Hardware: name, Room: "living", DeviceType: oikade.DimmableLight{}, Capabilities: []string{on, brightness},
 			Values: map[string]any{on: false, brightness: 100.0},
 		}
 	}
 	return []oikadetest.Device{
 		light("living-lamp"), light("living-spot"),
 		{
-			Name: "living-tv", Room: "living", DeviceType: oikade.OnOffPlugInUnit{}, Capabilities: []string{on},
+			Hardware: "living-tv", Room: "living", DeviceType: oikade.OnOffPlugInUnit{}, Capabilities: []string{on},
 			Values: map[string]any{on: false},
 		},
-		{Name: "living-shutter", Room: "living", Capabilities: []string{position}, Values: map[string]any{position: 0.0}},
+		{Hardware: "living-shutter", Room: "living", Capabilities: []string{position}, Values: map[string]any{position: 0.0}},
 	}
 }
 
@@ -122,13 +122,13 @@ func downstairsDevices() []oikadetest.Device {
 	brightness, locked := string(oikade.Brightness), string(oikade.Locked)
 	light := func(name, room string) oikadetest.Device {
 		return oikadetest.Device{
-			Name: name, Room: room, DeviceType: oikade.DimmableLight{}, Capabilities: []string{on, brightness},
+			Hardware: name, Room: room, DeviceType: oikade.DimmableLight{}, Capabilities: []string{on, brightness},
 			Values: map[string]any{on: false, brightness: 100.0},
 		}
 	}
 	lock := func(name, room string) oikadetest.Device {
 		return oikadetest.Device{
-			Name: name, Room: room, Capabilities: []string{locked}, Values: map[string]any{locked: false},
+			Hardware: name, Room: room, Capabilities: []string{locked}, Values: map[string]any{locked: false},
 		}
 	}
 	return []oikadetest.Device{
@@ -201,7 +201,7 @@ func lockUpHome() *oikade.Home {
 
 func TestExample4ALookInTwoScenes(t *testing.T) {
 	devices := append(downstairsDevices(), oikadetest.Device{
-		Name: "living-tv", Room: "living", DeviceType: oikade.OnOffPlugInUnit{}, Capabilities: []string{on},
+		Hardware: "living-tv", Room: "living", DeviceType: oikade.OnOffPlugInUnit{}, Capabilities: []string{on},
 		Values: map[string]any{on: true},
 	})
 	h := oikadetest.New(t, lockUpHome(), oikadetest.Options{Start: at("23:00"), Devices: devices})
@@ -248,12 +248,12 @@ func acDevices() []oikadetest.Device {
 	open, occupied := string(oikade.Open), string(oikade.Occupied)
 	return []oikadetest.Device{
 		{
-			Name: "chamber-ac", Room: "chamber", Capabilities: []string{on, setpoint, mode},
+			Hardware: "chamber-ac", Room: "chamber", Capabilities: []string{on, setpoint, mode},
 			Values: map[string]any{on: false, setpoint: 25.0, mode: string(oikade.ModeHeat)},
 		},
-		{Name: "chamber-window", Room: "chamber", Capabilities: []string{open}, Values: map[string]any{open: false}},
+		{Hardware: "chamber-window", Room: "chamber", Capabilities: []string{open}, Values: map[string]any{open: false}},
 		{
-			Name: "chamber-sensor", Room: "chamber", Capabilities: []string{occupied, temperature},
+			Hardware: "chamber-sensor", Room: "chamber", Capabilities: []string{occupied, temperature},
 			Values: map[string]any{occupied: true, temperature: 24.0},
 		},
 	}
@@ -391,7 +391,7 @@ func windowOpenedHome() *oikade.Home {
 
 func TestALatchedSceneAppliesUntilItsConditionOrARelease(t *testing.T) {
 	devices := append(acDevices(), oikadetest.Device{
-		Name: "living-tv", Room: "living", DeviceType: oikade.OnOffPlugInUnit{}, Capabilities: []string{on},
+		Hardware: "living-tv", Room: "living", DeviceType: oikade.OnOffPlugInUnit{}, Capabilities: []string{on},
 		Values: map[string]any{on: false},
 	})
 	devices[2].Values[string(oikade.Occupied)] = false
@@ -451,18 +451,18 @@ func outingDevices() []oikadetest.Device {
 	occupied, brightness, locked := string(oikade.Occupied), string(oikade.Brightness), string(oikade.Locked)
 	light := func(name, room string, isOn bool) oikadetest.Device {
 		return oikadetest.Device{
-			Name: name, Room: room, DeviceType: oikade.DimmableLight{}, Capabilities: []string{on, brightness},
+			Hardware: name, Room: room, DeviceType: oikade.DimmableLight{}, Capabilities: []string{on, brightness},
 			Values: map[string]any{on: isOn, brightness: 100.0},
 		}
 	}
 	sensor := func(name, room string, isOccupied bool) oikadetest.Device {
 		return oikadetest.Device{
-			Name: name, Room: room, Capabilities: []string{occupied}, Values: map[string]any{occupied: isOccupied},
+			Hardware: name, Room: room, Capabilities: []string{occupied}, Values: map[string]any{occupied: isOccupied},
 		}
 	}
 	lock := func(name, room string) oikadetest.Device {
 		return oikadetest.Device{
-			Name: name, Room: room, Capabilities: []string{locked}, Values: map[string]any{locked: false},
+			Hardware: name, Room: room, Capabilities: []string{locked}, Values: map[string]any{locked: false},
 		}
 	}
 	return []oikadetest.Device{
@@ -523,7 +523,7 @@ func TestAnInnerLingerEndsWithTheOuterScene(t *testing.T) {
 	away := home.Scene("away", oikade.Not(sensors.Occupied.Any())).Set(tv)
 	home.Scenes().Rank(away).Default(home.Look("lamp-off").Set(LivingLamp.On.To(false)))
 	devices := append(outingDevices(), oikadetest.Device{
-		Name: "living-tv", Room: "living", DeviceType: oikade.OnOffPlugInUnit{}, Capabilities: []string{on},
+		Hardware: "living-tv", Room: "living", DeviceType: oikade.OnOffPlugInUnit{}, Capabilities: []string{on},
 		Values: map[string]any{on: false},
 	})
 	h := oikadetest.New(t, home, oikadetest.Options{Start: at("19:00"), Devices: devices})

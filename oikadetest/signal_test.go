@@ -46,10 +46,10 @@ func awayDevices(hall, bathroom any) []oikadetest.Device {
 		return map[string]any{occupied: v}
 	}
 	return []oikadetest.Device{
-		{Name: "hall-sensor", Capabilities: []string{occupied}, Values: reported(hall)},
-		{Name: "bathroom-sensor", Capabilities: []string{occupied}, Values: reported(bathroom)},
-		{Name: "towel-rail", Capabilities: []string{setpoint}, Values: map[string]any{setpoint: 19.0}},
-		{Name: "lounge-shutter", Capabilities: []string{position}, Values: map[string]any{position: 0.0}},
+		{Hardware: "hall-sensor", Capabilities: []string{occupied}, Values: reported(hall)},
+		{Hardware: "bathroom-sensor", Capabilities: []string{occupied}, Values: reported(bathroom)},
+		{Hardware: "towel-rail", Capabilities: []string{setpoint}, Values: map[string]any{setpoint: 19.0}},
+		{Hardware: "lounge-shutter", Capabilities: []string{position}, Values: map[string]any{position: 0.0}},
 	}
 }
 
