@@ -5,7 +5,7 @@
 # context. How it works is in docs/planning.md's Factory section.
 #
 # Usage: hack/factory <command>   (hack/factory help lists the commands)
-# shellcheck disable=SC2016,SC2329 # $s and the like are jq's, and cmd_$cmd is called from the block at the end
+# shellcheck disable=SC2016 # $s and the like are jq's variables
 set -euo pipefail
 
 JOBS="${FACTORY_JOBS:-3}"
@@ -39,9 +39,8 @@ SCHEMA='{"type":"object","properties":{
 
 die() { echo "Error: $*" >&2; exit 1; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
-# A time as digits, so a question's time compares with a comment's, whose file
-# name starts with it.
-stamp() { date -u +%Y%m%d%H%M%S; }
+# digits TIME: an ISO 8601 time, or a comment file's name, as digits that compare.
+digits() { tr -cd 0-9 <<<"$1" | cut -c1-14; }
 plan() { CLAUDECODE=1 "$PLAN" "$@"; }
 dirs() { mkdir -p "$STATE/jobs" "$STATE/logs" "$STATE/waiting" "$STATE/stopped" "$STATE/failures"; }
 domain() { echo "gui/$(id -u)"; }
@@ -65,34 +64,58 @@ notify() {
 	osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Oikade factory"' -e 'end run' "$*" >/dev/null 2>&1 || true
 }
 
-# alive PID: the job's claude is still running.
-alive() { [[ -n "$1" ]] && kill -0 "$1" 2>/dev/null && ps -p "$1" -o command= 2>/dev/null | grep -q claude; }
+# A PID can be reused, after a restart say, so a job is running only while its
+# PID runs its own session.
+running() {
+	local pid
+	pid=$(jq -r .pid "$1")
+	kill -0 "$pid" 2>/dev/null && ps -p "$pid" -o command= 2>/dev/null | grep -qF -- "--session-id $(jq -r .session "$1")"
+}
 
-# live: the job files of the jobs still running.
 live() {
 	local f
 	for f in "$STATE"/jobs/*.json; do
 		[[ -e "$f" ]] || continue
-		if alive "$(jq -r .pid "$f")"; then echo "$f"; fi
+		if running "$f"; then echo "$f"; fi
 	done
+}
+
+# tree PID PS: PID and every process under it, from one ps -eo pid=,ppid= listing.
+tree() {
+	local k
+	echo "$1"
+	while read -r k; do tree "$k" "$2"; done < <(awk -v p="$1" '$2 == p {print $1}' <<<"$2")
+}
+
+# end JOB_FILE: end a job and everything it started, such as make test or a merge.
+end() {
+	local pids tries=50
+	running "$1" || return 0
+	pids=$(tree "$(jq -r .pid "$1")" "$(ps -eo pid=,ppid=)")
+	# shellcheck disable=SC2086 # one PID a line
+	kill -TERM $pids 2>/dev/null || true
+	while running "$1" && ((tries-- > 0)); do sleep 0.2; done
+	# shellcheck disable=SC2086 # one PID a line
+	kill -KILL $pids 2>/dev/null || true
 }
 
 count() { if [[ -z "$1" ]]; then echo 0; else wc -l <<<"$1" | tr -d ' '; fi; }
 issues_of() { local f; for f in "$@"; do jq -r .issue "$f"; done | paste -sd, - | sed 's/,/, /g'; }
 
-# result OUT: what a job's claude -p --output-format json said, as a run's fields.
+# result OUT: what a job's claude -p --output-format json said, as a run's
+# fields. A job that left no cost may have spent its whole budget.
 result() {
 	if jq -e 'type == "object"' "$1" >/dev/null 2>&1; then
-		jq -c '(.structured_output // {}) as $s | {
+		jq -c --argjson b "$JOB_BUDGET" '(.structured_output // {}) as $s | {
 			outcome: (if .is_error then "failed" else ($s.outcome // "failed") end),
 			prs: ($s.prs // []), summary: ($s.summary // ""), decisions: ($s.decisions // []),
 			questions: ($s.questions // []), unverified: ($s.unverified // []),
-			cost: (.total_cost_usd // 0),
+			cost: (.total_cost_usd // $b),
 			error: (if .is_error then ((.errors // []) + [.result // empty] | map(select(. != "")) | join("; "))
 				elif $s.outcome == null then "the job gave no summary" else null end)}' "$1"
 	else
-		jq -cn --arg e "the job ended without a result: $(tail -c 300 "${1%.out}.err" 2>/dev/null | tr '\n' ' ')" \
-			'{outcome: "failed", prs: [], summary: "", decisions: [], questions: [], unverified: [], cost: 0, error: $e}'
+		jq -cn --arg e "the job ended without a result: $(tail -c 300 "${1%.out}.err" 2>/dev/null | tr '\n' ' ')" --argjson b "$JOB_BUDGET" \
+			'{outcome: "failed", prs: [], summary: "", decisions: [], questions: [], unverified: [], cost: $b, error: $e}'
 	fi
 }
 
@@ -105,7 +128,56 @@ finish() {
 		'. + {ended: $ended} + $r + (if $why != "" then {outcome: "stopped", error: $why} else {} end)' "$1")
 	echo "$run" >>"$STATE/runs.jsonl"
 	rm -f "$1"
+	release_ours "$run"
 	if [[ -z "${2:-}" ]]; then judge "$run"; fi
+}
+
+repo() { if git -C "$WT" rev-parse --git-dir >/dev/null 2>&1; then echo "$WT"; else echo "$ROOT"; fi; }
+
+# release_ours RUN: give up the feature's claim if the job took it and left it
+# behind, which a claim taken while the job ran says, but never another
+# session's. A claim's commit says when it was taken.
+release_ours() {
+	local issue sha t r
+	issue=$(jq -r .issue <<<"$1")
+	r=$(repo)
+	sha=$(git -C "$r" ls-remote origin "refs/heads/claim/$issue" 2>/dev/null | cut -f1) || true
+	[[ -n "$sha" ]] || return 0
+	git -C "$r" fetch -q origin "refs/heads/claim/$issue" 2>/dev/null || return 0
+	t=$(digits "$(git -C "$r" log -1 --format=%b "$sha" | awk '{print $3}')")
+	[[ -n "$t" ]] || return 0
+	if ((t >= $(digits "$(jq -r .started <<<"$1")") && t <= $(digits "$(jq -r .ended <<<"$1")"))); then
+		plan release "$issue" >/dev/null 2>&1 || true
+	fi
+}
+
+# created FILE: a comment's time as digits, from its front matter or its name.
+created() {
+	local t
+	t=$(digits "$(sed -n 's/^created: //p' "$1" | head -1)")
+	[[ -n "$t" ]] || t=$(digits "$(basename "$1" | cut -c1-20)")
+	echo "$t"
+}
+
+comments() {
+	local f
+	for f in "$PLAN_DIR"/*/"$1"-*/comments/*.md "$PLAN_DIR"/*/"$1"/comments/*.md; do
+		if [[ -e "$f" ]]; then echo "$f"; fi
+	done
+}
+by_agent() { grep -q "^author: \"$AGENT\"" "$1"; }
+
+# asked_at ISSUE STARTED: when the job asked, as digits: its latest comment
+# with a question since it started, or else when it started.
+asked_at() {
+	local f t at
+	at=$(digits "$2")
+	for f in $(comments "$1"); do
+		if ! by_agent "$f" || ! grep -q "Question" "$f"; then continue; fi
+		t=$(created "$f")
+		if [[ -n "$t" ]] && ((t > at)); then at=$t; fi
+	done
+	echo "$at"
 }
 
 judge() {
@@ -116,12 +188,11 @@ judge() {
 	merged | pr-open | nothing) rm -f "$STATE/failures/$issue" ;;
 	asked)
 		rm -f "$STATE/failures/$issue"
-		{ stamp; jq -r '.questions | join(" ")' <<<"$1"; } >"$STATE/waiting/$issue"
+		{ asked_at "$issue" "$(jq -r .started <<<"$1")"; jq -r '.questions | join(" ")' <<<"$1"; } >"$STATE/waiting/$issue"
 		notify "$issue asks: $(jq -r '.questions[0] // .summary' <<<"$1")"
 		;;
 	*)
-		plan release "$issue" >/dev/null 2>&1 || true
-		if jq -e '.error // "" | test("usage limit|rate limit|hit your limit|limit reached|out of extra usage"; "i")' <<<"$1" >/dev/null; then
+		if jq -e '.error // "" | test("usage limit|hit your (usage )?limit|out of extra usage|rate_limit_error"; "i")' <<<"$1" >/dev/null; then
 			echo $(($(date +%s) + LIMIT_PAUSE)) >"$STATE/paused-until"
 			notify "Paused the factory for $((LIMIT_PAUSE / 60)) min: $issue's job hit a usage limit"
 			return 0
@@ -140,19 +211,24 @@ reap() {
 	local f
 	for f in "$STATE"/jobs/*.json; do
 		[[ -e "$f" ]] || continue
-		alive "$(jq -r .pid "$f")" || finish "$f"
+		running "$f" || finish "$f"
 	done
 }
 
-# answered ISSUE SINCE: someone other than an agent has commented on the issue
-# since SINCE, a stamp.
+# answered ISSUE: someone other than an agent has commented on the issue since
+# the question it waits on. A comment with no time counts if it's newer than
+# the wait.
 answered() {
-	local f t
-	for f in "$PLAN_DIR"/*/"$1"-*/comments/*.md "$PLAN_DIR"/*/"$1"/comments/*.md; do
-		[[ -e "$f" ]] || continue
-		t=$(basename "$f" | cut -c1-20 | tr -cd 0-9)
-		if [[ -z "$t" ]] || ((t <= $2)); then continue; fi
-		grep -q "^author: \"$AGENT\"" "$f" || return 0
+	local f t since
+	since=$(head -1 "$STATE/waiting/$1")
+	for f in $(comments "$1"); do
+		! by_agent "$f" || continue
+		t=$(created "$f")
+		if [[ -n "$t" ]]; then
+			if ((t > since)); then return 0; fi
+		elif [[ "$f" -nt "$STATE/waiting/$1" ]]; then
+			return 0
+		fi
 	done
 	return 1
 }
@@ -165,7 +241,7 @@ busy() {
 	done
 	[[ ! -e "$STATE/stopped/$1" ]] || return 0
 	if [[ -e "$STATE/waiting/$1" ]]; then
-		answered "$1" "$(head -1 "$STATE/waiting/$1")" || return 0
+		answered "$1" || return 0
 		rm -f "$STATE/waiting/$1"
 	fi
 	return 1
@@ -175,7 +251,13 @@ spent_today() {
 	[[ -s "$STATE/runs.jsonl" ]] || { echo 0; return; }
 	jq -rs --arg d "$(date +%Y-%m-%d)" "$JQ_TIME"' map(select((.ended | day) == $d) | .cost) | add // 0' "$STATE/runs.jsonl"
 }
-over_budget() { jq -en --argjson s "$(spent_today)" --argjson b "$DAY_BUDGET" '$s >= $b' >/dev/null; }
+# room LIVE: how many more jobs the day's budget has room for. A running job
+# counts at its whole budget, since what it spent is known only once it ends.
+room() {
+	jq -n --argjson s "$(spent_today)" --argjson b "$DAY_BUDGET" --argjson j "$JOB_BUDGET" --argjson l "$1" \
+		'(($b - $s) / $j | floor) - $l | if . < 0 then 0 else . end'
+}
+over_budget() { (($(room 0) == 0)); }
 paused() { [[ -e "$STATE/paused-until" ]] && (($(cat "$STATE/paused-until") > $(date +%s))); }
 
 start_job() {
@@ -219,7 +301,7 @@ unload() {
 }
 
 cmd_tick() {
-	local slots issue
+	local slots issue n
 	dirs
 	lock || { echo "Another tick is running"; return 0; }
 	now >"$STATE/last-tick"
@@ -237,6 +319,8 @@ cmd_tick() {
 	fi
 	plan sync >/dev/null 2>&1 || echo "hack/plan sync failed, so ready may be out of date" >&2
 	slots=$((JOBS - $(live | wc -l)))
+	n=$(room "$(live | wc -l)")
+	if ((n < slots)); then slots=$n; fi
 	while IFS=$'\t' read -r issue _ && ((slots > 0)); do
 		[[ "$issue" == "$TEAM"-* ]] || continue
 		busy "$issue" && continue
@@ -320,14 +404,12 @@ cmd_stop() {
 		return 0
 	fi
 	n=$(count "$jobs")
+	# shellcheck disable=SC2086 # one job file a line
+	set -- $jobs
 	if ((now)); then
-		# shellcheck disable=SC2086 # one job file a line
-		set -- $jobs
 		echo "Ending $n jobs: $(issues_of "$@")"
 		for f in "$@"; do
-			pkill -TERM -P "$(jq -r .pid "$f")" 2>/dev/null || true
-			kill -TERM "$(jq -r .pid "$f")" 2>/dev/null || true
-			plan release "$(jq -r .issue "$f")" >/dev/null 2>&1 || true
+			end "$f"
 			finish "$f" "ended by hack/factory stop --now"
 		done
 		rm -f "$STATE/stopping"
@@ -335,9 +417,13 @@ cmd_stop() {
 		echo "Stopped the factory. Their pushed branches stay, and the next job on each feature resumes from them."
 		return 0
 	fi
+	if ! loaded; then
+		echo "The factory isn't running, but $n jobs a tick run by hand started are ($(issues_of "$@")): they stop once they finish their step"
+		echo "hack/factory stop --now ends them at once." >&2
+		return 0
+	fi
 	touch "$STATE/stopping"
-	# shellcheck disable=SC2086 # one job file a line
-	echo "Stopping the factory: it starts nothing new, and stops once $n jobs finish their step ($(issues_of $jobs))"
+	echo "Stopping the factory: it starts nothing new, and stops once $n jobs finish their step ($(issues_of "$@"))"
 	echo "hack/factory status shows them, and hack/factory stop --now ends them at once." >&2
 }
 
@@ -368,7 +454,7 @@ cmd_status() {
 	if paused; then
 		echo "Paused until $(jq -rn --argjson t "$(cat "$STATE/paused-until")" '$t | localtime | strftime("%H:%M")'): a job hit a usage limit"
 	fi
-	if over_budget; then echo "Today's budget is spent, so it starts nothing until tomorrow"; fi
+	if over_budget; then echo "Today's budget has no room for another job, so it starts nothing until tomorrow"; fi
 	echo "Waiting on you: $(inbox_keys | wc -l | tr -d ' '). hack/factory inbox lists them, and hack/factory report says what jobs did."
 }
 
@@ -462,7 +548,7 @@ cmd_inbox() {
 		section "PRs held for your review" "$(held_prs)"
 		n=$(ideas)
 		if ((n > 0)); then echo "Ideas in Triage: $n. hack/plan ideas lists them."; fi
-		if over_budget; then echo "Today's budget of \$$DAY_BUDGET is spent, so the factory starts nothing until tomorrow."; fi
+		if over_budget; then echo "Today's budget of \$$DAY_BUDGET has no room for another \$$JOB_BUDGET job, so the factory starts nothing until tomorrow."; fi
 	)
 	if [[ -n "$out" ]]; then echo "$out"; else echo "Nothing is waiting on you."; fi
 }
@@ -491,15 +577,10 @@ Each job is /work ID --factory in a fresh claude -p session. FACTORY_JOBS ($JOBS
 EOF
 }
 
-# Each tick may move this file to a newer main as it ends, and bash reads a
-# script as it runs, so the block is read in full before any of it runs.
-{
-	cmd="${1:-help}"
-	[[ $# -eq 0 ]] || shift
-	case "$cmd" in
-	start | stop | status | report | inbox | retry | tick | help) "cmd_$cmd" "$@" ;;
-	-h | --help) cmd_help ;;
-	*) die "hack/factory has no command $cmd. hack/factory help lists them" ;;
-	esac
-	exit
-}
+cmd="${1:-help}"
+[[ $# -eq 0 ]] || shift
+case "$cmd" in
+start | stop | status | report | inbox | retry | tick | help) "cmd_$cmd" "$@" ;;
+-h | --help) cmd_help ;;
+*) die "hack/factory has no command $cmd. hack/factory help lists them" ;;
+esac
