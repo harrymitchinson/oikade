@@ -29,9 +29,10 @@ fail() { echo "FAIL: $*" >&2; failed=1; }
 # released, with a child as make test would be, then report a merge; merged,
 # asked (with a question on the issue), fail, limit, crash or nothing at once;
 # claim or claim-hang, which first take the feature's claim as hack/plan does;
-# stream, which logs some of a session, then the rest once released; or late or
-# late-fail, which take another turn after the summary, as a background review
-# can make a session do, that succeeds or runs out of budget.
+# merge-claim, which leaves the claim hack/plan merge takes; stream, which logs
+# some of a session, then the rest once released; or late or late-fail, which
+# take another turn after the summary, as a background review can make a
+# session do, that succeeds or runs out of budget.
 cat >"$tmp/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 for last; do :; done
@@ -42,7 +43,7 @@ echo "env|${OIKADE_FACTORY_JOB:-}" >>"$STUB_LOG"
 mode=$(cat "$MODES/$issue" 2>/dev/null || echo merged)
 ok() { echo '{"type":"result","is_error":false,"total_cost_usd":'"$1"',"structured_output":'"$2"'}'; }
 claim() {
-	git push -q origin "$(git commit-tree "HEAD^{tree}" -p HEAD -m "chore: claim $issue" -m "test 1 $(date -u +%FT%TZ) 2"):refs/heads/claim/$issue"
+	git push -q origin "$(git commit-tree "HEAD^{tree}" -p HEAD -m "chore: claim $issue${1:+ $1}" -m "test 1 $(date -u +%FT%TZ) 2"):refs/heads/claim/$issue"
 }
 hang() {
 	sleep 600 &
@@ -64,6 +65,7 @@ late-fail)
 	echo '{"type":"result","is_error":true,"subtype":"error_max_budget_usd","errors":["Reached maximum budget ($30)"]}'
 	exit 1
 	;;
+merge-claim) claim "to merge PR #1" && ok 2 '{"outcome":"merged","prs":["#1"],"summary":"Fixed it.","decisions":[],"questions":[]}' ;;
 stream)
 	echo '{"type":"system","subtype":"init","session_id":"s"}'
 	echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the issue."},{"type":"tool_use","name":"Bash","input":{"command":"make test","description":"Run the tests"}}]}}'
@@ -148,12 +150,12 @@ ready() { printf '%s\t-\tA feature\n' "$@" >"$MODES/ready"; }
 mode() { echo "$2" >"$MODES/$1"; }
 logged() { grep -qF -- "$1" "$STUB_LOG"; }
 
-# runs WORKFLOW ID:CONCLUSION...: main's runs of WORKFLOW, newest first. A
-# conclusion of running is a run that hasn't finished.
+# runs WORKFLOW ID:CONCLUSION[:ATTEMPT]...: main's runs of WORKFLOW, newest
+# first. A conclusion of running is a run that hasn't finished.
 runs() {
 	local w="$1"
 	shift
-	printf '%s\n' "$@" | jq -Rn '[inputs | split(":") | {databaseId: (.[0] | tonumber),
+	printf '%s\n' "$@" | jq -Rn '[inputs | split(":") | {databaseId: (.[0] | tonumber), attempt: (.[2] // "1" | tonumber),
 		status: (if .[1] == "running" then "in_progress" else "completed" end),
 		conclusion: (if .[1] == "running" then "" else .[1] end),
 		headSha: "abc1234def", url: "https://github.com/o/r/actions/runs/\(.[0])"}]' >"$MODES/runs-$w"
@@ -595,6 +597,11 @@ tick
 logged "plan|note OIK-90 Main is red on more: Lint failed on abc1234: https://github.com/o/r/actions/runs/301." ||
 	fail "a run that turns red while the Bug is open should be noted on it, got: $(grep '^plan|note' "$STUB_LOG")"
 [[ "$(grep -c '^plan|issue' "$STUB_LOG")" == 1 ]] || fail "a run that turns red while the Bug is open shouldn't file another"
+# Its job's merge marks the Bug Done before the job ends.
+mkdir -p "$PLAN_DIR/done"
+mv "$PLAN_DIR/todo/OIK-90-main-is-red" "$PLAN_DIR/done/"
+tick
+[[ "$(grep -c '^plan|issue' "$STUB_LOG")$(started OIK-90)" == 11 ]] || fail "a fix job that outlives its Bug should get no second Bug or job beside it"
 # Once the fix merges, the factory waits for main's next runs.
 runs Tests 102:running 101:failure
 runs Lint 302:running 301:failure
@@ -610,7 +617,8 @@ tick
 [[ ! -e "$FACTORY_STATE/main-red" && ! -e "$FACTORY_STATE/main-fix" ]] || fail "a green main should forget the red one"
 grep -q "OIK-90 fixing main  merged" <<<"$(factory report)" || fail "report should say a job fixed main"
 
-# A job that leaves main red isn't started again on the same runs: main waits on the user.
+# A job that leaves main red isn't started again on the same runs, even once
+# its Bug is closed: main waits on the user.
 fresh
 tick
 ready OIK-40
@@ -618,15 +626,49 @@ mode OIK-90 nothing
 runs Tests 101:failure
 tick
 gone OIK-90
+mkdir -p "$PLAN_DIR/canceled"
+mv "$PLAN_DIR/todo/OIK-90-main-is-red" "$PLAN_DIR/canceled/"
 tick
 [[ "$(started OIK-90)$(started OIK-40)" == 10 ]] || fail "main red on runs a job has ended on should wait, got $(started OIK-90) fixes and $(started OIK-40) builds"
+[[ "$(grep -c '^plan|issue' "$STUB_LOG")" == 1 ]] || fail "runs a job has ended on shouldn't get another Bug"
 logged "notify|1 new for you: main is red" || fail "main red with no job fixing it should notify the user"
 out=$(factory inbox)
 grep -qF "Tests  failed on abc1234: https://github.com/o/r/actions/runs/101" <<<"$out" || fail "inbox should list main's red runs, got: $out"
+# A new red run gets a new Bug, as the last one is closed.
+echo OIK-91 >"$MODES/issue-id"
+mode OIK-91 nothing
 runs Tests 102:failure 101:failure
 tick
-[[ "$(started OIK-90)" == 2 ]] || fail "a new red run should start another fix, got $(started OIK-90)"
-[[ "$(grep -c '^plan|issue' "$STUB_LOG")" == 1 ]] || fail "a new red run should go on the open Bug"
+[[ "$(started OIK-91)" == 1 ]] || fail "a new red run should start another fix, got $(started OIK-91)"
+grep -q "main is red" "$FACTORY_STATE/inbox" && fail "a red main a job is fixing shouldn't wait on the user"
+gone OIK-91
+# A third fix job is the last until main is green or the user retries.
+runs Tests 103:failure 102:failure
+tick
+gone OIK-91
+runs Tests 104:failure 103:failure
+tick
+[[ "$(started OIK-91)" == 2 ]] || fail "main should get 3 fix jobs before it waits on the user, got $(started OIK-91) on OIK-91"
+[[ -e "$FACTORY_STATE/main-stuck" ]] || fail "main should wait on the user after 3 fix jobs"
+factory retry main >/dev/null
+tick
+[[ "$(started OIK-91)" == 3 ]] || fail "retry main should let the factory fix main again, got $(started OIK-91)"
+
+# A rerun of a red run holds builds while it runs, and a fix starts again if it fails.
+fresh
+ready OIK-40
+mode OIK-40 hang
+mode OIK-90 nothing
+runs Tests 101:failure 100:success
+tick
+gone OIK-90
+runs Tests 101:running:2 100:success
+tick
+[[ "$(started OIK-40)" == 0 ]] || fail "a rerun of a red run should hold builds while it runs"
+grep -q "Main was red on Tests, and its next run hasn't finished" <<<"$(factory status)" || fail "status should say main's rerun hasn't finished, got: $(factory status)"
+runs Tests 101:failure:2 100:success
+tick
+[[ "$(started OIK-90)$(started OIK-40)" == 20 ]] || fail "a rerun that fails should start another fix, got $(started OIK-90) fixes and $(started OIK-40) builds"
 
 # stream says why no job runs while main is red.
 fresh
@@ -671,6 +713,33 @@ grep -q "OIK-42 fixing #51  merged" <<<"$(factory report)" || fail "report shoul
 pr 51 "Plan: OIK-42" work/OIK-42 CONFLICTING h51b
 tick
 [[ "$(started OIK-42)" == 2 ]] || fail "a new head that's still red should get another fix, got $(started OIK-42)"
+
+# A PR still red after 3 fix jobs stops its feature, until retry.
+fresh
+mode OIK-41 merged
+for h in h1 h2 h3 h4; do
+	pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE "$h" "Tests/Run on Ubuntu:FAILURE"
+	tick
+	gone OIK-41
+done
+[[ "$(started OIK-41)" == 3 ]] || fail "a PR should get 3 fix jobs, got $(started OIK-41)"
+grep -q "PR #50 is still red after 3 fix jobs" "$FACTORY_STATE/stopped/OIK-41" 2>/dev/null || fail "a PR still red after 3 fixes should stop its feature"
+factory retry OIK-41 >/dev/null
+tick
+[[ "$(started OIK-41)" == 4 ]] || fail "retry should let the factory fix the PR again, got $(started OIK-41)"
+
+# A job fixing a PR takes no claim, so it gives back only one hack/plan merge left.
+fresh
+pr 50 "Plan: part of OIK-48, step 1" work/OIK48-step1 MERGEABLE h50 "Tests/Run on Ubuntu:FAILURE"
+pr 51 "Plan: part of OIK-49, step 1" work/OIK49-step1 MERGEABLE h51 "Tests/Run on Ubuntu:FAILURE"
+mode OIK-48 claim
+mode OIK-49 merge-claim
+FACTORY_WORKTREE="$tmp/wtgit" tick
+gone OIK-48
+gone OIK-49
+FACTORY_WORKTREE="$tmp/wtgit" tick
+logged "plan|release OIK-48" && fail "a fix job's end shouldn't release a claim someone else took"
+logged "plan|release OIK-49" || fail "a fix job's end should release a claim hack/plan merge left"
 
 # A failed fix is tried again, and the feature stops after two.
 fresh
