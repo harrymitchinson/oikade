@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"oikade.dev/internal/fault"
 	"oikade.dev/internal/simhome"
 )
 
@@ -63,6 +65,14 @@ func (r *rig) replay(module string) simhome.Report {
 	return report
 }
 
+// replayFailed fails the test, with the report and the host's event log, which say where the replay
+// started your code and why.
+func (r *rig) replayFailed(report simhome.Report, format string, args ...any) {
+	r.t.Helper()
+	log := r.stdout(nil, "history", "--json")
+	r.t.Fatalf(format+"\nThe report: %+v\nThe event log:\n%s", append(args, report, log)...)
+}
+
 func calls(t *testing.T, r *rig) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(r.dir, "calls"))
@@ -83,7 +93,7 @@ func TestReplayingUnchangedCodeShowsNoDifferences(t *testing.T) {
 
 	report := r.replay(fixtureModule(r, func(s string) string { return s }))
 	if len(report.Removed)+len(report.Added) != 0 {
-		t.Fatalf("Differences from the same code: removed %v, added %v", report.Removed, report.Added)
+		r.replayFailed(report, "Differences from the same code: removed %v, added %v", report.Removed, report.Added)
 	}
 	if report.Deployed == 0 || report.Changes == 0 {
 		t.Fatalf("Nothing was compared: %+v", report)
@@ -96,6 +106,27 @@ func TestReplayingUnchangedCodeShowsNoDifferences(t *testing.T) {
 	}
 	if after := r.count(wrote); after != wroteBefore {
 		t.Fatalf("The replay wrote to a device: %d writes, then %d", wroteBefore, after)
+	}
+}
+
+// A host that attaches your process slowly, as under load, writes the settings it took more than a
+// second before the process is attached. The replay still starts your code where the process started.
+func TestReplayingAfterASlowAttachShowsNoDifferences(t *testing.T) {
+	t.Parallel()
+	r := flowRig(t, "")
+	r.holdAt(fault.HostAttaching)
+	r.launch()
+	r.wrote("bedroom-ac", "cool")
+	// Not to order anything: a replay takes a write over a second before the process connected for
+	// an earlier process's.
+	time.Sleep(1500 * time.Millisecond)
+	r.letGo()
+	r.waitFor(func(l line) bool { return l.is(attached) })
+	goodDay(r)
+
+	report := r.replay(fixtureModule(r, func(s string) string { return s }))
+	if len(report.Removed)+len(report.Added) != 0 {
+		r.replayFailed(report, "Differences from the same code: removed %v, added %v", report.Removed, report.Added)
 	}
 }
 
@@ -116,11 +147,11 @@ func TestReplayingAChangedThresholdShowsExactlyTheWritesThatGo(t *testing.T) {
 		return fanAt.ReplaceAllString(s, `humidity.Above(90)`)
 	}))
 	if len(report.Added) != 0 {
-		t.Fatalf("Added = %v", report.Added)
+		r.replayFailed(report, "Added = %v", report.Added)
 	}
 	if len(report.Removed) != 2 || report.Removed[0].Device != "simulator/fan" ||
 		report.Removed[1].Device != "simulator/fan" {
-		t.Fatalf("Removed = %v, want the fan's two writes", report.Removed)
+		r.replayFailed(report, "Removed = %v, want the fan's two writes", report.Removed)
 	}
 }
 

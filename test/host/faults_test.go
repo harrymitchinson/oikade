@@ -31,8 +31,16 @@ func faultRig(t *testing.T) *rig {
 // any point. The plan arrives whole, by a rename, so a host never reads half of one.
 func (r *rig) plan(point string) { r.planTo(point, "kill") }
 
-// holdAt stops whichever of the host and your process hits point next there, until a kill.
+// holdAt stops whichever of the host and your process hits point next there, until a kill or letGo.
 func (r *rig) holdAt(point string) { r.planTo(point, "wait") }
+
+// letGo lets whatever holdAt stopped carry on.
+func (r *rig) letGo() {
+	r.t.Helper()
+	if err := os.WriteFile(filepath.Join(r.dir, "faults.go"), nil, 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+}
 
 // unplan leaves the next process or host to run clean: holdAt's plan stays after a kill.
 func (r *rig) unplan() {

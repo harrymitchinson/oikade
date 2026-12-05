@@ -32,8 +32,8 @@ const (
 	downFor = time.Minute
 	// startingFor is how long from the log's start a device's first report counts as how it started.
 	startingFor = time.Minute
-	// connectLag is how long before the host logs that your process connected it can log the
-	// process's first write. A write further before is an earlier process's.
+	// connectLag is how long before your process connected a write can be stamped and still count as
+	// one it made on starting. A write further before is an earlier process's.
 	connectLag = time.Second
 )
 
@@ -299,10 +299,10 @@ func maxAged(signals []engine.Signal) string {
 }
 
 // processStart is when the deployed version's process started as the log began: the first process
-// event, if it's a connect within startingFor of the first event. The host can log the process's
-// first writes up to connectLag before it says it connected, and stamp one before it though it's
-// after in the log, so it started at the first of those. A write further before is an earlier
-// process's, and the log began with one running.
+// event, if it's a connect within startingFor of the first event. A connect is stamped with when the
+// process said hello, so the writes its settings make as it attaches come after it, though they're
+// before it in the log. A write up to connectLag before it counts as the process's, so it started at
+// the first of those. One further before is an earlier process's, and the log began with one running.
 func processStart(events []api.Event) (time.Time, bool) {
 	i := slices.IndexFunc(events, func(e api.Event) bool { return e.Type == api.EventProcess })
 	if i < 0 || events[i].Message != "connected" || events[i].Time.Sub(events[0].Time) > startingFor {

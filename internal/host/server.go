@@ -191,6 +191,9 @@ func (s *server) handle(conn *wire.Conn, generation uint64) {
 		s.log.Debug("Dropped connection before its hello", "err", err)
 		return
 	}
+	// Taking the home's settings can write, and slowly under load. A replay counts a write stamped
+	// over a second before the process connected as an earlier process's.
+	connected := time.Now()
 	_ = conn.SetReadDeadline(time.Time{})
 	if reason := refusal(hello); reason != "" {
 		s.log.Info("Refused connection", "reason", reason)
@@ -210,7 +213,7 @@ func (s *server) handle(conn *wire.Conn, generation uint64) {
 		return
 	}
 	s.log.Info("Connected automations process", "rules", len(hello.Rules))
-	s.emit(api.Event{Time: time.Now(), Type: api.EventProcess, Message: "connected"})
+	s.emit(api.Event{Time: connected, Type: api.EventProcess, Message: "connected"})
 	if s.connected != nil {
 		s.connected()
 	}
@@ -406,6 +409,7 @@ func (s *server) open(sess *session, hello wire.Message) string {
 			}
 		}
 	}
+	fault.Hit(fault.HostAttaching)
 	welcome, runs, err := s.welcome(hello)
 	if err != nil {
 		s.log.Error("Failed to read saved state for a process", "err", err)
