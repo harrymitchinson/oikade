@@ -209,15 +209,22 @@ func capital(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// runRemove removes what the host owns outright, clients, which are gone for good.
+// runRemove removes what the host owns outright, clients, which are gone for good, or this machine's
+// contexts.
 func runRemove(ctx context.Context, args []string) error {
 	fs := newFlags(verbRemove)
 	target := addTarget(fs)
 	asJSON := fs.Bool("json", false, "Print JSON, whose fields stay stable for scripts.")
 	words := cli.Parse(fs, args)
-	refs, err := removable(words)
+	refs, contexts, err := removable(words)
 	if err != nil {
 		return err
+	}
+	if len(contexts) > 0 {
+		if err := hostless(fs, "removing a context"); err != nil {
+			return err
+		}
+		return removeContexts(contexts, *asJSON)
 	}
 	removed := []string{}
 	// --json says how it ended, however it did, with what was removed before it failed.
@@ -260,38 +267,61 @@ type refsJSON struct {
 	Forgotten []api.Forgotten `json:"forgotten,omitempty"`
 }
 
-// removable is what remove's arguments name: clients, each by its ref. A device is forgotten, so
-// remove given one names forget, and a bare word could be either, so it needs its kind.
-func removable(args []string) ([]named, error) {
+// removable is what remove's arguments name: clients, each by its ref, or the names of contexts, by
+// theirs. A device is forgotten, so remove given one names forget, and a bare word could be any, so it
+// needs its kind. A client is the host's and a context this machine's, so one remove takes one or the
+// other.
+func removable(args []string) (clients []named, contexts []string, err error) {
 	if len(args) == 0 {
-		return nil, cli.UsageErrorf("oikade remove takes the clients to remove, such as client/old-laptop")
+		return nil, nil, cli.UsageErrorf("oikade remove takes the clients or contexts to remove, such as " +
+			"client/old-laptop or context/lab")
 	}
-	out := make([]named, 0, len(args))
 	for _, arg := range args {
-		if !strings.Contains(arg, "/") {
-			return nil, cli.UsageErrorf("oikade remove takes client/NAME, not %s", arg).
-				WithHint("oikade remove client/%s removes a client", arg)
+		if name, ok, err := contextOf(arg); ok {
+			if err != nil {
+				return nil, nil, err
+			}
+			if !slices.Contains(contexts, name) {
+				contexts = append(contexts, name)
+			}
+			continue
 		}
-		if strings.HasPrefix(arg, "secret/") {
-			return nil, cli.UsageErrorf("oikade remove takes client/NAME, and a secret is one of your values now").
-				WithHint("%s", valuesHint)
+		n, err := removableClient(arg)
+		if err != nil {
+			return nil, nil, err
 		}
-		kind, parts, err := ident.ParseRef(arg)
-		switch {
-		case err != nil && strings.HasPrefix(arg, string(ident.Client)+"/"): // What's wrong is its name.
-			return nil, cli.UsageErrorf("%s", err)
-		case err == nil && (kind == ident.Hardware && len(parts) == 2 || kind == ident.Device && len(parts) == 1):
-			return nil, cli.UsageErrorf("oikade remove doesn't take devices: a device is forgotten, as its plugin may "+
-				"report it again").WithHint("oikade forget %s forgets it", arg)
-		case err != nil || kind != ident.Client || len(parts) != 1:
-			return nil, cli.UsageErrorf("oikade remove takes client/NAME, not %s", arg)
-		}
-		n := named{ref: ident.NewRef(kind, parts...).String(), kind: kind, parts: parts}
-		if !slices.ContainsFunc(out, func(o named) bool { return o.ref == n.ref }) {
-			out = append(out, n)
+		if !slices.ContainsFunc(clients, func(o named) bool { return o.ref == n.ref }) {
+			clients = append(clients, n)
 		}
 	}
-	return out, nil
+	if len(clients) > 0 && len(contexts) > 0 {
+		return nil, nil, cli.UsageErrorf("oikade remove takes clients or contexts, not both: a client is the host's, " +
+			"and a context this machine's").WithHint("remove the clients first, then the contexts")
+	}
+	return clients, contexts, nil
+}
+
+// removableClient is the client arg names by its ref, or why remove doesn't take arg.
+func removableClient(arg string) (named, error) {
+	if !strings.Contains(arg, "/") {
+		return named{}, cli.UsageErrorf("oikade remove takes client/NAME or context/NAME, not %s", arg).
+			WithHint("oikade remove client/%s removes a client, and oikade remove context/%s a context", arg, arg)
+	}
+	if strings.HasPrefix(arg, "secret/") {
+		return named{}, cli.UsageErrorf("oikade remove takes client/NAME, and a secret is one of your values now").
+			WithHint("%s", valuesHint)
+	}
+	kind, parts, err := ident.ParseRef(arg)
+	switch {
+	case err != nil && strings.HasPrefix(arg, string(ident.Client)+"/"): // What's wrong is its name.
+		return named{}, cli.UsageErrorf("%s", err)
+	case err == nil && (kind == ident.Hardware && len(parts) == 2 || kind == ident.Device && len(parts) == 1):
+		return named{}, cli.UsageErrorf("oikade remove doesn't take devices: a device is forgotten, as its plugin may "+
+			"report it again").WithHint("oikade forget %s forgets it", arg)
+	case err != nil || kind != ident.Client || len(parts) != 1:
+		return named{}, cli.UsageErrorf("oikade remove takes client/NAME or context/NAME, not %s", arg)
+	}
+	return named{ref: ident.NewRef(kind, parts...).String(), kind: kind, parts: parts}, nil
 }
 
 // onRecord checks that the host has every client refs name, before remove changes anything.

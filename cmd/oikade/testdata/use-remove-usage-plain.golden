@@ -1,0 +1,99 @@
+$ oikade use
+Error: oikade use takes one context, such as context/lab
+Usage:
+  oikade use context/NAME [--json]
+Hint: oikade use --help says more
+exit 2
+
+$ oikade use lab
+Error: oikade use takes context/NAME, not lab
+Usage:
+  oikade use context/NAME [--json]
+Hint: oikade use context/lab
+exit 2
+
+$ oikade use client/lab
+Error: oikade use takes context/NAME, not client/lab
+Usage:
+  oikade use context/NAME [--json]
+Hint: oikade list contexts lists them
+exit 2
+
+$ oikade use context/lab context/ci
+Error: oikade use takes one context, such as context/lab
+Usage:
+  oikade use context/NAME [--json]
+Hint: oikade use --help says more
+exit 2
+
+$ oikade use context/
+Error: context/ isn't a context's ref: give one as context/NAME, as oikade list contexts shows it
+Usage:
+  oikade use context/NAME [--json]
+Hint: oikade use --help says more
+exit 2
+
+$ oikade use context/lab --context ci
+Error: oikade use has no flag --context
+Usage:
+  oikade use context/NAME [--json]
+Hint: oikade use --help says more
+exit 2
+
+$ oikade remove context/
+Error: context/ isn't a context's ref: give one as context/NAME, as oikade list contexts shows it
+Usage:
+  oikade remove client/NAME... [--json]
+  oikade remove context/NAME... [--json]
+Hint: oikade remove --help says more
+exit 2
+
+$ oikade remove client/old-laptop context/lab
+Error: oikade remove takes clients or contexts, not both: a client is the host's, and a context this machine's
+Usage:
+  oikade remove client/NAME... [--json]
+  oikade remove context/NAME... [--json]
+Hint: remove the clients first, then the contexts
+exit 2
+
+$ oikade remove context/lab --context ci
+Error: --context picks a host, and removing a context asks none
+Usage:
+  oikade remove client/NAME... [--json]
+  oikade remove context/NAME... [--json]
+Hint: oikade remove --help says more
+exit 2
+
+$ oikade remove context/lab --data-dir /x
+Error: --data-dir picks a host, and removing a context asks none
+Usage:
+  oikade remove client/NAME... [--json]
+  oikade remove context/NAME... [--json]
+Hint: oikade remove --help says more
+exit 2
+
+$ oikade status context/lab
+Error: context/lab is one of this machine's contexts, not something on a host
+Usage:
+  oikade status [REF...] [--check] [--wide] [--json]
+Hint: oikade use context/lab makes commands go to its host
+exit 2
+
+$ oikade forget context/lab
+Error: context/lab is one of this machine's contexts, not something on a host
+Usage:
+  oikade forget hardware/PLUGIN/ID... [--allow-safety] [--json]
+  oikade forget --plugin NAME [--allow-safety] [--json]
+Hint: oikade use context/lab makes commands go to its host
+exit 2
+
+$ oikade context use lab
+Error: oikade has no context command
+Hint: oikade list contexts lists them, oikade use context/NAME picks one, and oikade remove context/NAME removes one
+exit 2
+
+$ oikade logout
+Error: oikade has no logout command
+Hint: oikade remove context/NAME removes a context from this machine, and oikade remove client/NAME a client from the host
+exit 2
+

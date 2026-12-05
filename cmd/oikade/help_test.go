@@ -62,6 +62,7 @@ func TestHelpAndUsage(t *testing.T) {
 		{"deploy-help", []string{"help", "deploy"}, 0},
 		{"help-device", []string{"help", "device"}, 0},
 		{"help-device", []string{"help", "devices"}, 0},
+		{"help-context", []string{"help", "contexts"}, 0},
 		{"deploy-help", []string{"deploy", "-h"}, 0},
 		{"unknown-command", []string{"statu"}, cli.ExitUsage},
 		{"unknown-command-bogus", []string{"bogus"}, cli.ExitUsage},

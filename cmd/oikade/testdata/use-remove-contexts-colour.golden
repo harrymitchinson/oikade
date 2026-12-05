@@ -1,0 +1,61 @@
+$ oikade use context/lab
+[32m✓[0m Commands use context/lab now, at 10.0.0.4:8443, unless you give --context or --data-dir
+--- stderr
+exit 0
+
+$ oikade use context/lab
+Commands already use context/lab, at 10.0.0.4:8443
+--- stderr
+exit 0
+
+$ oikade use context/ci
+[32m✓[0m Commands use context/ci now, at 10.0.0.5:8443, unless you give --context or --data-dir
+--- stderr
+[33m![0m [33mWarning:[0m context/ci takes its token from OIKADE_TOKEN, which isn't set, so the host refuses commands until it is
+exit 0
+
+$ oikade use context/lab
+[32m✓[0m Commands use context/lab now, at 10.0.0.4:8443, unless you give --context or --data-dir
+--- stderr
+exit 0
+
+$ oikade use context/nowhere
+--- stderr
+[31m✗[0m [31mError:[0m there's no context/nowhere on this machine
+[2mHint: oikade list contexts lists them[0m
+exit 1
+
+$ oikade remove context/nowhere context/home
+--- stderr
+[31m✗[0m [31mError:[0m there's no context/nowhere on this machine, so nothing was removed
+[2mHint: oikade list contexts lists them[0m
+exit 1
+
+$ oikade remove context/lab
+[32m✓[0m Removed context/lab from this machine, not its client from the host
+context/lab was current, so commands go to this machine's host now
+--- stderr
+[2mHint: oikade use context/NAME picks another, as oikade list contexts names them[0m
+[2mHint: oikade remove client/NAME removes a client from the host, and its token stops working[0m
+exit 0
+
+$ oikade list contexts
+[1mNAME[0m  [1mADDRESS[0m            [1mSTATE[0m                    [1mPIN[0m
+ci    10.0.0.5:8443      token from OIKADE_TOKEN  [2msha256:1c8e6f3b02d5a4f9[0m
+home  europa.local:8443                           [2msha256:9f2c41d0a7b3e8f6[0m
+--- stderr
+[2mHint: none is current, so commands go to this machine's host: oikade use context/NAME picks one[0m
+exit 0
+
+$ oikade remove context/home context/ci
+[32m✓[0m Removed context/home from this machine, not its client from the host
+[32m✓[0m Removed context/ci from this machine, not its client from the host
+--- stderr
+[2mHint: oikade remove client/NAME removes a client from the host, and its token stops working[0m
+exit 0
+
+$ oikade list contexts
+--- stderr
+No contexts, so commands go to this machine's host. oikade login adds one: oikade-host add client/NAME, on the host's machine, prints the line to run.
+exit 0
+

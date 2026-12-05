@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"slices"
 	"strings"
 	"time"
@@ -65,14 +64,8 @@ func runList(ctx context.Context, args []string) error {
 	}
 	o := listOptions{json: *asJSON, wide: *wide, all: *all}
 	if kind == kindContexts { // The laptop's own, so no host.
-		var target string
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name == flagContext || f.Name == flagDataDir {
-				target = f.Name
-			}
-		})
-		if target != "" {
-			return cli.UsageErrorf("--%s picks a host, and oikade list contexts asks none", target)
+		if err := hostless(fs, "oikade list contexts"); err != nil {
+			return err
 		}
 		cfg, err := loadConfig()
 		if err != nil {
@@ -308,6 +301,7 @@ func printPlugins(out, stderr *cli.Printer, st *api.Status, o listOptions) error
 // listedContext is a context as oikade list contexts --json prints it, and never its token.
 type listedContext struct {
 	Name    string `json:"name"`
+	Ref     string `json:"ref"`
 	Address string `json:"address"`
 	Pin     string `json:"pin"`
 	// Current is the one commands use when they're given none.
@@ -321,7 +315,8 @@ func printContexts(out, stderr *cli.Printer, cfg clientConfig, o listOptions) er
 	contexts := make([]listedContext, 0, len(cfg.Contexts))
 	for name, c := range cfg.Contexts {
 		contexts = append(contexts, listedContext{
-			Name: name, Address: c.Address, Pin: c.Pin, Current: name == cfg.Current, TokenFromEnv: c.Token == "",
+			Name: name, Ref: contextRef(name), Address: c.Address, Pin: c.Pin, Current: name == cfg.Current,
+			TokenFromEnv: c.Token == "",
 		})
 	}
 	slices.SortFunc(contexts, func(a, b listedContext) int { return strings.Compare(a.Name, b.Name) })
@@ -353,7 +348,7 @@ func printContexts(out, stderr *cli.Printer, cfg clientConfig, o listOptions) er
 		stderr.Hint("--wide shows %s", andList(dropped))
 	}
 	if cfg.Current == "" {
-		stderr.Hint("none is current, so commands go to this machine's host: --context NAME picks one")
+		stderr.Hint("none is current, so commands go to this machine's host: oikade use context/NAME picks one")
 	}
 	return nil
 }

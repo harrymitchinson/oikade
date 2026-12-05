@@ -49,6 +49,10 @@ func refsOf(args []string) ([]named, error) {
 		if strings.HasPrefix(arg, "secret/") {
 			return nil, cli.UsageErrorf("%s isn't a ref: a secret is one of your values now", arg).WithHint("%s", valuesHint)
 		}
+		if _, ok, _ := contextOf(arg); ok {
+			return nil, cli.UsageErrorf("%s is one of this machine's contexts, not something on a host", arg).
+				WithHint("oikade use %s makes commands go to its host", arg)
+		}
 		n, err := parseNamed(arg)
 		if err != nil {
 			return nil, cli.UsageErrorf("%s", err)

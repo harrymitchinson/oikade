@@ -124,7 +124,21 @@ The code works once. client/laptop is added once it's used, and oikade remove cl
 
 The pin is in the line, so the laptop trusts nothing it hasn't been told. It checks the pin before it sends the code, and the code works once.
 
-The login saves the host as a context in `~/.config/oikade/config.json`, with mode 0600, and makes it current. From then on `oikade status`, `deploy` and the rest go to it. `--context NAME` picks another, and `--data-dir` means the host on this machine. A config file others can read is refused.
+The login saves the host as a context in `~/.config/oikade/config.json`, with mode 0600, and makes it current. From then on `oikade status`, `deploy` and the rest go to it. A config file others can read is refused.
+
+### Switching hosts
+
+Each login is a context, named by its `--context NAME` or else by the host's name:
+
+```sh
+oikade list contexts             # the hosts this machine logged in to, with the current one marked
+oikade use context/workshop      # commands go to workshop from now on
+oikade remove context/old-pi     # this machine forgets old-pi, and the host keeps its client
+```
+
+- **A login makes its context current,** so after logging in to a second host, or as a second client, `oikade use context/NAME` switches back without a new code.
+- **`--context NAME` picks a context for one command,** and `--data-dir` means the host on this machine.
+- **Removing a context changes nothing on the host:** `oikade remove client/NAME` removes its client there. Once the current context is removed, commands go to the host on this machine until you `use` another.
 
 ### Clients and tokens
 

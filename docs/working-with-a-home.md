@@ -7,7 +7,7 @@ The commands that ask your host what your home is doing and why, and the ones th
 On the host's machine, these talk to the host through a Unix socket in its data directory, which only the host's user can reach, so run them with `sudo`. From any other machine, they go over the [network API](running-a-home.md#the-network-api) once you've logged in.
 
 - **`--context NAME`** reaches a host you logged in to, and **`--data-dir DIR`** the host on this machine.
-- **Without either,** a command uses the context `oikade login` last saved, or the host on this machine.
+- **Without either,** a command uses the current context, which `oikade login` and `oikade use context/NAME` set, or the host on this machine.
 - **`oikade version`** prints its own version, then the host's when one answers: `oikade-host v0.2.0 on this machine, linux/arm64`.
 
 ## At a glance
