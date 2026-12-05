@@ -311,9 +311,7 @@ func TestAPluginsHealthIsInTheHostsMetrics(t *testing.T) {
 	}
 	r.oikade(nil, "set", "hardware/relays/panics/on", "on") //nolint:errcheck // It dies taking this.
 	up("0")
-	if got := r.metric(`oikade_plugin_up{plugin="quiet"}`); got != "1" {
-		t.Errorf("the other plugin's oikade_plugin_up is %q", got)
-	}
+	r.until("the other plugin to stay up", func() bool { return r.metric(`oikade_plugin_up{plugin="quiet"}`) == "1" })
 	if err := os.Remove(down); err != nil {
 		t.Fatal(err)
 	}
@@ -601,6 +599,8 @@ func TestAVersionThatDropsAPluginSaysWhatItLeftBehind(t *testing.T) {
 	if !slices.ContainsFunc(r.status().Devices, func(d api.Device) bool { return d.Hardware == "relays/relay" && d.PluginNotImported }) {
 		t.Fatal("status doesn't mark relay")
 	}
+	// Nor do metrics say it's down: nothing means to run it.
+	r.until("relays to leave the metrics", func() bool { return r.metric(`oikade_plugin_up{plugin="relays"}`) == "" })
 	if strings.Contains(string(r.stdout(nil, "status", "--json", simRef("leak-sensor"))), "pluginNotImported") {
 		t.Error("status marks a simulated device")
 	}
