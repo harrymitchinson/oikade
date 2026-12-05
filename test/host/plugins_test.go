@@ -295,6 +295,31 @@ func TestAWriteToADownPluginFailsOutLoud(t *testing.T) {
 	r.untilValue("relays/relay", true)
 }
 
+func TestAPluginsHealthIsInTheHostsMetrics(t *testing.T) {
+	t.Parallel()
+	r := startPlugins(t)
+	up := func(want string) {
+		t.Helper()
+		r.until("oikade_plugin_up to be "+want, func() bool { return r.metric(`oikade_plugin_up{plugin="relays"}`) == want })
+	}
+	up("1")
+	// Online comes before the plugin lists its devices, and a write to one it hasn't listed fails.
+	r.untilValue("relays/panics", false)
+	down := filepath.Join(r.dir, "plugin-down")
+	if err := os.WriteFile(down, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.oikade(nil, "set", "hardware/relays/panics/on", "on") //nolint:errcheck // It dies taking this.
+	up("0")
+	if got := r.metric(`oikade_plugin_up{plugin="quiet"}`); got != "1" {
+		t.Errorf("the other plugin's oikade_plugin_up is %q", got)
+	}
+	if err := os.Remove(down); err != nil {
+		t.Fatal(err)
+	}
+	up("1")
+}
+
 func TestTheDeployCheckSeesAClaimOnADeviceWhosePluginIsDown(t *testing.T) {
 	t.Parallel()
 	r := startPlugins(t, settle)

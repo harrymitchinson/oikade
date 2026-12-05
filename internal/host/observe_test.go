@@ -50,7 +50,7 @@ func TestTheHostExportsTheExistingMetricNames(t *testing.T) {
 	if err := p.set(bytes.TrimSuffix(text.Bytes(), []byte("\n"))); err != nil {
 		t.Fatal(err)
 	}
-	export(exported, store, p)
+	export(exported, store, nil, p)
 
 	var out bytes.Buffer
 	exported.WritePrometheus(&out)

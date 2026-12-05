@@ -104,10 +104,10 @@ func (p *pushed) write(w io.Writer) {
 	}
 }
 
-// export adds the devices' metrics and your process's to set, which has the rest of what the host
-// exports.
-func export(set *metrics.Set, store *hub.Store, p *pushed) {
-	devicemetrics.Collector{Store: store}.Register(set)
+// export adds the devices' and plugins' metrics, and your process's, to set, which has the rest of
+// what the host exports.
+func export(set *metrics.Set, store *hub.Store, plugins devicemetrics.PluginStatser, p *pushed) {
+	devicemetrics.Collector{Store: store, Plugins: plugins}.Register(set)
 	set.RegisterMetricsWriter(p.write)
 }
 
@@ -124,7 +124,7 @@ func (h *Host) observe(exported *metrics.Set, srv *server) func(context.Context)
 		return func(context.Context) {}
 	}
 	mux := http.NewServeMux()
-	export(exported, srv.devices, srv.pushed)
+	export(exported, srv.devices, srv.plugins, srv.pushed)
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		exported.WritePrometheus(w)
