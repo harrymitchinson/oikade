@@ -138,7 +138,8 @@ The user's review is the design, before any code. Code is vouched for by CI, the
 - **It asks only what's the user's.** A choice that's hard to reverse or shapes a design is a question on the issue. The job ends, and the factory starts nothing on that feature until the user comments on the issue or runs `hack/factory retry OIK-N`.
 - **`hack/factory inbox` lists what waits on the user:** designs in Design Review, questions, features the factory stopped, PRs labelled `needs-review`, and ideas in Triage. A macOS notification says when that list grows.
 - **Guardrails.** A job has a budget of $30 (`--max-budget-usd`, which stops it after the turn that crosses it), and a day $300. A feature whose jobs fail twice in a row is stopped until `hack/factory retry`. A job that hits a usage limit pauses the factory for half an hour.
-- **Every job leaves a trail:** its output in `.claude/factory/logs/`, and its conversation, which `claude --resume <session>` opens (`hack/factory status` names each running job's session, and `runs.jsonl` the rest).
+- **The user can watch it work.** `hack/factory stream [ID]` follows the running jobs as `tail -f` would: what each says, the tools it calls, the calls that fail and how it ended, each job a tick starts, and what a tick notifies. It only reads, so a tick still records how each job ended.
+- **Every job leaves a trail:** its session's events as they happen in `.claude/factory/logs/` (`claude -p --output-format stream-json`), and its conversation, which `claude --resume <session>` opens (`hack/factory status` names each running job's session, and `runs.jsonl` the rest).
 - `FACTORY_JOBS`, `FACTORY_JOB_BUDGET`, `FACTORY_DAY_BUDGET` and `FACTORY_INTERVAL`, set when it starts, change the defaults.
 
 ## Agent identity

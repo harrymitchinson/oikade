@@ -2,8 +2,8 @@
 # factory: check that hack/factory's tick starts jobs up to its cap and never
 # two on one feature, that stop drains before it unloads and stop --now ends
 # them, that a feature stops after two failed jobs, that a question pauses it
-# until the user comments, and that a usage limit or a spent budget starts
-# nothing. claude, launchctl, osascript and gh are stubs on PATH, and so is
+# until the user comments, that a usage limit or a spent budget starts
+# nothing, and that stream follows the jobs as they work. claude, launchctl, osascript and gh are stubs on PATH, and so is
 # hack/plan, so nothing reaches Claude, launchd or GitHub. Run by make test-hack.
 set -euo pipefail
 
@@ -15,6 +15,7 @@ failed=0
 stop_jobs() {
 	touch "$tmp/modes/release-all" 2>/dev/null || true
 	pkill -f "$tmp/bin/claude" 2>/dev/null || true
+	pkill -f "$root/hack/factory stream" 2>/dev/null || true
 	cat "$tmp"/modes/child-* 2>/dev/null | xargs kill 2>/dev/null || true
 }
 trap 'stop_jobs; rm -rf "$tmp"' EXIT
@@ -24,7 +25,8 @@ fail() { echo "FAIL: $*" >&2; failed=1; }
 # claude does what $MODES/<issue> says, merged when it says nothing: hang until
 # released, with a child as make test would be, then report a merge; merged,
 # asked (with a question on the issue), fail, limit, crash or nothing at once;
-# or claim or claim-hang, which first take the feature's claim as hack/plan does.
+# claim or claim-hang, which first take the feature's claim as hack/plan does;
+# or stream, which logs some of a session, then the rest once released.
 cat >"$tmp/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 for last; do :; done
@@ -47,6 +49,15 @@ case "$mode" in
 hang) hang ;;
 claim) claim && ok 2 '{"outcome":"merged","prs":["#3"],"summary":"Built it.","decisions":[],"questions":[]}' ;;
 claim-hang) claim && hang ;;
+stream)
+	echo '{"type":"system","subtype":"init","session_id":"s"}'
+	echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the issue."},{"type":"tool_use","name":"Bash","input":{"command":"make test","description":"Run the tests"}}]}}'
+	while [[ ! -e "$MODES/release-$issue" && ! -e "$MODES/release-all" ]]; do sleep 0.05; done
+	echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"'"$FACTORY_ROOT/.claude/worktrees/work-$issue"'/cmd/x.go"}}]}}'
+	echo '{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"Exit code 1\nFAIL"}]}}'
+	echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"StructuredOutput","input":{"outcome":"merged"}}]}}'
+	ok 2 '{"outcome":"merged","prs":["#4"],"summary":"Built the stream.","decisions":[],"questions":["Which width?"]}'
+	;;
 nothing) ok 0.1 '{"outcome":"nothing","summary":"It was claimed.","decisions":[],"questions":[]}' ;;
 merged) ok 2 '{"outcome":"merged","prs":["#2"],"summary":"Built the step.","decisions":["Kept the old name"],"questions":[]}' ;;
 asked)
@@ -101,6 +112,18 @@ ready() { printf '%s\t-\tA feature\n' "$@" >"$MODES/ready"; }
 mode() { echo "$2" >"$MODES/$1"; }
 logged() { grep -qF -- "$1" "$STUB_LOG"; }
 
+# within SECONDS CMD...: wait for CMD to succeed.
+within() {
+	local i
+	for i in $(seq $(($1 * 20))); do
+		if "${@:2}"; then return 0; fi
+		sleep 0.05
+	done
+	return 1
+}
+streamed() { grep -qF -- "$1" "$tmp/stream"; }
+stream_ended() { ! kill -0 "$spid" 2>/dev/null; }
+
 # gone ISSUE: wait for the job on ISSUE to end.
 gone() {
 	local i
@@ -129,7 +152,7 @@ for i in 1 2 3; do
 	[[ "$(started "OIK-$i")" == 1 ]] || fail "tick should start one job on OIK-$i, got $(started "OIK-$i")"
 done
 [[ "$(started OIK-4)" == 0 ]] || fail "tick started a 4th job, past FACTORY_JOBS=3"
-logged "OIK-1|-p --permission-mode auto --max-budget-usd 30 --output-format json" || fail "a job should be claude -p in auto mode with a budget"
+logged "OIK-1|-p --permission-mode auto --max-budget-usd 30 --output-format stream-json --verbose" || fail "a job should be claude -p in auto mode with a budget, logging as it goes"
 logged "/work OIK-1 --factory" || fail "a job should run the work skill in factory mode"
 logged "--session-id" || fail "a job should have a session ID, so the user can resume it"
 grep -q '"session"' "$FACTORY_STATE"/jobs/*OIK-1.json || fail "the job's file should name its session"
@@ -363,6 +386,76 @@ tick
 out=$(factory stop)
 grep -q "isn't running, but 1 jobs" <<<"$out" || fail "stop with no launchd job should say the jobs finish on their own, got: $out"
 [[ ! -e "$FACTORY_STATE/stopping" ]] || fail "stop with no launchd job shouldn't wait for a tick that never comes"
+
+# --- stream follows a job as it works, and says how it ended
+fresh
+ready OIK-30
+mode OIK-30 stream
+tick
+within 5 grep -q "Reading the issue" "$FACTORY_STATE"/logs/*-OIK-30.out || fail "the job should log as it goes"
+FACTORY_POLL=0.1 factory stream >"$tmp/stream" &
+spid=$!
+within 5 streamed "OIK-30    Bash  Run the tests" || fail "stream should show what a running job has done, got: $(cat "$tmp/stream")"
+streamed "OIK-30    Started " || fail "stream should name each job it follows, got: $(cat "$tmp/stream")"
+streamed "claude --resume" || fail "stream should say how to open a job's session, got: $(cat "$tmp/stream")"
+streamed "OIK-30    Reading the issue." || fail "stream should show what a job says, got: $(cat "$tmp/stream")"
+touch "$MODES/release-OIK-30"
+within 10 stream_ended || fail "stream should end once a factory that isn't running has no job left"
+out=$(cat "$tmp/stream")
+grep -qF "OIK-30    Edit  cmd/x.go" <<<"$out" || fail "stream should show a job's tool calls as they come, with paths in its worktree, got: $out"
+grep -qF "OIK-30    Failed: Exit code 1 FAIL" <<<"$out" || fail "stream should show a call that failed, got: $out"
+grep -q "StructuredOutput" <<<"$out" && fail "stream shouldn't show the job's summary as a tool call, got: $out"
+grep -qF "OIK-30    Ended: merged #4, \$2.00" <<<"$out" || fail "stream should say how a job ended, got: $out"
+grep -qF "OIK-30    Built the stream." <<<"$out" || fail "stream should show a job's summary, got: $out"
+grep -qF "OIK-30    Asked: Which width?" <<<"$out" || fail "stream should show what a job asked, got: $out"
+grep -q "The factory is stopped, and its last job has ended" <<<"$out" || fail "stream should say why it stopped following, got: $out"
+grep -q "OIK-30  merged  #4" <<<"$(factory report)" || fail "report should read the result at the end of a job's stream"
+
+# With nothing running and nothing to come, there's nothing to follow.
+fresh
+out=$(factory stream)
+grep -q "nothing to follow" <<<"$out" || fail "stream on a stopped factory should say there's nothing to follow, got: $out"
+
+# --- stream waits for the next tick, follows the jobs it starts, and passes on what the tick says
+fresh
+factory start >/dev/null
+date -u +%Y-%m-%dT%H:%M:%SZ >"$FACTORY_STATE/last-tick"
+FACTORY_POLL=0.1 factory stream OIK-31 >"$tmp/stream" &
+spid=$!
+within 5 streamed "No job on OIK-31 is running. The next tick is at about" || fail "an idle stream should say when the next tick is, got: $(cat "$tmp/stream")"
+ready OIK-31 OIK-32
+mode OIK-31 stream
+mode OIK-32 stream
+tick
+within 5 streamed "OIK-31    Reading the issue." || fail "stream should follow a job a tick starts, got: $(cat "$tmp/stream")"
+printf '%s\n' "Started a job on OIK-99 (session s)" "OIK-32 asks: Which name?" "OIK-31 asks: Which width?" \
+	"Paused the factory for 30 min: OIK-9's job hit a usage limit" >>"$FACTORY_STATE/tick.log"
+within 5 streamed "factory   Paused the factory for 30 min" || fail "stream should pass on what a tick says about the factory, got: $(cat "$tmp/stream")"
+streamed "factory   OIK-31 asks: Which width?" || fail "stream OIK-31 should pass on what a tick says about OIK-31, got: $(cat "$tmp/stream")"
+streamed "OIK-99" && fail "stream should leave out a tick's line for a job it shows itself"
+touch "$MODES/release-OIK-31"
+within 10 streamed "OIK-31    Ended: merged" || fail "stream should say how the job ended, got: $(cat "$tmp/stream")"
+streamed "OIK-32" && fail "stream OIK-31 should follow only OIK-31's jobs, got: $(cat "$tmp/stream")"
+stream_ended && fail "stream should keep following a running factory after its jobs end"
+touch "$MODES/release-OIK-32"
+gone OIK-32
+factory stop >/dev/null
+within 5 stream_ended || fail "stream should end once the factory stops"
+streamed "The factory is stopped" || fail "stream should say the factory stopped, got: $(cat "$tmp/stream")"
+
+# stop --now ends a job stream follows, which says so.
+fresh
+factory start >/dev/null
+ready OIK-33
+mode OIK-33 stream
+tick
+FACTORY_POLL=0.1 factory stream >"$tmp/stream" &
+spid=$!
+within 5 streamed "OIK-33    Bash  Run the tests" || fail "stream should follow OIK-33, got: $(cat "$tmp/stream")"
+factory stop --now >/dev/null
+within 10 stream_ended || fail "stream should end once stop --now stops the factory"
+streamed "OIK-33    Ended: stopped" || fail "stream should say stop --now ended the job, got: $(cat "$tmp/stream")"
+streamed "OIK-33    Error: ended by hack/factory stop --now" || fail "stream should say who ended the job, got: $(cat "$tmp/stream")"
 
 # --- one tick at a time
 fresh

@@ -14,6 +14,7 @@ DAY_BUDGET="${FACTORY_DAY_BUDGET:-300}"
 INTERVAL="${FACTORY_INTERVAL:-300}"
 FAILURES="${FACTORY_FAILURES:-2}"
 LIMIT_PAUSE="${FACTORY_LIMIT_PAUSE:-1800}"
+POLL="${FACTORY_POLL:-1}"
 LABEL="${FACTORY_LABEL:-dev.oikade.factory}"
 TEAM="${PLAN_TEAM:-OIK}"
 AGENT="Oikade Agent"
@@ -102,17 +103,21 @@ end() {
 count() { if [[ -z "$1" ]]; then echo 0; else wc -l <<<"$1" | tr -d ' '; fi; }
 issues_of() { local f; for f in "$@"; do jq -r .issue "$f"; done | paste -sd, - | sed 's/,/, /g'; }
 
-# result OUT: what a job's claude -p --output-format json said, as a run's
-# fields. A job that left no cost may have spent its whole budget.
+last_result() { jq -cR 'fromjson? | select(type == "object" and .type == "result")' "$1" 2>/dev/null | tail -1; }
+
+# result OUT: the result a job's claude -p logged last, as a run's fields. A
+# job that left no cost may have spent its whole budget.
 result() {
-	if jq -e 'type == "object"' "$1" >/dev/null 2>&1; then
+	local r
+	r=$(last_result "$1")
+	if [[ -n "$r" ]]; then
 		jq -c --argjson b "$JOB_BUDGET" '(.structured_output // {}) as $s | {
 			outcome: (if .is_error then "failed" else ($s.outcome // "failed") end),
 			prs: ($s.prs // []), summary: ($s.summary // ""), decisions: ($s.decisions // []),
 			questions: ($s.questions // []), unverified: ($s.unverified // []),
 			cost: (.total_cost_usd // $b),
 			error: (if .is_error then ((.errors // []) + [.result // empty] | map(select(. != "")) | join("; "))
-				elif $s.outcome == null then "the job gave no summary" else null end)}' "$1"
+				elif $s.outcome == null then "the job gave no summary" else null end)}' <<<"$r"
 	else
 		jq -cn --arg e "the job ended without a result: $(tail -c 300 "${1%.out}.err" 2>/dev/null | tr '\n' ' ')" --argjson b "$JOB_BUDGET" \
 			'{outcome: "failed", prs: [], summary: "", decisions: [], questions: [], unverified: [], cost: $b, error: $e}'
@@ -266,11 +271,13 @@ start_job() {
 	session=$(uuid)
 	[[ -d "$dir" ]] || dir="$ROOT"
 	(cd "$dir" && exec nohup claude -p --permission-mode auto --max-budget-usd "$JOB_BUDGET" \
-		--output-format json --json-schema "$SCHEMA" --session-id "$session" --name "factory $issue" \
+		--output-format stream-json --verbose --json-schema "$SCHEMA" --session-id "$session" --name "factory $issue" \
 		"/work $issue --factory" >"$STATE/logs/$job.out" 2>"$STATE/logs/$job.err" </dev/null) &
 	pid=$!
+	# Written whole, so stream never reads it half-written.
 	jq -n --arg job "$job" --arg issue "$issue" --argjson pid "$pid" --arg session "$session" --arg started "$(now)" \
-		'{job: $job, issue: $issue, kind: "work", pid: $pid, session: $session, started: $started}' >"$STATE/jobs/$job.json"
+		'{job: $job, issue: $issue, kind: "work", pid: $pid, session: $session, started: $started}' >"$STATE/jobs/$job.json.tmp"
+	mv "$STATE/jobs/$job.json.tmp" "$STATE/jobs/$job.json"
 	echo "Started a job on $issue (session $session)"
 }
 
@@ -448,6 +455,7 @@ cmd_status() {
 		echo "Jobs:"
 		# shellcheck disable=SC2086 # one job file a line
 		jq -r "$JQ_TIME"' "  \(.issue)  started \(.started | ago)  claude --resume \(.session)"' $jobs
+		echo "hack/factory stream follows them as they work." >&2
 	fi
 	echo
 	jq -rn --argjson s "$(spent_today)" --argjson b "$DAY_BUDGET" --argjson j "$JOB_BUDGET" "$JQ_TIME"' "Today: \($s | usd) of \($b | usd), and \($j | usd) a job"'
@@ -560,6 +568,198 @@ cmd_retry() {
 	echo "The factory may start $id again, at its next tick"
 }
 
+# --- stream: follow the jobs as they work. It only reads: a tick still records
+# how each ended.
+
+STREAM=""
+WIDTH=300
+
+# What stream prints of a job's stream-json lines: what it says, the tools it
+# calls and the calls that fail. How it ended comes from its run instead.
+JQ_EVENT='def flat: gsub("\\s+"; " ") | sub("^ | $"; "");
+def clip: if length > $w then .[:$w - 1] + "…" else . end;
+def short: ltrimstr($root + "/") | sub("^\\.claude/worktrees/[^/]+/"; "");
+def what: .description // .file_path // .notebook_path // .path // .pattern // .skill // .url // .query // .command // .prompt // ""
+	| tostring | short;
+def text: if type == "array" then map(.text? // "") | join(" ") else tostring end;
+fromjson? | select(type == "object") | (if .parent_tool_use_id then "  " else "" end) as $nest
+| try (if .type == "assistant" then .message.content[]? | objects
+	| if .type == "text" then .text | split("\n")[] | select(test("\\S")) | $p + $nest + .
+	elif .type == "tool_use" and .name != "StructuredOutput" then $p + $nest + ("\(.name)  \(.input | what | flat)" | clip)
+	else empty end
+elif .type == "user" then .message.content[]? | objects | select(.type == "tool_result" and .is_error == true)
+	| $p + $nest + ("Failed: \(.content | text | flat)" | clip)
+else empty end)'
+
+prefix() { printf '%-8s  ' "$1"; }
+events() { jq -rR --arg p "$1" --arg root "$ROOT" --argjson w "$WIDTH" "$JQ_EVENT"; }
+
+# gained FILE AT: the whole lines FILE has gained since the offset kept in AT,
+# which moves past them. A line still being written waits for the next call.
+gained() {
+	local off n keep=0 chunk="$2.chunk"
+	[[ -e "$1" ]] || return 0
+	off=$(cat "$2" 2>/dev/null || echo 0)
+	if (($(wc -c <"$1") < off)); then off=0; fi
+	tail -c +$((off + 1)) "$1" >"$chunk"
+	n=$(wc -c <"$chunk")
+	if ((n > 0)) && [[ -n "$(tail -c 1 "$chunk")" ]]; then keep=$(tail -n 1 "$chunk" | wc -c); fi
+	((n > keep)) || return 0
+	head -c $((n - keep)) "$chunk"
+	echo $((off + n - keep)) >"$2"
+}
+
+# begin JOB_FILE [N]: follow a job, from its last N events, or else its first.
+begin() {
+	local job d p
+	job=$(jq -r .job "$1")
+	d="$STREAM/jobs/$job"
+	touch "$STREAM/seen/${1##*/}"
+	mkdir -p "$d"
+	echo "$job" >"$d/job"
+	p=$(prefix "$(jq -r .issue "$1")")
+	echo "$p" >"$d/prefix"
+	jq -r --arg p "$p" "$JQ_TIME"' "\($p)Started \(.started | ago), claude --resume \(.session)"' "$1"
+	if [[ -n "${2:-}" ]]; then
+		gained "$STATE/logs/$job.out" "$d/at" | events "$p" | tail -n "$2"
+	else
+		gained "$STATE/logs/$job.out" "$d/at" | events "$p"
+	fi
+}
+
+# ended JOB PREFIX: how a job went: its run, once a tick or stop has recorded
+# it, or else the result it logged.
+ended() {
+	local run=""
+	[[ ! -s "$STATE/runs.jsonl" ]] || run=$(jq -c --arg j "$1" 'select(.job == $j)' "$STATE/runs.jsonl" | tail -1)
+	[[ -n "$run" ]] || run=$(result "$STATE/logs/$1.out")
+	jq -r --arg p "$2" "$JQ_TIME"' "\($p)Ended: \(.outcome)\(if (.prs | length) > 0 then " " + (.prs | join(" ")) else "" end), \(.cost | usd)",
+		(select(.summary != "") | $p + .summary), (.questions[]? | "\($p)Asked: \(.)"), (select(.error != null) | "\($p)Error: \(.error)")' <<<"$run"
+}
+
+# poll DIR: print what the job stream follows in DIR has logged since the last
+# poll, and how it went once it has ended.
+poll() {
+	local job p
+	job=$(cat "$1/job")
+	p=$(cat "$1/prefix")
+	if [[ -e "$STATE/jobs/$job.json" ]] && running "$STATE/jobs/$job.json"; then
+		rm -f "$1/gone"
+		gained "$STATE/logs/$job.out" "$1/at" | events "$p"
+		return 0
+	fi
+	gained "$STATE/logs/$job.out" "$1/at" | events "$p"
+	# A job that logged no result may have been ended by stop --now, which
+	# records why just after.
+	if [[ -e "$STATE/jobs/$job.json" && -z "$(last_result "$STATE/logs/$job.out")" ]]; then
+		[[ -e "$1/gone" ]] || date +%s >"$1/gone"
+		if (($(date +%s) - $(cat "$1/gone") < 3)); then return 0; fi
+	fi
+	ended "$job" "$p"
+	rm -rf "$1"
+}
+
+# ticked [ID]: what a tick logged, which says what it notified, for stream: on
+# ID's feature or the whole factory if it names one. stream says itself when a
+# job starts.
+ticked() {
+	awk -v id="${1:-}" -v team="$TEAM" -v p="$(prefix factory)" '
+	/^Started a job on / { next }
+	id != "" && !/[Ff]actory/ {
+		s = $0; mine = 0; other = 0
+		while (match(s, team "-[0-9]+")) {
+			if (substr(s, RSTART, RLENGTH) == id) mine = 1; else other = 1
+			s = substr(s, RSTART + RLENGTH)
+		}
+		if (other && !mine) next
+	}
+	{ print p $0 }'
+}
+
+ticking() { [[ -e "$STATE/tick.lock" ]] && kill -0 "$(cat "$STATE/tick.lock" 2>/dev/null || echo 0)" 2>/dev/null; }
+
+# waiting [ID]: why no job runs, on ID's feature if it names one, and when the
+# factory looks again.
+waiting() {
+	local p t
+	p=$(prefix factory)
+	t=$(cat "$STATE/last-tick" 2>/dev/null || true)
+	if paused; then
+		echo "${p}Paused until $(jq -rn --argjson t "$(cat "$STATE/paused-until")" '$t | localtime | strftime("%H:%M")'): a job hit a usage limit"
+	elif over_budget; then
+		echo "${p}Today's budget has no room for another job, so the factory starts nothing until tomorrow"
+	elif [[ -e "$STATE/stopping" ]]; then
+		echo "${p}The factory is stopping, and its last job has ended: its next tick stops it"
+	elif [[ -n "${1:-}" && -e "$STATE/stopped/$1" ]]; then
+		echo "${p}The factory stopped $1 after its jobs failed. hack/factory retry $1 lets it start it again"
+	elif [[ -n "${1:-}" && -e "$STATE/waiting/$1" ]]; then
+		echo "${p}$1 waits for your answer to its question, in a comment on the issue"
+	elif [[ -z "$t" ]]; then
+		echo "${p}No job${1:+ on $1} is running, and the factory hasn't ticked yet"
+	else
+		echo "${p}No job${1:+ on $1} is running. The next tick is at about $(jq -rn --arg t "$t" --argjson i "$INTERVAL" \
+			'$t | fromdateiso8601 + $i | localtime | strftime("%H:%M")')"
+	fi
+}
+
+cmd_stream() {
+	local only="${1:-}" f d jobs idle="" t
+	[[ -z "$only" || "$only" == "$TEAM"-* ]] || die "hack/factory stream takes a feature's ID, such as $TEAM-12"
+	dirs
+	STREAM=$(mktemp -d)
+	trap 'rm -rf "$STREAM"' EXIT
+	trap 'exit 0' INT TERM
+	if [[ -t 1 ]]; then WIDTH=$((${COLUMNS:-$(tput cols 2>/dev/null || echo 80)} - 12)); fi
+	if ((WIDTH < 20)); then WIDTH=20; fi
+	mkdir "$STREAM/jobs" "$STREAM/seen"
+	# A job file a restart left behind is never followed, as live leaves it out.
+	for f in "$STATE"/jobs/*.json; do
+		[[ -e "$f" ]] || continue
+		touch "$STREAM/seen/${f##*/}"
+	done
+	jobs=$(live)
+	if [[ -n "$only" ]]; then
+		jobs=$(for f in $jobs; do if [[ "$(jq -r .issue "$f")" == "$only" ]]; then echo "$f"; fi; done)
+	fi
+	if [[ -z "$jobs" ]] && ! loaded; then
+		echo "The factory is stopped and no job${only:+ on $only} is running, so there's nothing to follow. hack/factory start starts it."
+		return 0
+	fi
+	echo "Following the factory's jobs${only:+ on $only}. Ctrl-C stops following, not the factory." >&2
+	gained "$STATE/tick.log" "$STREAM/tick" >/dev/null
+	# shellcheck disable=SC2086 # one job file a line
+	for f in $jobs; do begin "$f" 5; done
+	while :; do
+		for f in "$STATE"/jobs/*.json; do
+			[[ -e "$f" && ! -e "$STREAM/seen/${f##*/}" ]] || continue
+			if [[ -n "$only" && "$(jq -r .issue "$f")" != "$only" ]]; then
+				touch "$STREAM/seen/${f##*/}"
+				continue
+			fi
+			begin "$f"
+			idle=""
+		done
+		gained "$STATE/tick.log" "$STREAM/tick" | ticked "$only"
+		for d in "$STREAM"/jobs/*; do
+			[[ -d "$d" ]] || continue
+			poll "$d"
+			[[ -d "$d" ]] || idle=""
+		done
+		if [[ -z "$(ls -A "$STREAM/jobs")" ]]; then
+			if ! loaded; then
+				echo "$(prefix factory)The factory is stopped, and its last job${only:+ on $only} has ended"
+				return 0
+			fi
+			t=$(cat "$STATE/last-tick" 2>/dev/null || echo never)
+			if [[ "$t" != "$idle" ]] && ! ticking; then
+				idle=$t
+				waiting "$only"
+			fi
+		fi
+		sleep "$POLL"
+	done
+}
+
 cmd_help() {
 	cat <<EOF
 Usage: hack/factory <command>
@@ -567,6 +767,7 @@ Usage: hack/factory <command>
   start           Start the factory: launchd runs tick every $((INTERVAL / 60)) min until it's stopped, after a restart too
   stop [--now]    Start nothing new, and stop once the running jobs finish their step. --now ends them at once
   status          Whether it's running, its jobs and their sessions, and today's spend
+  stream [ID]     Follow the running jobs as they work, and each new one a tick starts, until Ctrl-C
   report [--all]  What the jobs that finished since you last looked did and decided
   inbox           What waits on you: designs, questions, stopped features, held PRs and ideas
   retry ID        Let the factory start ID again after it stopped it or it asked a question
@@ -580,7 +781,7 @@ EOF
 cmd="${1:-help}"
 [[ $# -eq 0 ]] || shift
 case "$cmd" in
-start | stop | status | report | inbox | retry | tick | help) "cmd_$cmd" "$@" ;;
+start | stop | status | stream | report | inbox | retry | tick | help) "cmd_$cmd" "$@" ;;
 -h | --help) cmd_help ;;
 *) die "hack/factory has no command $cmd. hack/factory help lists them" ;;
 esac
