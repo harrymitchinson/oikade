@@ -26,7 +26,7 @@ func writesOf(h *oikadetest.Home) []string {
 func fountainHome(t *testing.T, home *oikade.Home, start time.Time) *oikadetest.Home {
 	t.Helper()
 	return oikadetest.New(t, home, oikadetest.Options{Start: start, Devices: []oikadetest.Device{{
-		Name: "fountain", Capabilities: []string{string(oikade.On)}, Values: map[string]any{string(oikade.On): false},
+		Hardware: "fountain", Capabilities: []string{string(oikade.On)}, Values: map[string]any{string(oikade.On): false},
 	}}})
 }
 

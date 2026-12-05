@@ -29,13 +29,16 @@ import (
 	"oikade.dev/internal/simhome"
 )
 
-// Device is a device in the simulated home, for Options.Devices.
+// Device is a device in the simulated home, for Options.Devices. Its Hardware is the key its
+// oikade.Device line gives it:
+//
+//	oikadetest.Device{Hardware: PorchLight.Key, Capabilities: []string{string(oikade.On)}}
 type Device struct {
-	Name, Room string
+	Hardware, Room string
 	// Capabilities are its capabilities' names, such as string(oikade.On).
 	Capabilities []string
-	// DeviceType is what a device that's on or off is, as Declaration.Is would say, such as
-	// oikade.OnOffLight{}. Nil is what its capabilities say: a dimmable light with
+	// DeviceType is what a device that's on or off is, such as oikade.OnOffLight{}, to match its
+	// oikade.Device line. Nil is what its capabilities say: a dimmable light with
 	// oikade.Brightness, and a plug without.
 	DeviceType oikade.DeviceType
 	// Values are its first values, by capability. A capability without one hasn't reported yet.
@@ -91,10 +94,10 @@ func New(t testing.TB, home *oikade.Home, o Options) *Home {
 	for _, d := range o.Devices {
 		typ := simhome.TypeOf(d.DeviceType)
 		if typ != "" && !devicetype.Choosable(typ) {
-			t.Fatalf("Device %s has device type %s: use one of %s", d.Name, typ, devicetype.Join(devicetype.OnOff))
+			t.Fatalf("Device %s has device type %s: use one of %s", d.Hardware, typ, devicetype.Join(devicetype.OnOff))
 		}
 		devices = append(devices, simhome.Device{
-			Name: d.Name, Room: d.Room, Capabilities: d.Capabilities, Values: d.Values,
+			Hardware: d.Hardware, Room: d.Room, Capabilities: d.Capabilities, Values: d.Values,
 			DeviceTypes: devicetype.Of(typ, "", d.Capabilities),
 		})
 	}

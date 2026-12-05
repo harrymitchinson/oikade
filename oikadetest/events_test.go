@@ -16,7 +16,7 @@ func TestAPlanThatFailsIsAnEvent(t *testing.T) {
 		Budget("daily", true, oikade.NewBudget(func(oikade.Snapshot) int { panic("no reading") })).
 		Default(false)
 	h := New(t, home, Options{Devices: []Device{{
-		Name: "pump", Capabilities: []string{"on"}, Values: map[string]any{"on": false},
+		Hardware: "pump", Capabilities: []string{"on"}, Values: map[string]any{"on": false},
 	}}})
 	h.Advance(0)
 	for _, e := range h.sim.Events() {

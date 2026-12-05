@@ -26,13 +26,13 @@ var (
 // says the lamp came on bright.
 func stepDevices() []oikadetest.Device {
 	return []oikadetest.Device{
-		{Name: "lamp", Capabilities: []string{on, brightness}, Values: map[string]any{on: false, brightness: 100.0}},
-		{Name: "heater", Capabilities: []string{on}, Values: map[string]any{on: false}},
-		{Name: "button", Capabilities: []string{on}, Values: map[string]any{on: false}},
-		{Name: "glare", Capabilities: []string{on}, Values: map[string]any{on: false}},
-		{Name: "fan", Capabilities: []string{on}, Values: map[string]any{on: false}},
-		{Name: "desk-lamp", Capabilities: []string{on}, Values: map[string]any{on: true}},
-		{Name: "shelf-lamp", Capabilities: []string{on}, Values: map[string]any{on: true}},
+		{Hardware: "lamp", Capabilities: []string{on, brightness}, Values: map[string]any{on: false, brightness: 100.0}},
+		{Hardware: "heater", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "button", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "glare", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "fan", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "desk-lamp", Capabilities: []string{on}, Values: map[string]any{on: true}},
+		{Hardware: "shelf-lamp", Capabilities: []string{on}, Values: map[string]any{on: true}},
 	}
 }
 

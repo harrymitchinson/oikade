@@ -28,10 +28,10 @@ var (
 
 func devices() []oikadetest.Device {
 	return []oikadetest.Device{
-		{Name: "sensor", Capabilities: []string{humidity}, Values: map[string]any{humidity: 40.0}},
-		{Name: "fan", Capabilities: []string{on}, Values: map[string]any{on: false}},
-		{Name: "pump", Capabilities: []string{on}, Values: map[string]any{on: false}},
-		{Name: "light", Capabilities: []string{on}, Values: map[string]any{on: true}},
+		{Hardware: "sensor", Capabilities: []string{humidity}, Values: map[string]any{humidity: 40.0}},
+		{Hardware: "fan", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "pump", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "light", Capabilities: []string{on}, Values: map[string]any{on: true}},
 	}
 }
 
@@ -153,7 +153,7 @@ func TestAFlowsGetOfAnUnreportedValueFails(t *testing.T) {
 		}
 	}).When(light)
 	h := oikadetest.New(t, home, oikadetest.Options{Devices: append(devices(),
-		oikadetest.Device{Name: "unheard", Capabilities: []string{humidity}})})
+		oikadetest.Device{Hardware: "unheard", Capabilities: []string{humidity}})})
 	h.Set(light, false)
 	if h.Finished("reads") {
 		t.Fatal("a run that read nothing finished")
@@ -285,14 +285,14 @@ func TestARoomWriteLimitedToLightsLeavesThePlugOn(t *testing.T) {
 	home.Flow("living-room-off", setting(lights.To(false))).At(oikade.Clock("23:00"))
 	h := oikadetest.New(t, home, oikadetest.Options{Devices: []oikadetest.Device{
 		{
-			Name: "floor-lamp", Room: "living-room", Capabilities: []string{on, brightness},
+			Hardware: "floor-lamp", Room: "living-room", Capabilities: []string{on, brightness},
 			Values: map[string]any{on: true, brightness: 80.0},
 		},
 		{
-			Name: "ceiling-light", Room: "living-room", Capabilities: []string{on}, DeviceType: oikade.OnOffLight{},
+			Hardware: "ceiling-light", Room: "living-room", Capabilities: []string{on}, DeviceType: oikade.OnOffLight{},
 			Values: map[string]any{on: true},
 		},
-		{Name: "fridge-plug", Room: "living-room", Capabilities: []string{on}, Values: map[string]any{on: true}},
+		{Hardware: "fridge-plug", Room: "living-room", Capabilities: []string{on}, Values: map[string]any{on: true}},
 	}})
 	h.Advance(23*time.Hour + time.Minute)
 	h.ExpectValue(lamp, false)
@@ -309,11 +309,11 @@ func studyHome(t *testing.T, k oikade.Kind) *oikadetest.Home {
 	setpoint := string(oikade.Setpoint)
 	return oikadetest.New(t, home, oikadetest.Options{Devices: []oikadetest.Device{
 		{
-			Name: "study-heater", Room: "study", Capabilities: []string{on, setpoint},
+			Hardware: "study-heater", Room: "study", Capabilities: []string{on, setpoint},
 			Values: map[string]any{on: true, setpoint: 20.0},
 		},
 		{
-			Name: "desk-lamp", Room: "study", Capabilities: []string{on}, DeviceType: oikade.OnOffLight{},
+			Hardware: "desk-lamp", Room: "study", Capabilities: []string{on}, DeviceType: oikade.OnOffLight{},
 			Values: map[string]any{on: true},
 		},
 	}})
@@ -353,14 +353,14 @@ func TestATriggerOnARoomsHeatersIgnoresItsLights(t *testing.T) {
 	setpoint := string(oikade.Setpoint)
 	h := oikadetest.New(t, home, oikadetest.Options{Devices: []oikadetest.Device{
 		{
-			Name: "study-heater", Room: "study", Capabilities: []string{on, setpoint},
+			Hardware: "study-heater", Room: "study", Capabilities: []string{on, setpoint},
 			Values: map[string]any{on: false, setpoint: 20.0},
 		},
 		{
-			Name: "desk-lamp", Room: "study", Capabilities: []string{on}, DeviceType: oikade.OnOffLight{},
+			Hardware: "desk-lamp", Room: "study", Capabilities: []string{on}, DeviceType: oikade.OnOffLight{},
 			Values: map[string]any{on: false},
 		},
-		{Name: "study-fan", Room: "hall", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "study-fan", Room: "hall", Capabilities: []string{on}, Values: map[string]any{on: false}},
 	}})
 	h.Set(deskLamp, true)
 	h.ExpectValue(fan, false)
@@ -431,11 +431,11 @@ func TestAHoldOverARoomRunsOnTheSensorsThatHaveReported(t *testing.T) {
 		return slices.Max(s.Readings(room.Humidity)) > 65
 	})).Default(false)
 	h := oikadetest.New(t, home, oikadetest.Options{Devices: []oikadetest.Device{
-		{Name: "cellar-1", Room: "cellar", Capabilities: []string{humidity}},
-		{Name: "cellar-2", Room: "cellar", Capabilities: []string{humidity}},
-		{Name: "cellar-3", Room: "cellar", Capabilities: []string{humidity}},
-		{Name: "attic", Room: "attic", Capabilities: []string{humidity}, Values: map[string]any{humidity: 90.0}},
-		{Name: "dehumidifier", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "cellar-1", Room: "cellar", Capabilities: []string{humidity}},
+		{Hardware: "cellar-2", Room: "cellar", Capabilities: []string{humidity}},
+		{Hardware: "cellar-3", Room: "cellar", Capabilities: []string{humidity}},
+		{Hardware: "attic", Room: "attic", Capabilities: []string{humidity}, Values: map[string]any{humidity: 90.0}},
+		{Hardware: "dehumidifier", Capabilities: []string{on}, Values: map[string]any{on: false}},
 	}})
 	h.Advance(5 * time.Minute)
 	if got := len(h.Writes()); got != 0 {
@@ -696,10 +696,10 @@ func TestOneReportWritesOnlyTheSafetyValue(t *testing.T) {
 			for range 20 {
 				h := oikadetest.New(t, home, oikadetest.Options{Devices: []oikadetest.Device{
 					{
-						Name: "hall", Capabilities: []string{humidity, string(oikade.Occupied), string(oikade.Temperature)},
+						Hardware: "hall", Capabilities: []string{humidity, string(oikade.Occupied), string(oikade.Temperature)},
 						Values: map[string]any{humidity: 40.0, string(oikade.Occupied): false, string(oikade.Temperature): 20.0},
 					},
-					{Name: "heater", Capabilities: []string{on}, Values: map[string]any{on: false}},
+					{Hardware: "heater", Capabilities: []string{on}, Values: map[string]any{on: false}},
 				}})
 				h.Report(occupied.To(true), tc.report)
 				h.ExpectValue(heater, false)
@@ -763,7 +763,7 @@ func TestAFailedExpectSaysWhatItFound(t *testing.T) {
 	home.Flow("airing", func(r *oikade.FlowRun) { r.Fail(errors.New("the pump is off for the winter")) }).
 		When(light.Becomes(false))
 	h := oikadetest.New(ft, home, oikadetest.Options{Devices: append(devices(),
-		oikadetest.Device{Name: "unread", Capabilities: []string{on}})})
+		oikadetest.Device{Hardware: "unread", Capabilities: []string{on}})})
 	for _, tc := range []struct {
 		name   string
 		expect func()
@@ -825,8 +825,8 @@ func TestAnAirConditionersModeFollowsTheHumidity(t *testing.T) {
 		Case("humid", oikade.ModeDry, sensor.Above(70)).
 		Default(oikade.ModeCool)
 	h := oikadetest.New(t, home, oikadetest.Options{Devices: []oikadetest.Device{
-		{Name: "sensor", Capabilities: []string{humidity}, Values: map[string]any{humidity: 40.0}},
-		{Name: "bedroom-ac", Capabilities: []string{on, mode}, Values: map[string]any{on: true, mode: "auto"}},
+		{Hardware: "sensor", Capabilities: []string{humidity}, Values: map[string]any{humidity: 40.0}},
+		{Hardware: "bedroom-ac", Capabilities: []string{on, mode}, Values: map[string]any{on: true, mode: "auto"}},
 	}})
 	h.ExpectValue(ac, oikade.ModeCool)
 	h.Set(sensor, 80.0)

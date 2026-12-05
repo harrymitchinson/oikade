@@ -36,8 +36,8 @@ func ExampleNewHome() {
 		Default(false)
 
 	h := oikadetest.New(t, home, oikadetest.Options{Devices: []oikadetest.Device{
-		{Name: "bathroom-fan", Capabilities: []string{string(oikade.On)}},
-		{Name: "bathroom-sensor", Capabilities: []string{string(oikade.Humidity)}},
+		{Hardware: BathroomFan.Key, Capabilities: []string{string(oikade.On)}},
+		{Hardware: BathroomSensor.Key, Capabilities: []string{string(oikade.Humidity)}},
 	}})
 	h.Set(BathroomSensor.Humidity, 80)
 	fmt.Println(h.Value(BathroomFan.On))
@@ -61,8 +61,8 @@ func ExampleHome_Flow() {
 
 	on, humidity := string(oikade.On), string(oikade.Humidity)
 	h := oikadetest.New(t, home, oikadetest.Options{Devices: []oikadetest.Device{
-		{Name: "bathroom-fan", Capabilities: []string{on}, Values: map[string]any{on: false}},
-		{Name: "bathroom-sensor", Capabilities: []string{humidity}, Values: map[string]any{humidity: 50.0}},
+		{Hardware: BathroomFan.Key, Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: BathroomSensor.Key, Capabilities: []string{humidity}, Values: map[string]any{humidity: 50.0}},
 	}})
 	h.Set(BathroomSensor.Humidity, 85)
 	for _, w := range h.Writes() {

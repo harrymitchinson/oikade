@@ -17,7 +17,7 @@ func TestDevicesStayFreshWhileOthersKeepTheClockBusy(t *testing.T) {
 	start := time.Date(2030, time.January, 7, 8, 0, 0, 0, time.UTC)
 	sim, err := New(Options{
 		Home: Home{Compile: noRules}, Start: start, Log: logging.Discard(),
-		Devices: []Device{{Name: "quiet", Capabilities: []string{"temperature"}}},
+		Devices: []Device{{Hardware: "quiet", Capabilities: []string{"temperature"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +43,7 @@ func TestAnOfflineDeviceIsntSeenUntilItsBack(t *testing.T) {
 	start := time.Date(2030, time.January, 7, 8, 0, 0, 0, time.UTC)
 	sim, err := New(Options{
 		Home: Home{Compile: noRules}, Start: start, Log: logging.Discard(),
-		Devices: []Device{{Name: "quiet", Capabilities: []string{"temperature"}}, {Name: "gone", Capabilities: []string{"temperature"}}},
+		Devices: []Device{{Hardware: "quiet", Capabilities: []string{"temperature"}}, {Hardware: "gone", Capabilities: []string{"temperature"}}},
 	})
 	if err != nil {
 		t.Fatal(err)

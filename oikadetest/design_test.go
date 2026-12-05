@@ -26,13 +26,13 @@ var (
 func designDevices(water float64) []oikadetest.Device {
 	temperature, open, occupied := string(oikade.Temperature), string(oikade.Open), string(oikade.Occupied)
 	return []oikadetest.Device{
-		{Name: "porch-light", Capabilities: []string{on}, Values: map[string]any{on: false}},
-		{Name: "porch-sensor", Capabilities: []string{occupied}, Values: map[string]any{occupied: false}},
-		{Name: "pool-pump", Capabilities: []string{on}, Values: map[string]any{on: false}},
-		{Name: "pool-water", Capabilities: []string{temperature}, Values: map[string]any{temperature: water}},
-		{Name: "garage-heater", Capabilities: []string{on}, Values: map[string]any{on: false}},
-		{Name: "garage-sensor", Capabilities: []string{temperature}, Values: map[string]any{temperature: 20.0}},
-		{Name: "garage-door", Capabilities: []string{open}, Values: map[string]any{open: false}},
+		{Hardware: "porch-light", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "porch-sensor", Capabilities: []string{occupied}, Values: map[string]any{occupied: false}},
+		{Hardware: "pool-pump", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "pool-water", Capabilities: []string{temperature}, Values: map[string]any{temperature: water}},
+		{Hardware: "garage-heater", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "garage-sensor", Capabilities: []string{temperature}, Values: map[string]any{temperature: 20.0}},
+		{Hardware: "garage-door", Capabilities: []string{open}, Values: map[string]any{open: false}},
 	}
 }
 
@@ -283,11 +283,11 @@ func flowsTest(t *testing.T, start time.Time) *oikadetest.Home {
 	t.Helper()
 	open, setpoint, humidity := string(oikade.Open), string(oikade.Setpoint), string(oikade.Humidity)
 	return oikadetest.New(t, flowsHome(), oikadetest.Options{Start: start, Devices: []oikadetest.Device{
-		{Name: "hall-light", Capabilities: []string{on}, Values: map[string]any{on: false}},
-		{Name: "front-door", Capabilities: []string{open}, Values: map[string]any{open: false}},
-		{Name: "hall-radiator", Capabilities: []string{setpoint}, Values: map[string]any{setpoint: 20.0}},
-		{Name: "mains-valve", Capabilities: []string{on}, Values: map[string]any{on: true}},
-		{Name: "sink-sensor", Capabilities: []string{humidity}, Values: map[string]any{humidity: 50.0}},
+		{Hardware: "hall-light", Capabilities: []string{on}, Values: map[string]any{on: false}},
+		{Hardware: "front-door", Capabilities: []string{open}, Values: map[string]any{open: false}},
+		{Hardware: "hall-radiator", Capabilities: []string{setpoint}, Values: map[string]any{setpoint: 20.0}},
+		{Hardware: "mains-valve", Capabilities: []string{on}, Values: map[string]any{on: true}},
+		{Hardware: "sink-sensor", Capabilities: []string{humidity}, Values: map[string]any{humidity: 50.0}},
 	}})
 }
 
@@ -416,15 +416,15 @@ func radiatorsTest(t *testing.T, outside float64) *oikadetest.Home {
 	}
 	devices := make([]oikadetest.Device, 0, 8)
 	devices = append(devices, []oikadetest.Device{
-		{Name: "study-sensor", Capabilities: []string{occupied}, Values: map[string]any{occupied: false}},
-		{Name: "outdoor-sensor", Capabilities: []string{temperature}, Values: values},
+		{Hardware: "study-sensor", Capabilities: []string{occupied}, Values: map[string]any{occupied: false}},
+		{Hardware: "outdoor-sensor", Capabilities: []string{temperature}, Values: values},
 	}...)
 	for _, room := range []string{"bedroom", "study", "kitchen"} {
 		devices = append(devices,
 			oikadetest.Device{
-				Name: room + "-radiator", Capabilities: []string{setpoint}, Values: map[string]any{setpoint: 15.0},
+				Hardware: room + "-radiator", Capabilities: []string{setpoint}, Values: map[string]any{setpoint: 15.0},
 			},
-			oikadetest.Device{Name: room + "-window", Capabilities: []string{open}, Values: map[string]any{open: false}},
+			oikadetest.Device{Hardware: room + "-window", Capabilities: []string{open}, Values: map[string]any{open: false}},
 		)
 	}
 	return oikadetest.New(t, radiatorsHome(), oikadetest.Options{

@@ -73,7 +73,7 @@ func TestALooksClaimsEndTogetherAsOneSet(t *testing.T) {
 		When(LivingLamp.Brightness).If(oikade.All(LivingLamp.On, LivingLamp.Brightness.Above(80)))
 	home.Scenes().Rank(partyTime).Default(home.Look("living-off").Set(living.On.To(false), living.Brightness.To(100)))
 	devices := append(filmDevices(), oikadetest.Device{
-		Name: "glare", Capabilities: []string{on}, Values: map[string]any{on: false},
+		Hardware: "glare", Capabilities: []string{on}, Values: map[string]any{on: false},
 	})
 	h := oikadetest.New(t, home, oikadetest.Options{Start: at("19:00"), Devices: devices})
 	until(h, "20:00")
@@ -132,7 +132,7 @@ func TestAFlowInSafetyBeatsATap(t *testing.T) {
 			list.Rank(intruder, evening)
 		}
 		devices := append(filmDevices(), oikadetest.Device{
-			Name: "button", Capabilities: []string{on}, Values: map[string]any{on: false},
+			Hardware: "button", Capabilities: []string{on}, Values: map[string]any{on: false},
 		})
 		h := oikadetest.New(t, home, oikadetest.Options{Start: at("20:00"), Devices: devices})
 		h.Set(button, true)
@@ -154,7 +154,7 @@ func TestAFlowTheListDoesntRankCantSetWhatItWrites(t *testing.T) {
 		Set(living.On.To(true), living.Brightness.To(40))
 	home.Scenes().Rank(evening).Default(home.Look("living-off").Set(living.On.To(false)))
 	devices := append(filmDevices(), oikadetest.Device{
-		Name: "button", Capabilities: []string{on}, Values: map[string]any{on: false},
+		Hardware: "button", Capabilities: []string{on}, Values: map[string]any{on: false},
 	})
 	h := oikadetest.New(t, home, oikadetest.Options{Start: at("20:00"), Devices: devices})
 	h.Set(button, true)
@@ -173,7 +173,7 @@ func TestAFlowTheListDoesntRankSetsWhatItDoesntWrite(t *testing.T) {
 	evening := home.Scene("evening", oikade.Daily("19:00", "23:30")).Set(lights.On.To(true))
 	home.Scenes().Rank(evening).Default(home.Look("living-off").Set(lights.On.To(false)))
 	devices := append(filmDevices(), oikadetest.Device{
-		Name: "button", Capabilities: []string{on}, Values: map[string]any{on: false},
+		Hardware: "button", Capabilities: []string{on}, Values: map[string]any{on: false},
 	})
 	h := oikadetest.New(t, home, oikadetest.Options{Start: at("20:00"), Devices: devices})
 	h.Set(button, true)
@@ -190,7 +190,7 @@ func TestARoomsClaimLeavesAMemberToItsOwnDecision(t *testing.T) {
 	home.Flow("brighten", func(r *oikade.FlowRun) { r.Set(bright.For(time.Hour)) }).When(button.Becomes(true))
 	home.Decide(LivingSpot.Brightness).Default(60)
 	devices := append(filmDevices(), oikadetest.Device{
-		Name: "button", Capabilities: []string{on}, Values: map[string]any{on: false},
+		Hardware: "button", Capabilities: []string{on}, Values: map[string]any{on: false},
 	})
 	h := oikadetest.New(t, home, oikadetest.Options{Start: at("20:00"), Devices: devices})
 	h.ExpectValue(LivingSpot.Brightness, 60.0)

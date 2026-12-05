@@ -77,8 +77,8 @@ func terraceHome(t *testing.T) (*oikadetest.Home, oikade.Bool, oikade.Bool) {
 	h := oikadetest.New(t, home, oikadetest.Options{
 		Start: time.Date(2030, time.January, 7, 21, 0, 0, 0, time.UTC),
 		Devices: []oikadetest.Device{
-			{Name: "terrace-sensor", Capabilities: []string{occupied}, Values: map[string]any{occupied: false}},
-			{Name: "terrace-light", Capabilities: []string{on}, Values: map[string]any{on: false}},
+			{Hardware: "terrace-sensor", Capabilities: []string{occupied}, Values: map[string]any{occupied: false}},
+			{Hardware: "terrace-light", Capabilities: []string{on}, Values: map[string]any{on: false}},
 		},
 	})
 	return h, sensor, light

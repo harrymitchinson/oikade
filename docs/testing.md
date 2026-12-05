@@ -91,7 +91,7 @@ h.ExpectValue(HallFan.On, true)
 | Option | |
 |---|---|
 | `Start` | When the test starts. Zero is midnight UTC on Monday 7 January 2030 |
-| `Devices` | The devices, as `oikadetest.Device`s. Empty is the ones your home declares with `oikade.Device` |
+| `Devices` | The devices, as `oikadetest.Device`s, each by the key its `oikade.Device` line gives it: `{Hardware: HallFan.Key, Capabilities: []string{"on"}}`. Empty is the ones your home declares with `oikade.Device` |
 
 Under `go test` and `oikadetest`, an `oikade.Var` is empty.
 

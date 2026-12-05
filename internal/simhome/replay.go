@@ -197,7 +197,7 @@ func Replay(o Options, head ReplayHeader, events []api.Event) (Report, error) {
 func (s *Sim) feed(outside []api.Event, from time.Time) (int, error) {
 	known := map[string]bool{}
 	for _, d := range s.devices {
-		known[d.Name] = true
+		known[d.Hardware] = true
 	}
 	changes := 0
 	for len(outside) > 0 {
@@ -250,8 +250,8 @@ func (s *Sim) replayTo(to time.Time) error {
 			s.swept = now
 			live := s.store.Liveness()
 			for _, d := range s.devices {
-				if !live[d.Name].Offline {
-					s.store.Seen(key(d.Name), now)
+				if !live[d.Hardware].Offline {
+					s.store.Seen(key(d.Hardware), now)
 				}
 			}
 		}
@@ -358,14 +358,14 @@ func replayDevices(known []Device, baseline map[string]map[string]any, events []
 	device := func(name string) *Device {
 		d := byName[name]
 		if d == nil {
-			d = &Device{Name: name, Values: map[string]any{}}
+			d = &Device{Hardware: name, Values: map[string]any{}}
 			byName[name] = d
 			names = append(names, name)
 		}
 		return d
 	}
 	for _, k := range known {
-		d := device(k.Name)
+		d := device(k.Hardware)
 		d.Room = cmp.Or(d.Room, k.Room)
 		d.Capabilities = append(d.Capabilities, k.Capabilities...)
 	}
@@ -400,7 +400,7 @@ func replayDevices(known []Device, baseline map[string]map[string]any, events []
 func startingValues(devices []Device, outside []api.Event, start time.Time) []api.Event {
 	byName := map[string]map[string]any{}
 	for _, d := range devices {
-		byName[d.Name] = d.Values
+		byName[d.Hardware] = d.Values
 	}
 	return slices.DeleteFunc(outside, func(e api.Event) bool {
 		values := byName[e.Device]
@@ -419,7 +419,7 @@ func startingValues(devices []Device, outside []api.Event, start time.Time) []ap
 func valuesAtStart(devices []Device, outside []api.Event, start time.Time) []api.Event {
 	byName := map[string]*Device{}
 	for i := range devices {
-		byName[devices[i].Name] = &devices[i]
+		byName[devices[i].Hardware] = &devices[i]
 	}
 	return slices.DeleteFunc(outside, func(e api.Event) bool {
 		if !e.Time.Before(start) {
