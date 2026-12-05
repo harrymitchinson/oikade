@@ -226,7 +226,7 @@ The secrets directory holds one file per secret, by convention one per device ID
 
 ## How Oikade treats bad messages
 
-Oikade never adopts what it can't validate. It drops the message, or the offending part of it, and counts it under `oikade_plugin_rejected_messages_total{reason}`, with one log line per plugin, reason and device:
+Oikade never adopts what it can't validate. It drops the message, or the offending part of it, and counts it under `oikade_plugin_rejected_messages_total{plugin,reason}`, with one log line per plugin, reason and device:
 
 | Reason | Cause |
 |---|---|

@@ -34,6 +34,8 @@ Then import [`config/grafana/oikade-home.json`](../config/grafana/oikade-home.js
 | `oikade_device_available{device,room}` | 1 online, 0 offline, once the plugin has said |
 | `oikade_device_last_seen_timestamp_seconds{device,room}` | When the plugin last heard from the device |
 | `oikade_undeclared_devices{instance}` | Devices a plugin lists that aren't on record |
+| `oikade_plugin_up{plugin}` | 1 while a plugin says it's online on contract 1, and 0 otherwise, such as while it restarts. A plugin your binary no longer imports has none, though its devices are on record |
+| `oikade_plugin_rejected_messages_total{plugin,reason}` | A plugin's messages the host dropped, by [reason](plugin-contract.md#how-oikade-treats-bad-messages) |
 | `oikade_device_control_level{device,capability}` | The level that wins an arbitrated capability: 0 default, 1 Normal, 2 Override, 3 Safety, and -1 when nothing sets it |
 | `oikade_rule_runs_total{rule,result}` | Runs, by result: `succeeded`, `failed`, `cancelled`, `busy` (a trigger while one ran), `condition_false`, `condition_error`, `missed` (a time of day too late to fire), and for a flow `gave_up` (it woke too late) and `dropped` (its code changed) |
 | `oikade_rule_next_change_timestamp_seconds{rule}` | When a rule's next time of day fires, or its case next starts or ends |
@@ -55,7 +57,7 @@ Then import [`config/grafana/oikade-home.json`](../config/grafana/oikade-home.js
 | `oikade_matter_panics_total{site}` | Panics in handling one Matter message, which cost that message and its session rather than the host, by `site`: `receive`, `handler`, `subscription` or `mdns`. Each is a bug, and the log has its stack. A panic anywhere else in Matter, such as in a timer or a commissioning command, still stops the host |
 | `oikade_matter_write_duration_seconds` | A histogram of how long a controller's change takes to get through arbitration to its device's plugin, for changes that worked. It leaves out the time [writes gather](devices.md#writes-from-a-controller) first |
 
-With Matter off (`--matter-port 0`) there are no `oikade_matter_*` series. `oikade_plugin_up` and `oikade_plugin_rejected_messages_total` are defined, but have no series on the host yet.
+With Matter off (`--matter-port 0`) there are no `oikade_matter_*` series.
 
 ## Logs
 

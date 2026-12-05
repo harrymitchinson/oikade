@@ -295,6 +295,29 @@ func TestAWriteToADownPluginFailsOutLoud(t *testing.T) {
 	r.untilValue("relays/relay", true)
 }
 
+func TestAPluginsHealthIsInTheHostsMetrics(t *testing.T) {
+	t.Parallel()
+	r := startPlugins(t)
+	up := func(want string) {
+		t.Helper()
+		r.until("oikade_plugin_up to be "+want, func() bool { return r.metric(`oikade_plugin_up{plugin="relays"}`) == want })
+	}
+	up("1")
+	// Online comes before the plugin lists its devices, and a write to one it hasn't listed fails.
+	r.untilValue("relays/panics", false)
+	down := filepath.Join(r.dir, "plugin-down")
+	if err := os.WriteFile(down, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.oikade(nil, "set", "hardware/relays/panics/on", "on") //nolint:errcheck // It dies taking this.
+	up("0")
+	r.until("the other plugin to stay up", func() bool { return r.metric(`oikade_plugin_up{plugin="quiet"}`) == "1" })
+	if err := os.Remove(down); err != nil {
+		t.Fatal(err)
+	}
+	up("1")
+}
+
 func TestTheDeployCheckSeesAClaimOnADeviceWhosePluginIsDown(t *testing.T) {
 	t.Parallel()
 	r := startPlugins(t, settle)
@@ -576,6 +599,8 @@ func TestAVersionThatDropsAPluginSaysWhatItLeftBehind(t *testing.T) {
 	if !slices.ContainsFunc(r.status().Devices, func(d api.Device) bool { return d.Hardware == "relays/relay" && d.PluginNotImported }) {
 		t.Fatal("status doesn't mark relay")
 	}
+	// Nor do metrics say it's down: nothing means to run it.
+	r.until("relays to leave the metrics", func() bool { return r.metric(`oikade_plugin_up{plugin="relays"}`) == "" })
 	if strings.Contains(string(r.stdout(nil, "status", "--json", simRef("leak-sensor"))), "pluginNotImported") {
 		t.Error("status marks a simulated device")
 	}

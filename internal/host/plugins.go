@@ -384,6 +384,23 @@ func (p *plugins) listing() map[string]*api.Plugin {
 	return out
 }
 
+// PluginStats is the health of each plugin the host means to run, as its decoder sees it, for the
+// host's metrics. One only on record, which the binary in use doesn't import, isn't down.
+func (p *plugins) PluginStats() map[ident.ID]pluginDriver.Stats {
+	p.mu.Lock()
+	running := slices.Collect(maps.Values(p.running))
+	imported, known := slices.Clone(p.imported), p.importsKnown
+	p.mu.Unlock()
+	out := make(map[ident.ID]pluginDriver.Stats, len(running))
+	for _, h := range running {
+		if known && !slices.Contains(imported, h.name) && !slices.Contains(p.host.Outside, h.name) {
+			continue
+		}
+		out[h.key.ID] = h.driver.Stats()
+	}
+	return out
+}
+
 // unimported lists the devices on record of plugins a version importing these wouldn't run.
 func (p *plugins) unimported(imported []string) []api.Unimported {
 	return api.UnimportedOf(p.known.registry.List(), imported, p.host.Outside, p.held)
