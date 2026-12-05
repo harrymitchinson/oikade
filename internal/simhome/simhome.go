@@ -86,7 +86,22 @@ type Claim struct {
 type Event struct {
 	Time time.Time
 	Text string
+
+	kind kind
+	what string
 }
+
+// kind is what an event is. A moment's events go in this order, then by what they're about, so a
+// run reads the same whichever goroutine got there first.
+type kind int
+
+const (
+	signalChanged kind = iota
+	holdChanged
+	runStarted
+	wrote
+	runEnded
+)
 
 type Options struct {
 	Home    Home
@@ -130,8 +145,10 @@ type Sim struct {
 	mu     sync.Mutex
 	writes []Write
 	events []Event
-	active map[string]bool
-	ended  map[string][]string
+	// ordered counts the events settle has put in order.
+	ordered int
+	active  map[string]bool
+	ended   map[string][]string
 	// runs counts the runs going on, by rule.
 	runs  map[string]int
 	fires map[string]time.Time
@@ -202,13 +219,13 @@ func (s *Sim) start() error {
 		OnSignal: func(name string, st engine.SignalState) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			s.note(engine.SignalRef(name).String(), fmt.Sprintf(" is %t", st.Value))
+			s.note(signalChanged, engine.SignalRef(name).String(), fmt.Sprintf(" is %t", st.Value))
 		},
 		OnBudget: func(key ident.ID, r engine.BudgetReport) {
 			if r.Unplanned {
 				s.mu.Lock()
 				defer s.mu.Unlock()
-				s.note("Budget "+key.Name, " couldn't plan: "+r.Message)
+				s.note(holdChanged, "Budget "+key.Name, " couldn't plan: "+r.Message)
 			}
 		},
 		OnEnd: func(key ident.ID, result string) {
@@ -217,7 +234,7 @@ func (s *Sim) start() error {
 			s.runs[key.Name]--
 			if result != engine.ResultCancelled {
 				s.ended[key.Name] = append(s.ended[key.Name], result)
-				s.note(key.Name, " "+result)
+				s.note(runEnded, key.Name, " "+result)
 			}
 		},
 		OnSchedule: func(key ident.ID, sc engine.Schedule) {
@@ -225,7 +242,7 @@ func (s *Sim) start() error {
 			defer s.mu.Unlock()
 			if sc.Hold && sc.Active != s.active[key.Name] {
 				s.active[key.Name] = sc.Active
-				s.note(control.RuleRef(key.Name).String(), map[bool]string{true: " applies", false: " no longer applies"}[sc.Active])
+				s.note(holdChanged, control.RuleRef(key.Name).String(), map[bool]string{true: " applies", false: " no longer applies"}[sc.Active])
 			}
 			if !sc.LastFire.IsZero() {
 				s.fires[key.Name] = sc.LastFire
@@ -236,7 +253,7 @@ func (s *Sim) start() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.runs[key.Name]++
-		s.note(key.Name, " started")
+		s.note(runStarted, key.Name, " started")
 	}
 	if s.home.Averages != nil {
 		eng.Averages = s.home.Averages()
@@ -303,7 +320,7 @@ func (s *Sim) set(_ context.Context, dev ident.ID, writes ...driver.Write) error
 	for _, w := range writes {
 		v := values[w.Capability]
 		s.writes = append(s.writes, Write{Time: s.clock.Now(), Device: dev.Name, Capability: w.Capability, Value: v})
-		s.note("Wrote "+ident.CapabilityRef(dev.Name, w.Capability).String(), fmt.Sprintf(" = %v", v))
+		s.note(wrote, "Wrote "+ident.CapabilityRef(dev.Name, w.Capability).String(), fmt.Sprintf(" = %v", v))
 	}
 	s.mu.Unlock()
 	return s.report(dev, values)
@@ -355,8 +372,19 @@ func (s *Sim) answer(rule, name string, result any) error {
 }
 
 // note records an event. Call with mu held.
-func (s *Sim) note(what, how string) {
-	s.events = append(s.events, Event{Time: s.clock.Now(), Text: what + how})
+func (s *Sim) note(k kind, what, how string) {
+	s.events = append(s.events, Event{Time: s.clock.Now(), Text: what + how, kind: k, what: what})
+}
+
+// order puts the events since the last settle in order. Those about one thing keep the order they
+// happened in.
+func (s *Sim) order() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slices.SortStableFunc(s.events[s.ordered:], func(a, b Event) int {
+		return cmp.Or(a.Time.Compare(b.Time), cmp.Compare(a.kind, b.kind), cmp.Compare(a.what, b.what))
+	})
+	s.ordered = len(s.events)
 }
 
 // Events are what the home has done, oldest first.
@@ -525,8 +553,10 @@ func (s *Sim) Failed(rule string) []string {
 	return slices.DeleteFunc(slices.Clone(s.ended[rule]), func(r string) bool { return r == engine.ResultSucceeded })
 }
 
-// settle waits for the engine and every run to catch up with the clock.
+// settle waits for the engine and every run to catch up with the clock, then puts what they did in
+// order.
 func (s *Sim) settle() error {
+	defer s.order()
 	deadline := time.NewTimer(s.settleFor)
 	defer deadline.Stop()
 	recheck := time.NewTicker(settleRecheck)
