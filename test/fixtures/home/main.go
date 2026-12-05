@@ -59,6 +59,7 @@ const (
 	panics = "panics"
 	hangs  = "hangs"
 	once   = "once"
+	heater = "heater"
 )
 
 // hardware is a plugin's device as a handle has it, its hardware, as oikade types writes it.
@@ -130,6 +131,47 @@ func quietRelays(env plugin.Environment, _ []contract.DeclaredDevice) (plugin.Ha
 	h, _ := relays.New([]contract.DeclaredDevice{quiet, locked}).(withSetup)
 	return refused{h}, nil
 }
+
+// cloudRelays is a third plugin, which finds its relay a moment after it connects, as a cloud
+// plugin does once it has logged in: until the file OIKADE_TEST_PLUGIN_DOWN.found appears, it
+// reports it not found.
+func cloudRelays(_ plugin.Environment, devices []contract.DeclaredDevice) (plugin.Handler, error) {
+	if !slices.ContainsFunc(devices, func(d contract.DeclaredDevice) bool { return d.ID == heater }) {
+		devices = append(devices, relay(heater))
+	}
+	return cloud{relays.New(devices), devices}, nil
+}
+
+type cloud struct {
+	plugin.Handler
+	devices []contract.DeclaredDevice
+}
+
+func (c cloud) Serve(ctx context.Context, p *plugin.Plugin) error {
+	found := os.Getenv("OIKADE_TEST_PLUGIN_DOWN") + ".found"
+	if _, err := os.Stat(found); err != nil {
+		reports := make([]contract.DeviceReport, len(c.devices))
+		for i, d := range c.devices {
+			reports[i] = contract.DeviceReport{ID: d.ID, Error: notSeenYet}
+		}
+		if err := p.SetDevices(ctx, reports, 0); err != nil {
+			return err
+		}
+	}
+	for {
+		if _, err := os.Stat(found); err == nil {
+			return c.Handler.Serve(ctx, p)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// notSeenYet is what cloudRelays says of its relay until it finds it.
+const notSeenYet = "not seen yet: the plugin is logging in"
 
 type withSetup interface {
 	plugin.Handler
@@ -476,6 +518,9 @@ func home() *oikade.Home {
 		// Names a plugin's device, which a test moves to another room.
 		h.Decide(on("quiet-held")).Case("quiet-held", true, on(quiet)).Default(false)
 	}
+	if variant == "plugins-cloud" {
+		h.Decide(on(hardware("cloud", heater))).Case("heat", true, open("heater-call")).Default(false)
+	}
 
 	// The porch's plugs are switched off at Safety on a leak, and a test declares the relay there
 	// as a plug, then as a light, which the hold would no longer reach.
@@ -494,6 +539,9 @@ func home() *oikade.Home {
 			imported.HideFromMatter().ShowOnMatter(oikade.Device[oikade.OnOffPlugInUnit](valveHandle))
 		}
 		h.Plugin("quiet", quietRelays)
+		if variant == "plugins-cloud" {
+			h.Plugin("cloud", cloudRelays)
+		}
 	case variant == "zigbee":
 		h.Plugin("zigbee", zigbee2mqtt.New(zigbee2mqtt.Config{
 			// A test's broker has a port of its own. A home writes its broker here.

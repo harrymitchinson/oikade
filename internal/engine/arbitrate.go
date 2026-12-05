@@ -178,11 +178,14 @@ func (e *Engine) ControlChanged(dev ident.ID) {
 	e.signal()
 }
 
-// Discovered implements driver.Sink: an arbitrated device that has reported can be written, now
+// Discovered implements driver.Sink: an arbitrated device its driver has found can be written, now
 // rather than whenever a write that failed was due to be tried again. A device is discovered again
 // when it moves room or changes type, which a hold's when may read, so those look again too.
 func (e *Engine) Discovered(dev ident.ID, _ driver.Info) {
 	e.membersChanged(dev)
+	e.mu.Lock()
+	delete(e.unreported, dev)
+	e.mu.Unlock()
 	if snap, ok := e.Store.Get(dev); ok && len(snap.Control) > 0 {
 		e.mu.Lock()
 		for _, ar := range e.arbs[dev] {
@@ -193,19 +196,21 @@ func (e *Engine) Discovered(dev ident.ID, _ driver.Info) {
 	}
 }
 
-// DriverReturned says a driver has a new process. A write its last one took but hadn't reported may
-// have died with it, so the device is what it last reported, and what the new process reports next
-// isn't an outside change. Either way the arbiter writes again if that's wrong, once the device has
-// reported: a report of what the store already holds changes nothing, so it can't wait for one.
+// DriverReturned says a driver has a new process, which writes to its devices wait for until it has
+// reported them. A write its last one took but hadn't reported may have died with it, so the device
+// is what it last reported, and what the new process reports next isn't an outside change. Either
+// way the arbiter writes again if that's wrong, once the device has reported: a report of what the
+// store already holds changes nothing, so it can't wait for one.
 func (e *Engine) DriverReturned(instance driver.InstanceKey) {
+	devices := e.Store.List()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for dev, arbs := range e.arbs {
-		snap, ok := e.Store.Get(dev)
-		if !ok || snap.Instance != instance {
+	for dev, snap := range devices {
+		if snap.Instance != instance {
 			continue
 		}
-		for name, ar := range arbs {
+		e.unreported[dev] = true
+		for name, ar := range e.arbs[dev] {
 			if ar.unconfirmed {
 				ar.lose(snap, name)
 			}
@@ -425,8 +430,8 @@ func (e *Engine) decide(dev ident.ID, name string, ar *arb) {
 		return
 	}
 	switch {
-	case !ok || !snap.Discovered:
-		// Discovered decides again.
+	case !ok || !snap.Discovered || !snap.Info.Found || e.unreported[dev]:
+		// Its driver can't take a write yet. Discovered decides again.
 		return
 	case now.Before(ar.retry):
 		ar.next = earliestOf(ar.next, ar.retry)

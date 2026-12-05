@@ -27,8 +27,9 @@ const (
 )
 
 // pluginDevices writes the simulated devices for a home with plugins: the usual ones but the valve,
-// which the relays plugin has, and a sensor and two switches the plugins variant's rules use.
-func pluginDevices(t *testing.T) string {
+// which the relays plugin has, a sensor and two switches the plugins variant's rules use, and any
+// extra.
+func pluginDevices(t *testing.T, extra ...map[string]any) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "devices-novalve.json"))
 	if err != nil {
@@ -42,6 +43,7 @@ func pluginDevices(t *testing.T) string {
 	for _, name := range []string{"quiet-held", "quiet-heard"} {
 		devices = append(devices, map[string]any{"name": name, "capabilities": []string{"on"}, "values": map[string]any{"on": false}})
 	}
+	devices = append(devices, extra...)
 	out, err := json.Marshal(devices)
 	if err != nil {
 		t.Fatal(err)
@@ -293,6 +295,58 @@ func TestAWriteToADownPluginFailsOutLoud(t *testing.T) {
 	// can't say it's back. A write it takes can.
 	r.setting("relays/relay", "on")
 	r.untilValue("relays/relay", true)
+}
+
+// A cloud plugin finds its devices a moment after it connects, once it has logged in. A write its
+// decision wants meanwhile, as at a restart, waits for the plugin to find the device, and goes once.
+func TestAWriteWaitsForItsPluginToFindTheDevice(t *testing.T) {
+	t.Parallel()
+	r := preparePlugins(t)
+	found := filepath.Join(r.dir, "plugin-down.found")
+	if err := os.WriteFile(found, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	launch := func(call bool) {
+		t.Helper()
+		connected := r.count(pluginConnected)
+		devices := pluginDevices(t, map[string]any{"name": "heater-call", "capabilities": []string{opened}, "values": map[string]any{opened: call}})
+		r.launchWithout("--home", variant(t, "plugins-cloud"), "--simulate", devices)
+		r.waitFor(func(l line) bool { return l.is(attached) })
+		r.until("the plugins", func() bool { return r.count(pluginConnected) >= connected+3 })
+	}
+	launch(false)
+	r.untilValue("cloud/heater", false)
+	r.stop()
+
+	// While the host was down, the heater was called for.
+	if err := os.Remove(found); err != nil {
+		t.Fatal(err)
+	}
+	launch(true)
+	r.until("the heater wanted on and not found", func() bool {
+		for _, d := range r.status().Devices {
+			if d.Hardware == "cloud/heater" {
+				return d.Problem != "" && onOf(t, r.status(), "cloud/heater").Wanted == true
+			}
+		}
+		return false
+	})
+	if err := os.WriteFile(found, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.untilValue("cloud/heater", true)
+	if n := r.count("Failed to write arbitrated capabilities"); n != 0 {
+		t.Errorf("%d writes failed. The log:\n%s", n, r.dump())
+	}
+	writes := 0
+	for _, e := range r.eventLog() {
+		if e.Type == api.EventWrite && e.Device == "cloud/heater" && e.Value == true {
+			writes++
+		}
+	}
+	if writes != 1 {
+		t.Errorf("the heater was switched on %d times, want once. The log:\n%s", writes, r.dump())
+	}
 }
 
 func TestAPluginsHealthIsInTheHostsMetrics(t *testing.T) {

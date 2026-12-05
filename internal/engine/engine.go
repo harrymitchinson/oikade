@@ -158,6 +158,9 @@ type Engine struct {
 	arbs       map[ident.ID]map[string]*arb
 	controlDue map[ident.ID]bool
 	writesDue  map[ident.ID]bool
+	// unreported are the devices whose driver has a new process that is yet to report them. The
+	// store still has what the last one found, but nobody can take a write until the new one does.
+	unreported map[ident.ID]bool
 	// writeCtx is what arbiters' writes run under: Run's, rather than whoever's deciding, such as a
 	// flow's run, which can end before a write it set off.
 	writeCtx context.Context
@@ -229,6 +232,7 @@ func (e *Engine) Init() {
 	e.arbs = map[ident.ID]map[string]*arb{}
 	e.controlDue = map[ident.ID]bool{}
 	e.writesDue = map[ident.ID]bool{}
+	e.unreported = map[ident.ID]bool{}
 	e.writeCtx = context.Background()
 	e.saveDue = map[ident.ID]bool{}
 	e.saveWake = make(chan struct{}, 1)

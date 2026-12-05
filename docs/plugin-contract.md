@@ -31,7 +31,7 @@ A `Handler` is the same either way: `Serve` reports devices, and `Set` applies a
 
 A device you forget with `oikade forget` stays forgotten while its plugin keeps listing it. If it leaves the list and returns, as a re-paired device does, it's new.
 
-While a plugin is down, its devices are offline, and writes to them fail with an error until its next process has reported them. Claims on them hold, in the host. A claim on one is written again as soon as it reports, and a write its last process took with it is written again rather than read as somebody changing the device. A home declares a plugin device's arbitration settings in an `oikade.Control` part of the home, as for any device.
+While a plugin is down, its devices are offline, and writes to them fail with an error until its next process has reported them. Claims on them hold, in the host. A claim's write waits for its device to be reported found, by the next process or by a plugin that finds it late, as a cloud plugin does once it has logged in, and goes as soon as it is. A write its last process took with it is written again rather than read as somebody changing the device. A home declares a plugin device's arbitration settings in an `oikade.Control` part of the home, as for any device.
 
 ### An outside process
 
