@@ -61,6 +61,11 @@ func Dev(ctx context.Context, o Options, in io.Reader, out io.Writer) error {
 	}
 	_, _ = fmt.Fprintf(out, "Simulating %d devices from %s. Type help for the commands.\n", len(o.Devices), sim.Now().Format("Mon 15:04"))
 	report()
+	// What a home that didn't settle did since still shows, though no settle put it in order.
+	defer func() {
+		sim.order()
+		report()
+	}()
 
 	lines := make(chan string)
 	go func() {

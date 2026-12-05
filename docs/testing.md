@@ -122,6 +122,7 @@ Sat 11:05 Wrote hardware/simulator/porch-light/on = false
 
 - **The devices** are the ones your home [declares with `oikade.Device`](devices.md#declaring-devices-in-code), in their rooms, of their types and with the capabilities their lines give them. A device in no room is in none. None has a value until you set it.
 - **Your values** come from `.env` and the environment, or the file `--env-file` names, as on the host. `oikade dev` doesn't run plugins, so nothing logs in.
+- **A moment's lines** come in the same order each run, by kind rather than by what caused what: signals, then cases, scenes and budgets, flows starting, writes in the order of their refs, and flows ending.
 - **Your automations' log** goes to standard error, beside the conversation on standard output, so `oikade dev 2>dev.log` keeps it apart.
 
 ## Replaying last week
