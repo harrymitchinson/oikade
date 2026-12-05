@@ -128,6 +128,9 @@ func TestReplayingAfterASlowAttachShowsNoDifferences(t *testing.T) {
 	if len(report.Removed)+len(report.Added) != 0 {
 		r.replayFailed(report, "Differences from the same code: removed %v, added %v", report.Removed, report.Added)
 	}
+	if report.Deployed == 0 {
+		r.replayFailed(report, "Nothing was compared")
+	}
 }
 
 // fanAt finds the fixture's fan threshold.

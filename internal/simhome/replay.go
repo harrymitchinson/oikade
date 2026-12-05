@@ -300,7 +300,7 @@ func maxAged(signals []engine.Signal) string {
 
 // processStart is when the deployed version's process started as the log began: the first process
 // event, if it's a connect within startingFor of the first event. A connect is stamped with when the
-// process said hello, so the writes its settings make as it attaches come after it, though they're
+// host began attaching the process, so the writes its settings make come after it, though they're
 // before it in the log. A write up to connectLag before it counts as the process's, so it started at
 // the first of those. One further before is an earlier process's, and the log began with one running.
 func processStart(events []api.Event) (time.Time, bool) {

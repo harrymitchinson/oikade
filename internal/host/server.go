@@ -191,9 +191,6 @@ func (s *server) handle(conn *wire.Conn, generation uint64) {
 		s.log.Debug("Dropped connection before its hello", "err", err)
 		return
 	}
-	// Taking the home's settings can write, and slowly under load. A replay counts a write stamped
-	// over a second before the process connected as an earlier process's.
-	connected := time.Now()
 	_ = conn.SetReadDeadline(time.Time{})
 	if reason := refusal(hello); reason != "" {
 		s.log.Info("Refused connection", "reason", reason)
@@ -208,8 +205,9 @@ func (s *server) handle(conn *wire.Conn, generation uint64) {
 		conn: conn, out: make(chan wire.Message, outgoing), gone: make(chan struct{}), finished: make(chan struct{}),
 		generation: generation, rules: hello.Info, ruleless: len(hello.Rules) == 0, signals: hello.Signals,
 	}
-	if refusal := s.open(sess, hello); refusal != "" {
-		_ = conn.Write(wire.Message{Type: wire.TypeRejected, Error: refusal})
+	connected, refused := s.open(sess, hello)
+	if refused != "" {
+		_ = conn.Write(wire.Message{Type: wire.TypeRejected, Error: refused})
 		return
 	}
 	s.log.Info("Connected automations process", "rules", len(hello.Rules))
@@ -378,34 +376,38 @@ func (s *server) welcome(hello wire.Message) (wire.Message, []wire.Run, error) {
 	return welcome, runs, nil
 }
 
-// open takes up a process's settings and attaches it, or says why it can't. The two go together, so
-// that a process turned away never had a say.
-func (s *server) open(sess *session, hello wire.Message) string {
+// open takes up a process's settings and attaches it, or says why it can't, and returns when it
+// began, which is when the process connected. The two go together, so that a process turned away
+// never had a say.
+func (s *server) open(sess *session, hello wire.Message) (time.Time, string) {
 	s.attaching.Lock()
 	defer s.attaching.Unlock()
+	// Taking the home's settings can write, and slowly under load. A replay counts a write stamped
+	// over a second before the process connected as an earlier process's.
+	connected := time.Now()
 	// Before the Welcome, so that it says what's arbitrated.
 	if !s.turningAway(sess.generation) {
 		// Before the settings, so the hub has the devices they're for.
 		if s.declare != nil {
 			if err := s.declare(hello.Inventory); err != nil {
 				s.log.Error("Failed to apply the home's device declarations", "err", err)
-				return "the host couldn't apply the home's device declarations: " + err.Error()
+				return connected, "the host couldn't apply the home's device declarations: " + err.Error()
 			}
 		}
 		if err := s.takeSettings(hello.Control); err != nil {
 			s.log.Error("Failed to save the home's device settings", "err", err)
-			return "the host couldn't save the home's device settings"
+			return connected, "the host couldn't save the home's device settings"
 		}
 		if err := s.takeMatterName(hello.MatterName); err != nil {
 			s.log.Error("Failed to save the Matter bridge's name", "err", err)
-			return "the host couldn't save the Matter bridge's name"
+			return connected, "the host couldn't save the Matter bridge's name"
 		}
 		// A version that hasn't settled may fail, and its hiding would cost controllers the devices'
 		// rooms and scenes for nothing, so a deploy hides them once it's confirmed.
 		if s.deploying == nil || !s.deploying() {
 			if err := s.takeHidden(hello.HiddenFromMatter); err != nil {
 				s.log.Error("Failed to save the plugins hidden from Matter", "err", err)
-				return "the host couldn't save the plugins hidden from Matter"
+				return connected, "the host couldn't save the plugins hidden from Matter"
 			}
 		}
 	}
@@ -413,13 +415,13 @@ func (s *server) open(sess *session, hello wire.Message) string {
 	welcome, runs, err := s.welcome(hello)
 	if err != nil {
 		s.log.Error("Failed to read saved state for a process", "err", err)
-		return "the host couldn't read its saved state"
+		return connected, "the host couldn't read its saved state"
 	}
 	if !s.attach(sess, welcome, runs) {
 		s.log.Info("Refused automations process; one is already connected")
-		return "an automations process is already connected"
+		return connected, "an automations process is already connected"
 	}
-	return ""
+	return connected, ""
 }
 
 // turningAway says attach is going to turn a process away, so that it has no say. Call with
