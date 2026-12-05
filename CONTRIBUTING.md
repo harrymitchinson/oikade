@@ -23,7 +23,7 @@ The plugin SDK, the conformance suite and the simswitch fixture are Go, in the s
 
 | Workflow | Runs | On |
 |---|---|---|
-| Tests (`test.yml`) | `make test`, `go mod tidy -diff`, the race detector, the conformance suite, and an arm64 home's check under emulation | PRs, main, nightly and before a release. `make test-race-binaries` runs only nightly |
+| Tests (`test.yml`) | `make test`, or `make test-docs` when only docs changed, `go mod tidy -diff`, the race detector, the conformance suite, and an arm64 home's check under emulation | PRs, main, nightly and before a release. `make test-race-binaries` runs only nightly |
 | Lint (`lint.yml`) | `make lint-config`, `make lint`, and `make test-hack` | PRs, main, nightly and before a release |
 | Journeys (`journeys.yml`) | `make test-journeys` on an arm64 runner, and the image build and `make release-snapshot` | Main after a merge, nightly and before a release. A PR that changes code gets only the image build and the snapshot |
 | Fuzz (`fuzz.yml`) | `make fuzz`, keeping a failing input as the `crashers` artifact | Nightly, and a PR that changes `fuzz.yml` or `hack/fuzz` |
@@ -31,7 +31,7 @@ The plugin SDK, the conformance suite and the simswitch fixture are Go, in the s
 | Pages (`pages.yml`) | Publishes `site/` to oikade.dev, whose go-import tag tells Go the module `oikade.dev` is this repo | Main, when `site/` or `pages.yml` changes, or by hand |
 | Review gate (`review-gate.yml`) | "Approved by the owner", a required check | Every PR ([docs/planning.md](docs/planning.md#the-review-gate)) |
 
-A PR or merge that changes only docs and planning files (Markdown, `docs/`, `.claude/`, `hack/plan`) skips Tests and Lint's Go jobs (`changes.yml`), but not `make test-hack`. `docs/plugin-contract.md` counts as code, because `contract/v1`'s tests check it.
+A PR or merge that changes only docs and planning files (Markdown, `docs/`, `.claude/`, `hack/plan`) skips Tests and Lint's Go jobs (`changes.yml`), but not `make test-hack`, and runs `make test-docs` in place of `make test`: the packages whose tests read the docs, such as `oikadetest`'s check of the README's test. A test that names a Markdown file needs its package in the Makefile's `DOCS_TEST_PACKAGES`, which `test/repo` checks.
 
 ## Versioning
 

@@ -30,6 +30,42 @@ jobs:
       contents: read
     uses: ./.github/workflows/changes.yml
 
+  # Only when nothing but docs and planning changed: otherwise the test job runs
+  # these tests in make test.
+  docs:
+    permissions:
+      contents: read
+    name: Tests that read the docs
+    needs: changes
+    if: needs.changes.outputs.code == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The test job's cache, which has built these packages. This job saves none.
+      - name: Name the Go cache
+        id: cache
+        run: echo "prefix=go-$RUNNER_OS-$(go env GOVERSION)-test-${{ hashFiles('go.sum') }}" >>"$GITHUB_OUTPUT"
+
+      - name: Restore the Go cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHE_PATHS }}
+          key: ${{ steps.cache.outputs.prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ steps.cache.outputs.prefix }}-
+
+      - name: Run the tests that read the docs
+        run: make test-docs
+
   test:
     permissions:
       contents: read

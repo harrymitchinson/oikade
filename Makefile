@@ -45,6 +45,14 @@ vet: ## Run go vet against code.
 test: fmt vet ## Run the tests.
 	go test -parallel 8 -timeout 20m $$(go list ./... | grep -v -e /test/journeys)
 
+# The packages whose tests read the docs, which test/repo keeps complete. A PR that changes only docs
+# and planning files runs them in place of make test (test.yml's docs job).
+DOCS_TEST_PACKAGES = ./cmd/oikade ./contract/v1 ./internal/capability ./oikadetest ./test/repo
+
+.PHONY: test-docs
+test-docs: ## Run the tests that read the docs.
+	go test -count=1 $(DOCS_TEST_PACKAGES)
+
 # The race detector, on everything but test/host and test/cli, which take minutes under it and have
 # a target of their own.
 .PHONY: test-race
