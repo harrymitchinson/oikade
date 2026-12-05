@@ -642,18 +642,22 @@ func TestAWriteWaitsForItsDriverToFindTheDevice(t *testing.T) {
 	r.expect(call{"towel-rail", capability.On, true})
 }
 
-// A driver's new process is yet to report its devices, though the store still has what its last
-// one found: a write waits for the new one to report the device, rather than failing (OIK-399).
-func TestAWriteWaitsForADriversNewProcessToReportTheDevice(t *testing.T) {
+// A driver's new process is yet to report its devices, though the store keeps the rest of what its
+// last one said: a write waits for the new one to find the device, rather than failing (OIK-399).
+func TestAWriteWaitsForADriversNewProcessToFindTheDevice(t *testing.T) {
 	r := railRig(t, holdRule(t, "rail", railHold))
 	r.expect(call{"towel-rail", capability.On, true})
 	r.change("towel-rail", capability.On, true)
 	dev := ident.ID{Name: "towel-rail"}
 	snap, _ := r.store.Get(dev)
 	r.store.Availability(dev, false)
+	r.store.Unfound(snap.Instance)
 	r.e.DriverReturned(snap.Instance)
-	// The new process says the rail is online before it has reported it.
+	// The new process says the rail is online before it has reported it, and the host tells your
+	// process about the rail again, from what the store has.
 	r.store.Availability(dev, true)
+	snap, _ = r.store.Get(dev)
+	r.store.Discovered(dev, snap.Info)
 	claim := control.Claim{Source: "Rule/leak", Level: control.Safety, Value: 0, Expires: r.clock.Now().Add(time.Hour)}
 	if _, err := r.e.Claim(t.Context(), dev, capability.On, claim); err != nil {
 		t.Fatal(err)

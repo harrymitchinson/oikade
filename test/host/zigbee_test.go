@@ -199,13 +199,14 @@ func TestAZigbeePluginWithNoBrokerSaysSo(t *testing.T) {
 	r.until("the plugin to give up", func() bool { return r.count(pluginRestarted, "plugin", "zigbee") > 0 })
 }
 
-// pluginPID is the running plugin process, from the host's log.
-func (r *rig) pluginPID() int {
+// pluginPID is the running plugin process, from the host's log, of the plugin the fields name if
+// they do.
+func (r *rig) pluginPID(fields ...any) int {
 	r.t.Helper()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, l := range slices.Backward(r.lines) {
-		if pid, ok := l["pid"].(float64); ok && l.is(pluginStarted) {
+		if pid, ok := l["pid"].(float64); ok && l.is(pluginStarted, fields...) {
 			return int(pid)
 		}
 	}

@@ -133,8 +133,8 @@ func quietRelays(env plugin.Environment, _ []contract.DeclaredDevice) (plugin.Ha
 }
 
 // cloudRelays is a third plugin, which finds its relay a moment after it connects, as a cloud
-// plugin does once it has logged in: until the file OIKADE_TEST_PLUGIN_DOWN.found appears, it
-// reports it not found.
+// plugin does once it has logged in. Until the file OIKADE_TEST_PLUGIN_DOWN.found appears, it says
+// it's logging in, and reports the relay not found, or nothing, with OIKADE_TEST_CLOUD_QUIET set.
 func cloudRelays(_ plugin.Environment, devices []contract.DeclaredDevice) (plugin.Handler, error) {
 	if !slices.ContainsFunc(devices, func(d contract.DeclaredDevice) bool { return d.ID == heater }) {
 		devices = append(devices, relay(heater))
@@ -150,15 +150,21 @@ type cloud struct {
 func (c cloud) Serve(ctx context.Context, p *plugin.Plugin) error {
 	found := os.Getenv("OIKADE_TEST_PLUGIN_DOWN") + ".found"
 	if _, err := os.Stat(found); err != nil {
-		reports := make([]contract.DeviceReport, len(c.devices))
-		for i, d := range c.devices {
-			reports[i] = contract.DeviceReport{ID: d.ID, Error: notSeenYet}
-		}
-		if err := p.SetDevices(ctx, reports, 0); err != nil {
+		if err := p.SetError(ctx, loggingIn); err != nil {
 			return err
+		}
+		if os.Getenv("OIKADE_TEST_CLOUD_QUIET") == "" {
+			reports := make([]contract.DeviceReport, len(c.devices))
+			for i, d := range c.devices {
+				reports[i] = contract.DeviceReport{ID: d.ID, Error: loggingIn}
+			}
+			if err := p.SetDevices(ctx, reports, 0); err != nil {
+				return err
+			}
 		}
 	}
 	for {
+		// The relays' Serve says the plugin has no problem.
 		if _, err := os.Stat(found); err == nil {
 			return c.Handler.Serve(ctx, p)
 		}
@@ -170,8 +176,8 @@ func (c cloud) Serve(ctx context.Context, p *plugin.Plugin) error {
 	}
 }
 
-// notSeenYet is what cloudRelays says of its relay until it finds it.
-const notSeenYet = "not seen yet: the plugin is logging in"
+// loggingIn is what cloudRelays says until it finds its relay.
+const loggingIn = "logging in to its simulated cloud"
 
 type withSetup interface {
 	plugin.Handler

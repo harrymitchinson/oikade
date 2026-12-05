@@ -159,6 +159,19 @@ func (s *Store) Forget(instance driver.InstanceKey) {
 	delete(s.inventory, instance)
 }
 
+// Unfound says a driver instance's process has gone. Until the next one reports its devices, none
+// of them is found, though the store keeps the rest of what the last one said. No listener hears
+// of it: a restart loses no device.
+func (s *Store) Unfound(instance driver.InstanceKey) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.devices {
+		if e.Instance == instance {
+			e.Info.Found = false
+		}
+	}
+}
+
 // InventoryOf returns a copy of the devices a driver instance sees in its app. reported is false
 // until the instance has reported since it started; nil devices with reported true means it
 // doesn't list them.
