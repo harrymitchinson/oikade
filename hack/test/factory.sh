@@ -29,10 +29,11 @@ fail() { echo "FAIL: $*" >&2; failed=1; }
 # released, with a child as make test would be, then report a merge; merged,
 # asked (with a question on the issue), fail, limit, crash or nothing at once;
 # claim or claim-hang, which first take the feature's claim as hack/plan does;
-# merge-claim, which leaves the claim hack/plan merge takes; stream, which logs
-# some of a session, then the rest once released; or late or late-fail, which
-# take another turn after the summary, as a background review can make a
-# session do, that succeeds or runs out of budget.
+# merge-claim, which leaves the claim hack/plan merge takes, or merge-live,
+# that of a merge still running here; stream, which logs some of a session,
+# then the rest once released; or late or late-fail, which take another turn
+# after the summary, as a background review can make a session do, that
+# succeeds or runs out of budget.
 cat >"$tmp/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 for last; do :; done
@@ -43,7 +44,7 @@ echo "env|${OIKADE_FACTORY_JOB:-}" >>"$STUB_LOG"
 mode=$(cat "$MODES/$issue" 2>/dev/null || echo merged)
 ok() { echo '{"type":"result","is_error":false,"total_cost_usd":'"$1"',"structured_output":'"$2"'}'; }
 claim() {
-	git push -q origin "$(git commit-tree "HEAD^{tree}" -p HEAD -m "chore: claim $issue${1:+ $1}" -m "test 1 $(date -u +%FT%TZ) 2"):refs/heads/claim/$issue"
+	git push -q origin "$(git commit-tree "HEAD^{tree}" -p HEAD -m "chore: claim $issue${1:+ $1}" -m "${2:-test 1} $(date -u +%FT%TZ) 2"):refs/heads/claim/$issue"
 }
 hang() {
 	sleep 600 &
@@ -66,6 +67,7 @@ late-fail)
 	exit 1
 	;;
 merge-claim) claim "to merge PR #1" && ok 2 '{"outcome":"merged","prs":["#1"],"summary":"Fixed it.","decisions":[],"questions":[]}' ;;
+merge-live) claim "to merge PR #1" "$(hostname -s) $TEST_PID" && ok 2 '{"outcome":"pr-open","prs":["#1"],"summary":"Fixed it.","decisions":[],"questions":[]}' ;;
 stream)
 	echo '{"type":"system","subtype":"init","session_id":"s"}'
 	echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the issue."},{"type":"tool_use","name":"Bash","input":{"command":"make test","description":"Run the tests"}}]}}'
@@ -136,7 +138,7 @@ esac
 STUB
 chmod +x "$tmp/bin/"* "$tmp/plan-stub"
 
-export PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" MODES="$tmp/modes"
+export PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" MODES="$tmp/modes" TEST_PID=$$
 export FACTORY_ROOT="$tmp/root" FACTORY_STATE="$tmp/state" FACTORY_WORKTREE="$tmp/wt" FACTORY_PLAN="$tmp/plan-stub"
 export FACTORY_PLIST="$tmp/LaunchAgents/test.factory.plist" FACTORY_LABEL=test.factory PLAN_DIR="$tmp/plan"
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
@@ -162,14 +164,16 @@ runs() {
 }
 
 # pr N PLAN BRANCH MERGEABLE HEAD [WORKFLOW/CHECK:CONCLUSION]...: an open PR,
-# as gh pr list gives it, whose body ends with the PLAN line.
+# as gh pr list gives it, whose body ends with the PLAN line. A CONCLUSION of
+# RUNNING is a check that hasn't finished.
 pr() {
 	local n="$1" plan="$2" branch="$3" mergeable="$4" head="$5"
 	shift 5
 	printf '%s\n' "$@" | jq -Rn --argjson n "$n" --arg plan "$plan" --arg b "$branch" --arg m "$mergeable" --arg h "$head" '
 		{number: $n, headRefName: $b, headRefOid: $h, isDraft: false, mergeable: $m, body: "The step.\n\n\($plan)",
 		statusCheckRollup: [inputs | select(. != "") | capture("^(?<w>[^/]*)/(?<c>[^:]*):(?<s>.*)$")
-			| {__typename: "CheckRun", workflowName: .w, name: .c, status: "COMPLETED", conclusion: .s}]}' >"$MODES/pr-$n.json"
+			| {__typename: "CheckRun", workflowName: .w, name: .c, status: (if .s == "RUNNING" then "IN_PROGRESS" else "COMPLETED" end),
+				conclusion: (if .s == "RUNNING" then "" else .s end)}]}' >"$MODES/pr-$n.json"
 }
 
 # within SECONDS CMD...: wait for CMD to succeed.
@@ -654,6 +658,24 @@ factory retry main >/dev/null
 tick
 [[ "$(started OIK-91)" == 3 ]] || fail "retry main should let the factory fix main again, got $(started OIK-91)"
 
+# Whether main waits on the user stays true while no slot is free.
+fresh
+ready OIK-40
+mode OIK-40 hang
+mode OIK-90 nothing
+FACTORY_JOBS=2 tick
+runs Tests 101:failure
+FACTORY_JOBS=2 tick
+gone OIK-90
+FACTORY_JOBS=1 tick
+[[ -e "$FACTORY_STATE/main-stuck" ]] || fail "main should wait on the user once a fix has ended on its runs, with no slot free"
+runs Tests 102:failure 101:failure
+FACTORY_JOBS=1 tick
+[[ ! -e "$FACTORY_STATE/main-stuck" ]] || fail "a new red run should take main off the user's list, with no slot free"
+[[ "$(started OIK-90)" == 1 ]] || fail "no fix should start with no slot free, got $(started OIK-90)"
+logged "plan|note OIK-90 Main is red on more: Tests failed on abc1234: https://github.com/o/r/actions/runs/102." ||
+	fail "a new red run should be noted on the Bug with no slot free"
+
 # A rerun of a red run holds builds while it runs, and a fix starts again if it fails.
 fresh
 ready OIK-40
@@ -714,10 +736,13 @@ pr 51 "Plan: OIK-42" work/OIK-42 CONFLICTING h51b
 tick
 [[ "$(started OIK-42)" == 2 ]] || fail "a new head that's still red should get another fix, got $(started OIK-42)"
 
-# A PR still red after 3 fix jobs stops its feature, until retry.
+# A PR still red after 3 fix jobs stops its feature, until retry, though its
+# checks ran between them.
 fresh
 mode OIK-41 merged
 for h in h1 h2 h3 h4; do
+	pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 UNKNOWN "$h" "Tests/Run on Ubuntu:RUNNING"
+	tick
 	pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE "$h" "Tests/Run on Ubuntu:FAILURE"
 	tick
 	gone OIK-41
@@ -727,6 +752,36 @@ grep -q "PR #50 is still red after 3 fix jobs" "$FACTORY_STATE/stopped/OIK-41" 2
 factory retry OIK-41 >/dev/null
 tick
 [[ "$(started OIK-41)" == 4 ]] || fail "retry should let the factory fix the PR again, got $(started OIK-41)"
+
+# A rerun that fails on a head a fix ended on gets no other fix, and a PR
+# that's green, but for the user's review, forgets its fixes.
+fresh
+mode OIK-41 merged
+pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE h1 "Tests/Run on Ubuntu:FAILURE"
+tick
+gone OIK-41
+pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE h1 "Tests/Run on Ubuntu:RUNNING"
+tick
+[[ -s "$FACTORY_STATE/fixes/OIK-41-50" ]] || fail "a PR's fixes should count while its checks run"
+pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE h1 "Tests/Run on Ubuntu:FAILURE"
+tick
+[[ "$(started OIK-41)" == 1 ]] || fail "a rerun that fails on a head a fix ended on shouldn't get another fix, got $(started OIK-41)"
+pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE h1 "Tests/Run on Ubuntu:SUCCESS" "Review gate/Approved by the owner:FAILURE"
+tick
+[[ ! -e "$FACTORY_STATE/fixes/OIK-41-50" ]] || fail "a green PR should forget its fixes"
+
+# A fix job that stop --now ends, or that hits a usage limit, doesn't count.
+fresh
+pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE h50 "Tests/Run on Ubuntu:FAILURE"
+pr 51 "Plan: part of OIK-42, step 1" work/OIK42-step1 MERGEABLE h51 "Tests/Run on Ubuntu:FAILURE"
+mode OIK-41 hang
+mode OIK-42 limit
+tick
+gone OIK-42
+for i in $(seq 100); do [[ -s "$MODES/child-OIK-41" ]] && break; sleep 0.05; done
+factory stop --now >/dev/null
+[[ ! -s "$FACTORY_STATE/fixes/OIK-41-50" ]] || fail "a fix job stop --now ends shouldn't count toward the cap"
+[[ ! -s "$FACTORY_STATE/fixes/OIK-42-51" ]] || fail "a fix job that hits a usage limit shouldn't count toward the cap"
 
 # A job fixing a PR takes no claim, so it gives back only one hack/plan merge left.
 fresh
@@ -740,6 +795,14 @@ gone OIK-49
 FACTORY_WORKTREE="$tmp/wtgit" tick
 logged "plan|release OIK-48" && fail "a fix job's end shouldn't release a claim someone else took"
 logged "plan|release OIK-49" || fail "a fix job's end should release a claim hack/plan merge left"
+# A merge still running gives its claim back itself.
+fresh
+pr 50 "Plan: part of OIK-57, step 1" work/OIK57-step1 MERGEABLE h50 "Tests/Run on Ubuntu:FAILURE"
+mode OIK-57 merge-live
+FACTORY_WORKTREE="$tmp/wtgit" tick
+gone OIK-57
+FACTORY_WORKTREE="$tmp/wtgit" tick
+logged "plan|release OIK-57" && fail "a job's end shouldn't release the claim of a merge that's still running"
 
 # A failed fix is tried again, and the feature stops after two.
 fresh

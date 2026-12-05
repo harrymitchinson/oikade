@@ -143,7 +143,19 @@ finish() {
 	echo "$run" >>"$STATE/runs.jsonl"
 	rm -f "$1"
 	release_ours "$run"
-	if [[ -z "${2:-}" ]]; then judge "$run"; fi
+	if [[ -z "${2:-}" ]]; then judge "$run"; else uncount "$run"; fi
+}
+
+# uncount RUN: a fix job the user ended, or that hit a usage limit, didn't get
+# to try, so it doesn't count toward FIX_TRIES.
+uncount() {
+	local fix f
+	fix=$(jq -r '.fix // ""' <<<"$1")
+	[[ -n "$fix" ]] || return 0
+	f="$STATE/fixes/$(fix_key "$(jq -r .issue <<<"$1")" "$fix")"
+	[[ -e "$f" ]] || return 0
+	grep -vxF "$(jq -r .job <<<"$1")" "$f" >"$f.tmp" || true
+	mv "$f.tmp" "$f"
 }
 
 repo() { if git -C "$WT" rev-parse --git-dir >/dev/null 2>&1; then echo "$WT"; else echo "$ROOT"; fi; }
@@ -153,16 +165,21 @@ repo() { if git -C "$WT" rev-parse --git-dir >/dev/null 2>&1; then echo "$WT"; e
 # session's. A claim's commit says when it was taken. A job fixing a PR takes
 # no claim of its own, so only one hack/plan merge left behind is its.
 release_ours() {
-	local issue sha t r
+	local issue sha t r subject host pid
 	issue=$(jq -r .issue <<<"$1")
 	r=$(repo)
 	sha=$(git -C "$r" ls-remote origin "refs/heads/claim/$issue" 2>/dev/null | cut -f1) || true
 	[[ -n "$sha" ]] || return 0
 	git -C "$r" fetch -q origin "refs/heads/claim/$issue" 2>/dev/null || return 0
-	if [[ "$(jq -r '.fix // ""' <<<"$1")" == "#"* && "$(git -C "$r" log -1 --format=%s "$sha")" != *" to merge PR "* ]]; then
+	subject=$(git -C "$r" log -1 --format=%s "$sha")
+	read -r host pid t _ <<<"$(git -C "$r" log -1 --format=%b "$sha")" || true
+	if [[ "$subject" == *" to merge PR "* ]]; then
+		# A merge that's still running gives its claim back itself.
+		if [[ "$host" == "$(hostname -s)" && "$pid" =~ ^[0-9]+$ ]] && ps -p "$pid" >/dev/null 2>&1; then return 0; fi
+	elif [[ "$(jq -r '.fix // ""' <<<"$1")" == "#"* ]]; then
 		return 0
 	fi
-	t=$(digits "$(git -C "$r" log -1 --format=%b "$sha" | awk '{print $3}')")
+	t=$(digits "${t:-}")
 	[[ -n "$t" ]] || return 0
 	if ((t >= $(digits "$(jq -r .started <<<"$1")") && t <= $(digits "$(jq -r .ended <<<"$1")"))); then
 		plan release "$issue" >/dev/null 2>&1 || true
@@ -212,6 +229,7 @@ judge() {
 	*)
 		if jq -e '.error // "" | test("usage limit|hit your (usage )?limit|out of extra usage|rate_limit_error"; "i")' <<<"$1" >/dev/null; then
 			echo $(($(date +%s) + LIMIT_PAUSE)) >"$STATE/paused-until"
+			uncount "$1"
 			notify "Paused the factory for $((LIMIT_PAUSE / 60)) min: $issue's job hit a usage limit"
 			return 0
 		fi
@@ -435,9 +453,9 @@ file_fix() {
 }
 
 # fix_main RED: a job on the Bug the factory files for main's red runs, one
-# Bug while it's open. A run that turns red meanwhile is noted on it. Once
-# fix jobs have ended on every red run, or FIX_TRIES have started, main waits
-# on the user (main-stuck).
+# Bug while it's open, if a slot is free. A run that turns red meanwhile is
+# noted on it. Once fix jobs have ended on every red run, or FIX_TRIES have
+# started, main waits on the user (main-stuck), slot or not.
 fix_main() {
 	local runs issue="" known="" new f fixing=""
 	rm -f "$STATE/main-stuck"
@@ -452,8 +470,9 @@ fix_main() {
 	fi
 	if [[ -s "$STATE/main-fix" ]]; then IFS=$'\t' read -r issue known <"$STATE/main-fix"; fi
 	if [[ -z "$issue" ]] || ! open_issue "$issue"; then
-		# A job outlives its Bug, which its merge marks Done.
-		[[ -z "$fixing" ]] || return 0
+		# A job outlives its Bug, which its merge marks Done, and a new Bug
+		# waits for a slot.
+		if [[ -n "$fixing" ]] || ((SLOTS <= 0)); then return 0; fi
 		issue=$(file_fix "$1") || { echo "Could not file a Bug for main, which is red" >&2; return 0; }
 		echo "Filed $issue, as main is red on $(awk -F'\t' '$2 == "red" {print $1}' <<<"$1" | and_list)"
 		known=$runs
@@ -461,43 +480,50 @@ fix_main() {
 	new=$(awk -F'\t' -v k=" $known " '$2 == "red" && !index(k, " " $3 " ") {printf "%s failed on %s: %s. ", $1, $5, $4}' <<<"$1")
 	if [[ -n "$new" ]]; then plan note "$issue" "Main is red on more: ${new% }" >/dev/null || true; fi
 	printf '%s\t%s\n' "$issue" "$runs" >"$STATE/main-fix"
-	if [[ -n "$fixing" ]] || busy "$issue" || claimed "$issue"; then return 0; fi
+	if [[ -n "$fixing" ]] || ((SLOTS <= 0)) || busy "$issue" || claimed "$issue"; then return 0; fi
 	start_job "$issue" main "$runs" ", which is red on $(awk -F'\t' '$2 == "red" {print $1}' <<<"$1" | and_list)"
 	SLOTS=$((SLOTS - 1))
 }
 
-# red_prs: "#PR<TAB>FEATURE<TAB>HEAD<TAB>WHY" for each open step PR, oldest
-# first, that conflicts with its base or has a failed check. The user's review
-# doesn't count, since it fails until they approve. It fails if GitHub can't be
-# asked.
-red_prs() {
+# step_prs: "#PR<TAB>FEATURE<TAB>HEAD<TAB>STATE<TAB>WHY" for each open step PR,
+# oldest first. STATE is red if it conflicts with its base or has a failed
+# check, which WHY names, green if it's mergeable and its checks have all
+# passed, and pending otherwise, as while they run. The user's review doesn't
+# count, since it fails until they approve. It fails if GitHub can't be asked.
+step_prs() {
 	local prs
 	prs=$(gh pr list --state open --limit 100 --json number,headRefName,headRefOid,isDraft,mergeable,body,statusCheckRollup) || return 1
 	jq -r --arg team "$TEAM" '
 		sort_by(.number)[] | select((.isDraft | not) and (.headRefName | startswith("work/")))
 		| ((.body // "") | [scan("(?m)^Plan:.*$")] | last // "" | [scan($team + "-[0-9]+")] | last) as $f
-		| ([.statusCheckRollup[]? | select((.workflowName // "") | startswith("Review gate") | not)
-			| select((.conclusion // .state // "") | IN("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"))
+		| select($f != null)
+		| [.statusCheckRollup[]? | select((.workflowName // "") | startswith("Review gate") | not)] as $checks
+		| ([$checks[] | select((.conclusion // .state // "") | IN("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"))
 			| if .workflowName then "\(.workflowName) / \(.name)" else .context end] | unique) as $failed
 		| [if .mergeable == "CONFLICTING" then "conflicts with its base" else empty end,
 			if $failed != [] then "fails \($failed | join(", "))" else empty end] as $why
-		| select($f != null and $why != [])
-		| ["#\(.number)", $f, .headRefOid, ($why | join(" and "))] | @tsv' <<<"${prs:-[]}"
+		| (if $why != [] then "red"
+			elif .mergeable == "MERGEABLE" and $checks != []
+				and all($checks[]; (.conclusion // .state // "") | IN("SUCCESS", "NEUTRAL", "SKIPPED")) then "green"
+			else "pending" end) as $state
+		| ["#\(.number)", $f, .headRefOid, $state, ($why | join(" and "))] | @tsv' <<<"${prs:-[]}"
 }
 
 # fix_prs: a job on each red step PR whose feature nobody is on: no job,
 # claim, question or stop. One a feature, oldest PR first. A PR still red
-# after FIX_TRIES fix jobs stops its feature.
+# after FIX_TRIES fix jobs stops its feature. Its fix jobs count until it's
+# green or closed, not while its checks run after a fix.
 fix_prs() {
-	local prs pr issue head why key f
+	local prs pr issue head state why key f
 	((SLOTS > 0)) || return 0
-	prs=$(red_prs) || { echo "Could not read the open PRs from GitHub, so the tick fixes none" >&2; return 0; }
+	prs=$(step_prs) || { echo "Could not read the open PRs from GitHub, so the tick fixes none" >&2; return 0; }
 	for f in "$STATE"/fixes/*-*; do
 		[[ -e "$f" ]] || continue
-		grep -q "^#${f##*-}"$'\t' <<<"$prs" || rm -f "$f"
+		state=$(awk -F'\t' -v pr="#${f##*-}" '$1 == pr {print $4}' <<<"$prs")
+		[[ -n "$state" && "$state" != green ]] || rm -f "$f"
 	done
-	while IFS=$'\t' read -r pr issue head why && ((SLOTS > 0)); do
-		[[ -n "$pr" ]] || continue
+	while IFS=$'\t' read -r pr issue head state why && ((SLOTS > 0)); do
+		[[ "$state" == red ]] || continue
 		key=$(fix_key "$issue" "$pr")
 		if busy "$issue" || claimed "$issue" || tried "$key" "$head"; then continue; fi
 		if (($(fixes "$key") >= FIX_TRIES)); then
@@ -563,7 +589,7 @@ cmd_tick() {
 	if ((n < SLOTS)); then SLOTS=$n; fi
 	red=$(cat "$STATE/main-red" 2>/dev/null || true)
 	if [[ -n "$red" ]]; then
-		if ((SLOTS > 0)); then fix_main "$red"; fi
+		fix_main "$red"
 	else
 		fix_prs
 		while IFS=$'\t' read -r issue _ && ((SLOTS > 0)); do
