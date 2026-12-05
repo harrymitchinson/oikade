@@ -625,6 +625,50 @@ func TestAWriteThatFailedIsTriedAgainWhenItsDeviceReports(t *testing.T) {
 	r.wrote(3, "the write again, with no time passing")
 }
 
+// A cloud plugin reports a device it hasn't found yet, as it logs in: a write waits for it to
+// find the device, and goes once, rather than failing (OIK-399).
+func TestAWriteWaitsForItsDriverToFindTheDevice(t *testing.T) {
+	r := railRig(t)
+	dev := ident.ID{Name: "towel-rail"}
+	r.store.Discovered(dev, driver.Info{Error: "not seen yet"})
+	claim := control.Claim{Source: "Rule/boost", Level: control.Normal, Value: 1, Expires: r.clock.Now().Add(time.Hour)}
+	if _, err := r.e.Claim(t.Context(), dev, capability.On, claim); err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	r.expect()
+	r.store.Discovered(dev, driver.Info{Found: true, Capabilities: []string{capability.On}})
+	r.wrote(1, "the write once the rail is found")
+	r.expect(call{"towel-rail", capability.On, true})
+}
+
+// A driver's new process is yet to report its devices, though the store keeps the rest of what its
+// last one said: a write waits for the new one to find the device, rather than failing (OIK-399).
+func TestAWriteWaitsForADriversNewProcessToFindTheDevice(t *testing.T) {
+	r := railRig(t, holdRule(t, "rail", railHold))
+	r.expect(call{"towel-rail", capability.On, true})
+	r.change("towel-rail", capability.On, true)
+	dev := ident.ID{Name: "towel-rail"}
+	snap, _ := r.store.Get(dev)
+	r.store.Availability(dev, false)
+	r.store.Unfound(snap.Instance)
+	r.e.DriverReturned(snap.Instance)
+	// The new process says the rail is online before it has reported it, and the host tells your
+	// process about the rail again, from what the store has.
+	r.store.Availability(dev, true)
+	snap, _ = r.store.Get(dev)
+	r.store.Discovered(dev, snap.Info)
+	claim := control.Claim{Source: "Rule/leak", Level: control.Safety, Value: 0, Expires: r.clock.Now().Add(time.Hour)}
+	if _, err := r.e.Claim(t.Context(), dev, capability.On, claim); err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	r.expect(call{"towel-rail", capability.On, true})
+	r.store.Discovered(dev, driver.Info{Found: true, Capabilities: []string{capability.On}})
+	r.wrote(2, "the write once the new process reports the rail")
+	r.expect(call{"towel-rail", capability.On, true}, call{"towel-rail", capability.On, false})
+}
+
 func TestEditingAHoldsPriorityClaimsAgain(t *testing.T) {
 	r := railRig(t, holdRule(t, "rail", railHold))
 	safety := railHold

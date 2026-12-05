@@ -178,7 +178,7 @@ func (e *Engine) ControlChanged(dev ident.ID) {
 	e.signal()
 }
 
-// Discovered implements driver.Sink: an arbitrated device that has reported can be written, now
+// Discovered implements driver.Sink: an arbitrated device its driver has found can be written, now
 // rather than whenever a write that failed was due to be tried again. A device is discovered again
 // when it moves room or changes type, which a hold's when may read, so those look again too.
 func (e *Engine) Discovered(dev ident.ID, _ driver.Info) {
@@ -425,8 +425,8 @@ func (e *Engine) decide(dev ident.ID, name string, ar *arb) {
 		return
 	}
 	switch {
-	case !ok || !snap.Discovered:
-		// Discovered decides again.
+	case !ok || !snap.Discovered || !snap.Info.Found:
+		// Its driver can't take a write yet. Discovered decides again.
 		return
 	case now.Before(ar.retry):
 		ar.next = earliestOf(ar.next, ar.retry)

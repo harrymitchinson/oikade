@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"oikade.dev/contract/v1"
@@ -27,8 +28,9 @@ const (
 )
 
 // pluginDevices writes the simulated devices for a home with plugins: the usual ones but the valve,
-// which the relays plugin has, and a sensor and two switches the plugins variant's rules use.
-func pluginDevices(t *testing.T) string {
+// which the relays plugin has, a sensor and two switches the plugins variant's rules use, and any
+// extra.
+func pluginDevices(t *testing.T, extra ...map[string]any) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "devices-novalve.json"))
 	if err != nil {
@@ -42,6 +44,7 @@ func pluginDevices(t *testing.T) string {
 	for _, name := range []string{"quiet-held", "quiet-heard"} {
 		devices = append(devices, map[string]any{"name": name, "capabilities": []string{"on"}, "values": map[string]any{"on": false}})
 	}
+	devices = append(devices, extra...)
 	out, err := json.Marshal(devices)
 	if err != nil {
 		t.Fatal(err)
@@ -293,6 +296,102 @@ func TestAWriteToADownPluginFailsOutLoud(t *testing.T) {
 	// can't say it's back. A write it takes can.
 	r.setting("relays/relay", "on")
 	r.untilValue("relays/relay", true)
+}
+
+// launchCloud launches a host whose home has the cloud plugin too, which finds its heater once the
+// file found exists, and waits for its process and the three plugins to connect. call is whether the
+// simulated sensor that calls for the heater is open.
+func (r *rig) launchCloud(call bool) {
+	r.t.Helper()
+	connected := r.count(pluginConnected)
+	devices := pluginDevices(r.t, map[string]any{"name": "heater-call", "capabilities": []string{opened}, "values": map[string]any{opened: call}})
+	r.launchWithout("--home", variant(r.t, "plugins-cloud"), "--simulate", devices)
+	r.waitFor(func(l line) bool { return l.is(attached) })
+	r.until("the plugins", func() bool { return r.count(pluginConnected) >= connected+3 })
+}
+
+// heaterFound has the cloud plugin find its heater, or not, from its next look.
+func (r *rig) heaterFound(found bool) {
+	r.t.Helper()
+	file := filepath.Join(r.dir, "plugin-down.found")
+	var err error
+	if found {
+		err = os.WriteFile(file, nil, 0o600)
+	} else {
+		err = os.Remove(file)
+	}
+	if err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// heaterWanted waits for the heater's decision to want it on while its plugin says it's logging in.
+func (r *rig) heaterWanted() {
+	r.t.Helper()
+	r.until("the heater wanted on while its plugin logs in", func() bool {
+		st := r.status()
+		i := slices.IndexFunc(st.Plugins, func(p api.Plugin) bool { return p.Name == "cloud" })
+		return i >= 0 && st.Plugins[i].Problem != "" && onOf(r.t, st, "cloud/heater").Wanted == true
+	})
+}
+
+// heaterOnOnce waits for the heater to be on, and checks it took one write to get there, and none
+// failed.
+func (r *rig) heaterOnOnce() {
+	r.t.Helper()
+	r.untilValue("cloud/heater", true)
+	if n := r.count("Failed to write arbitrated capabilities"); n != 0 {
+		r.t.Errorf("%d writes failed. The log:\n%s", n, r.dump())
+	}
+	writes := 0
+	for _, e := range r.eventLog() {
+		if e.Type == api.EventWrite && e.Device == "cloud/heater" && e.Value == true {
+			writes++
+		}
+	}
+	if writes != 1 {
+		r.t.Errorf("the heater was switched on %d times, want once. The log:\n%s", writes, r.dump())
+	}
+}
+
+// A cloud plugin finds its devices a moment after it connects, once it has logged in. A write its
+// decision wants meanwhile, as at a restart, waits for the plugin to find the device, and goes once.
+func TestAWriteWaitsForItsPluginToFindTheDevice(t *testing.T) {
+	t.Parallel()
+	r := preparePlugins(t)
+	r.heaterFound(true)
+	r.launchCloud(false)
+	r.untilValue("cloud/heater", false)
+	r.stop()
+
+	// While the host was down, the heater was called for.
+	r.heaterFound(false)
+	r.launchCloud(true)
+	r.heaterWanted()
+	r.heaterFound(true)
+	r.heaterOnOnce()
+}
+
+// A plugin's new process, as after a crash or a deploy, has yet to find the devices the last one had,
+// and says nothing of them until it has: a write waits for it to.
+func TestAWriteWaitsForAPluginsNewProcessToFindTheDevice(t *testing.T) {
+	t.Parallel()
+	r := preparePlugins(t)
+	r.env = append(r.env, "OIKADE_TEST_CLOUD_QUIET=1")
+	r.heaterFound(true)
+	r.launchCloud(false)
+	r.untilValue("cloud/heater", false)
+
+	r.heaterFound(false)
+	connected := r.count(pluginConnected, "plugin", "cloud")
+	if err := syscall.Kill(r.pluginPID("plugin", "cloud"), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	r.until("the plugin to come back", func() bool { return r.count(pluginConnected, "plugin", "cloud") > connected })
+	r.change("heater-call", opened, true)
+	r.heaterWanted()
+	r.heaterFound(true)
+	r.heaterOnOnce()
 }
 
 func TestAPluginsHealthIsInTheHostsMetrics(t *testing.T) {

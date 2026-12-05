@@ -517,6 +517,7 @@ func (p *plugins) serve(conn *wire.Conn, hello wire.Message) {
 	defer func() {
 		h.socket.detach(h.root)
 		h.driver.Forget()
+		p.devices.Unfound(h.key)
 	}()
 	p.returned(h.key)
 	err := conn.Write(wire.Message{

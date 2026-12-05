@@ -272,3 +272,35 @@ func TestStoreSaysSinceWhenADeviceIsOffline(t *testing.T) {
 		t.Errorf("back online, it's still offline since %v", snap.OfflineSince)
 	}
 }
+
+// discoveries counts what a listener hears of devices being discovered.
+type discoveries struct {
+	NopSink
+	n int
+}
+
+func (d *discoveries) Discovered(ident.ID, driver.Info) { d.n++ }
+
+func TestAnInstancesNewProcessHasFoundNothingYet(t *testing.T) {
+	heard := &discoveries{}
+	s := NewStore(logging.Discard(), heard)
+	cloud := driver.InstanceKey{Driver: driver.Plugin, Name: "cloud"}
+	lan := driver.InstanceKey{Driver: driver.Plugin, Name: "lan"}
+	heater, plug := ident.ID{Name: "heater"}, ident.ID{Name: "plug"}
+	s.SetDevices(cloud, map[ident.ID]Meta{heater: {Instance: cloud}})
+	s.SetDevices(lan, map[ident.ID]Meta{plug: {Instance: lan}})
+	found := driver.Info{Found: true, Capabilities: []string{capability.On}}
+	s.Discovered(heater, found)
+	s.Discovered(plug, found)
+
+	s.Unfound(cloud)
+	if snap, _ := s.Get(heater); !snap.Discovered || snap.Info.Found || !slices.Equal(snap.Info.Capabilities, found.Capabilities) {
+		t.Errorf("heater: %+v, want it discovered, not found, with its capabilities", snap)
+	}
+	if snap, _ := s.Get(plug); !snap.Info.Found {
+		t.Errorf("another instance's plug: %+v, want it found", snap)
+	}
+	if heard.n != 2 {
+		t.Errorf("listeners heard %d discoveries, want only the 2 reports", heard.n)
+	}
+}
