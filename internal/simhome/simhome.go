@@ -97,7 +97,7 @@ type kind int
 
 const (
 	signalChanged kind = iota
-	holdChanged
+	ruleChanged
 	runStarted
 	wrote
 	runEnded
@@ -225,7 +225,7 @@ func (s *Sim) start() error {
 			if r.Unplanned {
 				s.mu.Lock()
 				defer s.mu.Unlock()
-				s.note(holdChanged, "Budget "+key.Name, " couldn't plan: "+r.Message)
+				s.note(ruleChanged, "Budget "+key.Name, " couldn't plan: "+r.Message)
 			}
 		},
 		OnEnd: func(key ident.ID, result string) {
@@ -242,7 +242,7 @@ func (s *Sim) start() error {
 			defer s.mu.Unlock()
 			if sc.Hold && sc.Active != s.active[key.Name] {
 				s.active[key.Name] = sc.Active
-				s.note(holdChanged, control.RuleRef(key.Name).String(), map[bool]string{true: " applies", false: " no longer applies"}[sc.Active])
+				s.note(ruleChanged, control.RuleRef(key.Name).String(), map[bool]string{true: " applies", false: " no longer applies"}[sc.Active])
 			}
 			if !sc.LastFire.IsZero() {
 				s.fires[key.Name] = sc.LastFire
@@ -376,8 +376,8 @@ func (s *Sim) note(k kind, what, how string) {
 	s.events = append(s.events, Event{Time: s.clock.Now(), Text: what + how, kind: k, what: what})
 }
 
-// order puts the events since the last settle in order. Those about one thing keep the order they
-// happened in.
+// order puts the events since the last settle in order. Those of one kind about one thing keep the
+// order they happened in.
 func (s *Sim) order() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -387,11 +387,12 @@ func (s *Sim) order() {
 	s.ordered = len(s.events)
 }
 
-// Events are what the home has done, oldest first.
+// Events are what the home has done, oldest first. One noted after a settle gave up shows after the
+// next, which puts it in order.
 func (s *Sim) Events() []Event {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Clone(s.events)
+	return slices.Clone(s.events[:s.ordered])
 }
 
 // Set changes a device from outside your automations, as its sensor or a tap in an app would.
