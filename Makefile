@@ -104,7 +104,7 @@ fuzz: ## Run every fuzz target for FUZZTIME (30s) each, one at a time.
 
 .PHONY: test-hack
 test-hack: ## Shellcheck the hack/ scripts and run their tests.
-	shellcheck -x hack/plan hack/fuzz hack/agent-token hack/owner-approval hack/test/*.sh
+	shellcheck -x hack/plan hack/factory hack/fuzz hack/agent-token hack/owner-approval hack/test/*.sh
 	hack/test/agent-identity.sh
 	hack/test/merge-on-approval.sh
 	hack/test/plugin-repo.sh
@@ -112,6 +112,7 @@ test-hack: ## Shellcheck the hack/ scripts and run their tests.
 	hack/test/plan-writes.sh
 	hack/test/no-raw-gh-writes.sh
 	hack/test/no-linear.sh
+	hack/test/factory.sh
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint.

@@ -127,6 +127,20 @@ The user's review is the design, before any code. Code is vouched for by CI, the
 - **`needs-review` on a feature** holds all of its PRs for the user: `hack/plan pr` copies the label to each.
 - **`agent-merged` marks every agent merge,** and `hack/plan digest` lists the last week's, so the user can skim what changed. They don't need to remove the label.
 
+## The factory
+
+`hack/factory` keeps agents building while the user is away, and asks them only what's theirs to decide (OIK-410). It's a script with no LLM in it: launchd runs `hack/factory tick` every 5 minutes on the user's laptop, while they're logged in and it's awake.
+
+- **Each job is a fresh session.** A tick starts `/work OIK-N --factory` on each ready feature (`hack/plan ready`), each in its own `claude -p` process, up to 3 at once. A job builds one step, merges it and exits, so no session builds up context. The plan, branches and PRs carry state from one job to the next, and `hack/plan note` carries anything else a later step needs.
+- **The user starts and stops it.** `hack/factory start` loads the launchd job, which runs again after a restart until it's stopped. `hack/factory stop` starts nothing new, and stops once the running jobs finish their step. `stop --now` ends them at once: their pushed branches stay, and the next job on each feature resumes from them. The user can also ask any session to stop it.
+- **It runs main's code.** The launchd job runs `hack/factory` from its own worktree, `.claude/worktrees/factory`, which each tick moves to `origin/main`, and jobs start there.
+- **A job ends with a summary:** what it did, the choices it made itself, what it asked and what it couldn't check (the work skill's Factory mode). `hack/factory report` shows the summaries since the user last looked.
+- **It asks only what's the user's.** A choice that's hard to reverse or shapes a design is a question on the issue. The job ends, and the factory starts nothing on that feature until the user comments on the issue or runs `hack/factory retry OIK-N`.
+- **`hack/factory inbox` lists what waits on the user:** designs in Design Review, questions, features the factory stopped, PRs labelled `needs-review`, and ideas in Triage. A macOS notification says when that list grows.
+- **Guardrails.** A job has a budget of $30 (`--max-budget-usd`, which stops it after the turn that crosses it), and a day $300. A feature whose jobs fail twice in a row is stopped until `hack/factory retry`. A job that hits a usage limit pauses the factory for half an hour.
+- **Every job leaves a trail:** its output in `.claude/factory/logs/`, and its conversation, which `claude --resume <session>` opens (`hack/factory status` names each running job's session, and `runs.jsonl` the rest).
+- `FACTORY_JOBS`, `FACTORY_JOB_BUDGET`, `FACTORY_DAY_BUDGET` and `FACTORY_INTERVAL`, set when it starts, change the defaults.
+
 ## Agent identity
 
 Agents act as themselves, so only the user's decisions count as the user's.
@@ -154,10 +168,10 @@ Agents act as themselves, so only the user's decisions count as the user's.
 |---|---|
 | `design` | Decide whether a design is needed, write it into the issue, and once the user approves it, write the steps |
 | `plan` | What's next, ideas, releases and the README's "Not doing" |
-| `work` | Take the next ready feature, build its steps, review them and open the PRs |
+| `work` | Take the next ready feature, build its steps, review them and open the PRs, or, run by the factory, one step |
 | `handoff` | A handoff note, and the status and next steps on the feature, so another agent can see them |
 
 ## Not doing
 
-- **Agents running unattended,** in GitHub Actions. It would keep agents working while the user's laptop is closed, but it needs the plan, which is only on this machine, credentials outside the Keychain, the Go 1.27 toolchain on runners, and trust in unattended agents. Revisit once the local flow has proven itself.
+- **Agents running in GitHub Actions.** The factory runs them unattended on the user's laptop instead. Actions would keep them working while it's closed, but they'd need the plan, which is only on this machine, credentials outside the Keychain, and the Go 1.27 toolchain on runners. Revisit once the factory has proven itself.
 - **A second GitHub user account for agents,** or the official Claude GitHub App through `claude-code-action`. The first is ruled out, and the second would move agent work into billed Actions runs.

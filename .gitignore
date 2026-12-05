@@ -29,6 +29,9 @@ go.work
 # Claude Code session handoffs are local working notes
 .claude/handoffs/
 
+# hack/factory's jobs, logs and state
+.claude/factory/
+
 # The plan: its own git repository, kept only in the main checkout (OIK-350)
 /plan/
 

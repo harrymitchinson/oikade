@@ -1,0 +1,379 @@
+#!/usr/bin/env bash
+# factory: check that hack/factory's tick starts jobs up to its cap and never
+# two on one feature, that stop drains before it unloads and stop --now ends
+# them, that a feature stops after two failed jobs, that a question pauses it
+# until the user comments, and that a usage limit or a spent budget starts
+# nothing. claude, launchctl, osascript and gh are stubs on PATH, and so is
+# hack/plan, so nothing reaches Claude, launchd or GitHub. Run by make test-hack.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+tmp=$(mktemp -d)
+mkdir "$tmp/bin"
+failed=0
+
+stop_jobs() {
+	touch "$tmp/modes/release-all" 2>/dev/null || true
+	pkill -f "$tmp/bin/claude" 2>/dev/null || true
+	cat "$tmp"/modes/child-* 2>/dev/null | xargs kill 2>/dev/null || true
+}
+trap 'stop_jobs; rm -rf "$tmp"' EXIT
+
+fail() { echo "FAIL: $*" >&2; failed=1; }
+
+# claude does what $MODES/<issue> says, merged when it says nothing: hang until
+# released, with a child as make test would be, then report a merge; merged,
+# asked (with a question on the issue), fail, limit, crash or nothing at once;
+# or claim or claim-hang, which first take the feature's claim as hack/plan does.
+cat >"$tmp/bin/claude" <<'STUB'
+#!/usr/bin/env bash
+for last; do :; done
+issue=${last#/work }
+issue=${issue%% *}
+echo "$issue|$*" >>"$STUB_LOG"
+mode=$(cat "$MODES/$issue" 2>/dev/null || echo merged)
+ok() { echo '{"type":"result","is_error":false,"total_cost_usd":'"$1"',"structured_output":'"$2"'}'; }
+claim() {
+	git push -q origin "$(git commit-tree "HEAD^{tree}" -p HEAD -m "chore: claim $issue" -m "test 1 $(date -u +%FT%TZ) 2"):refs/heads/claim/$issue"
+}
+hang() {
+	sleep 600 &
+	echo $! >"$MODES/child-$issue"
+	trap 'kill $! 2>/dev/null' EXIT
+	while [[ ! -e "$MODES/release-$issue" && ! -e "$MODES/release-all" ]]; do sleep 0.05; done
+	ok 1.5 '{"outcome":"merged","prs":["#1"],"summary":"Built it.","decisions":["Chose X"],"questions":[]}'
+}
+case "$mode" in
+hang) hang ;;
+claim) claim && ok 2 '{"outcome":"merged","prs":["#3"],"summary":"Built it.","decisions":[],"questions":[]}' ;;
+claim-hang) claim && hang ;;
+nothing) ok 0.1 '{"outcome":"nothing","summary":"It was claimed.","decisions":[],"questions":[]}' ;;
+merged) ok 2 '{"outcome":"merged","prs":["#2"],"summary":"Built the step.","decisions":["Kept the old name"],"questions":[]}' ;;
+asked)
+	c="$PLAN_DIR/todo/$issue-a-feature/comments"
+	mkdir -p "$c"
+	t=$(date -u +%FT%TZ)
+	printf -- '---\nauthor: "Oikade Agent"\ncreated: "%s"\n---\n\nQuestion: which name?\n' "$t" >"$c/${t//:/-}-oikade-agent.md"
+	ok 1 '{"outcome":"asked","summary":"Stopped to ask.","decisions":[],"questions":["Which name?"]}'
+	;;
+fail) echo '{"type":"result","is_error":true,"subtype":"error_max_budget_usd","total_cost_usd":30,"errors":["Reached maximum budget ($30)"]}'; exit 1 ;;
+limit) echo '{"type":"result","is_error":true,"total_cost_usd":0.5,"result":"Claude AI usage limit reached"}'; exit 1 ;;
+crash) echo boom >&2; exit 1 ;;
+esac
+STUB
+
+cat >"$tmp/plan-stub" <<'STUB'
+#!/usr/bin/env bash
+echo "plan|$*" >>"$STUB_LOG"
+if [[ "$1" == ready ]]; then cat "$MODES/ready" 2>/dev/null || true; fi
+STUB
+
+cat >"$tmp/bin/launchctl" <<'STUB'
+#!/usr/bin/env bash
+echo "launchctl|$*" >>"$STUB_LOG"
+case "$1" in
+print) [[ -e "$MODES/loaded" ]] ;;
+bootstrap) touch "$MODES/loaded" ;;
+bootout) rm -f "$MODES/loaded" ;;
+esac
+STUB
+
+cat >"$tmp/bin/osascript" <<'STUB'
+#!/usr/bin/env bash
+for last; do :; done
+echo "notify|$last" >>"$STUB_LOG"
+STUB
+
+printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/gh"
+chmod +x "$tmp/bin/"* "$tmp/plan-stub"
+
+export PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" MODES="$tmp/modes"
+export FACTORY_ROOT="$tmp/root" FACTORY_STATE="$tmp/state" FACTORY_WORKTREE="$tmp/wt" FACTORY_PLAN="$tmp/plan-stub"
+export FACTORY_PLIST="$tmp/LaunchAgents/test.factory.plist" FACTORY_LABEL=test.factory PLAN_DIR="$tmp/plan"
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+mkdir -p "$FACTORY_ROOT" "$FACTORY_WORKTREE/hack"
+ln -s "$root/hack/factory" "$FACTORY_WORKTREE/hack/factory"
+
+factory() { "$root/hack/factory" "$@" 2>&1; }
+tick() { factory tick >>"$tmp/out"; }
+started() { grep -c "^$1|" "$STUB_LOG" || true; }
+ready() { printf '%s\t-\tA feature\n' "$@" >"$MODES/ready"; }
+mode() { echo "$2" >"$MODES/$1"; }
+logged() { grep -qF -- "$1" "$STUB_LOG"; }
+
+# gone ISSUE: wait for the job on ISSUE to end.
+gone() {
+	local i
+	for i in $(seq 100); do
+		pgrep -f "$tmp/bin/claude .*/work $1 --factory" >/dev/null || return 0
+		sleep 0.05
+	done
+	fail "the job on $1 didn't end"
+}
+release() { touch "$MODES/release-$1"; gone "$1"; }
+
+fresh() {
+	stop_jobs
+	rm -rf "$FACTORY_STATE" "$MODES" "$PLAN_DIR" "$tmp/LaunchAgents"
+	mkdir -p "$MODES" "$PLAN_DIR/todo"
+	: >"$STUB_LOG"
+}
+
+# --- tick starts jobs up to the cap, one a feature
+fresh
+ready OIK-1 OIK-2 OIK-3 OIK-4
+for i in 1 2 3 4; do mode "OIK-$i" hang; done
+tick
+tick
+for i in 1 2 3; do
+	[[ "$(started "OIK-$i")" == 1 ]] || fail "tick should start one job on OIK-$i, got $(started "OIK-$i")"
+done
+[[ "$(started OIK-4)" == 0 ]] || fail "tick started a 4th job, past FACTORY_JOBS=3"
+logged "OIK-1|-p --permission-mode auto --max-budget-usd 30 --output-format json" || fail "a job should be claude -p in auto mode with a budget"
+logged "/work OIK-1 --factory" || fail "a job should run the work skill in factory mode"
+logged "--session-id" || fail "a job should have a session ID, so the user can resume it"
+grep -q '"session"' "$FACTORY_STATE"/jobs/*OIK-1.json || fail "the job's file should name its session"
+
+# A job that ends frees its slot for the next ready feature.
+ready OIK-2 OIK-3 OIK-4
+release OIK-1
+tick
+[[ "$(started OIK-4)" == 1 ]] || fail "a finished job should free its slot for OIK-4"
+out=$(factory status)
+grep -q "OIK-2  started" <<<"$out" || fail "status should list the running jobs, got: $out"
+grep -q "claude --resume" <<<"$out" || fail "status should say how to open a job's session, got: $out"
+
+# --- report says what jobs did and decided, once
+out=$(factory report)
+grep -q "OIK-1  merged  #1" <<<"$out" || fail "report should list OIK-1's merge, got: $out"
+grep -q "Decided: Chose X" <<<"$out" || fail "report should list what the job decided, got: $out"
+grep -qF "1 jobs, \$1.50" <<<"$out" || fail "report should total the jobs and their cost, got: $out"
+out=$(factory report)
+grep -q "No jobs have finished since you last looked" <<<"$out" || fail "a second report should have nothing new, got: $out"
+grep -q "OIK-1  merged" <<<"$(factory report --all)" || fail "report --all should list every job"
+
+# --- start loads the launchd job, and stop drains before it unloads
+out=$(factory start)
+grep -q "Started the factory" <<<"$out" || fail "start should say it started, got: $out"
+[[ -e "$MODES/loaded" ]] || fail "start should load the launchd job"
+grep -q "<string>tick</string>" "$FACTORY_PLIST" || fail "the launchd job should run tick"
+grep -q "<key>AbandonProcessGroup</key><true/>" "$FACTORY_PLIST" || fail "jobs should outlive the tick that starts them"
+grep -q "already running" <<<"$(factory start)" || fail "a second start should say it's already running"
+
+out=$(factory stop)
+grep -q "Stopping the factory.*3 jobs.*OIK-" <<<"$out" || fail "stop should say it waits for the running jobs, got: $out"
+[[ -e "$MODES/loaded" ]] || fail "stop shouldn't unload while jobs run"
+ready OIK-5
+tick
+[[ "$(started OIK-5)" == 0 ]] || fail "a stopping factory shouldn't start a job"
+touch "$MODES/release-all"
+gone OIK-2
+gone OIK-3
+gone OIK-4
+tick
+[[ ! -e "$MODES/loaded" ]] || fail "the factory should unload once its last job ends"
+[[ ! -e "$FACTORY_PLIST" ]] || fail "stopping should remove the launchd job, so it doesn't start at login"
+logged "notify|Stopped the factory" || fail "stopping should notify the user"
+grep -q "isn't running" <<<"$(factory stop)" || fail "stop on a stopped factory should say so"
+
+# --- stop with nothing running stops at once
+fresh
+factory start >/dev/null
+grep -q "^Stopped the factory" <<<"$(factory stop)" || fail "stop with no jobs should stop at once"
+[[ ! -e "$MODES/loaded" ]] || fail "stop with no jobs should unload"
+
+# --- stop --now ends the jobs, and doesn't count it against the feature
+fresh
+factory start >/dev/null
+ready OIK-6
+mode OIK-6 hang
+tick
+for i in $(seq 100); do [[ -s "$MODES/child-OIK-6" ]] && break; sleep 0.05; done
+out=$(factory stop --now)
+grep -q "Ending 1 jobs: OIK-6" <<<"$out" || fail "stop --now should name the jobs it ends, got: $out"
+gone OIK-6
+if kill -0 "$(cat "$MODES/child-OIK-6")" 2>/dev/null; then fail "stop --now should end what the job started, too"; fi
+[[ ! -e "$MODES/loaded" ]] || fail "stop --now should unload"
+[[ "$(tail -1 "$FACTORY_STATE/runs.jsonl" | jq -r .outcome)" == stopped ]] || fail "a job ended by stop --now should be recorded as stopped"
+[[ ! -e "$FACTORY_STATE/failures/OIK-6" ]] || fail "stop --now shouldn't count as the feature failing"
+
+# --- a feature stops after two failed jobs, until retry
+fresh
+ready OIK-7
+mode OIK-7 fail
+tick
+gone OIK-7
+tick
+gone OIK-7
+tick
+[[ "$(started OIK-7)" == 2 ]] || fail "a feature should get two jobs before it stops, got $(started OIK-7)"
+[[ -e "$FACTORY_STATE/stopped/OIK-7" ]] || fail "a feature should stop after two failed jobs"
+logged "notify|Stopped OIK-7 after 2 failed jobs" || fail "stopping a feature should notify the user"
+out=$(factory inbox)
+grep -q "OIK-7  Reached maximum budget" <<<"$out" || fail "inbox should list the stopped feature and why, got: $out"
+factory retry OIK-7 >/dev/null
+tick
+[[ "$(started OIK-7)" == 3 ]] || fail "retry should let the factory start the feature again"
+
+# A job that ends without a result is a failure too.
+fresh
+ready OIK-12
+mode OIK-12 crash
+tick
+gone OIK-12
+tick
+grep -q "without a result: boom" "$FACTORY_STATE/runs.jsonl" || fail "a job with no result should be recorded with its stderr"
+
+# --- a question pauses the feature until the user comments
+fresh
+ready OIK-8
+mode OIK-8 asked
+tick
+gone OIK-8
+tick
+tick
+[[ "$(started OIK-8)" == 1 ]] || fail "a feature whose job asked a question should wait, got $(started OIK-8) jobs"
+logged "notify|OIK-8 asks: Which name?" || fail "a question should notify the user"
+grep -q "OIK-8  Which name?" <<<"$(factory inbox)" || fail "inbox should list the question"
+c="$PLAN_DIR/todo/OIK-8-a-feature/comments"
+printf -- '---\nauthor: "Oikade Agent"\ncreated: "2099-01-01T00:00:00Z"\n---\n\nA note.\n' >"$c/2099-01-01T00-00-00Z-oikade-agent.md"
+tick
+[[ "$(started OIK-8)" == 1 ]] || fail "an agent's comment shouldn't answer the question"
+printf -- '---\nauthor: "Harry"\ncreated: "2099-01-01T00:00:01Z"\n---\n\nThe short one.\n' >"$c/2099-01-01T00-00-01Z-harry.md"
+tick
+[[ "$(started OIK-8)" == 2 ]] || fail "the user's comment should let the feature go on"
+
+# An answer that comes before the tick notices the question still counts.
+fresh
+ready OIK-17
+mode OIK-17 asked
+tick
+gone OIK-17
+q=$(ls "$PLAN_DIR"/todo/OIK-17-a-feature/comments/)
+a=$(($(tr -cd 0-9 <<<"${q:0:20}") + 1))
+printf -- '---\nauthor: "Harry"\ncreated: "%s"\n---\n\nThe short one.\n' "$a" >"$PLAN_DIR/todo/OIK-17-a-feature/comments/answer.md"
+sleep 1.1
+tick
+[[ "$(started OIK-17)" == 2 ]] || fail "an answer between the question and the tick that saw it should count, got $(started OIK-17) jobs"
+
+# A comment the user added by hand, with no time, counts once it's newer than the wait.
+fresh
+ready OIK-18
+mode OIK-18 asked
+tick
+gone OIK-18
+tick
+mode OIK-18 hang
+sleep 1.1
+printf 'The short one.\n' >"$PLAN_DIR/todo/OIK-18-a-feature/comments/reply.md"
+tick
+[[ "$(started OIK-18)" == 2 ]] || fail "a reply with no time should count once it's newer than the wait, got $(started OIK-18) jobs"
+
+# --- a usage limit pauses the factory, and isn't the feature's failure
+fresh
+ready OIK-9 OIK-10
+mode OIK-9 limit
+mode OIK-10 hang
+FACTORY_JOBS=1 tick
+gone OIK-9
+FACTORY_JOBS=1 tick
+[[ -e "$FACTORY_STATE/paused-until" ]] || fail "a usage limit should pause the factory"
+[[ ! -e "$FACTORY_STATE/failures/OIK-9" ]] || fail "a usage limit shouldn't count as the feature failing"
+[[ "$(started OIK-10)" == 0 ]] || fail "a paused factory shouldn't start a job"
+logged "notify|Paused the factory" || fail "a pause should notify the user"
+grep -q "Paused until" <<<"$(factory status)" || fail "status should say the factory is paused"
+
+# --- a spent day's budget starts nothing
+fresh
+mkdir -p "$FACTORY_STATE"
+jq -cn --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{job: "j", issue: "OIK-1", ended: $t, cost: 300, outcome: "merged", prs: [], summary: "", decisions: [], questions: [], unverified: []}' >"$FACTORY_STATE/runs.jsonl"
+ready OIK-11
+tick
+[[ "$(started OIK-11)" == 0 ]] || fail "a spent budget should start nothing"
+grep -q "budget of \$300 has no room" <<<"$(factory inbox)" || fail "inbox should say the budget is spent"
+
+# Each running job counts at its whole budget, so $50 left is room for one $30 job.
+fresh
+mkdir -p "$FACTORY_STATE"
+jq -cn --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{job: "j", issue: "OIK-1", ended: $t, cost: 250, outcome: "merged", prs: [], summary: "", decisions: [], questions: [], unverified: []}' >"$FACTORY_STATE/runs.jsonl"
+ready OIK-11 OIK-19
+mode OIK-11 hang
+mode OIK-19 hang
+tick
+[[ "$(started OIK-11)$(started OIK-19)" == 10 ]] || fail "\$50 left should start one \$30 job, got $(started OIK-11) and $(started OIK-19)"
+
+# --- inbox lists designs and ideas, and a new one notifies
+fresh
+mkdir -p "$PLAN_DIR/design-review/OIK-20-a-design" "$PLAN_DIR/triage/OIK-21-an-idea"
+printf -- '---\ntitle: "A design"\n---\n' >"$PLAN_DIR/design-review/OIK-20-a-design/issue.md"
+out=$(factory inbox)
+grep -q "OIK-20  A design" <<<"$out" || fail "inbox should list designs in Design Review, got: $out"
+grep -q "Ideas in Triage: 1" <<<"$out" || fail "inbox should count ideas, got: $out"
+tick
+logged "notify|" && fail "the first tick shouldn't notify about what was already waiting"
+mkdir -p "$PLAN_DIR/design-review/OIK-22-another"
+printf -- '---\ntitle: "Another"\n---\n' >"$PLAN_DIR/design-review/OIK-22-another/issue.md"
+tick
+logged "notify|1 new for you: design OIK-22" || fail "a new design should notify the user"
+rm -rf "$PLAN_DIR/design-review" "$PLAN_DIR/triage"
+grep -q "Nothing is waiting on you" <<<"$(factory inbox)" || fail "an empty inbox should say so"
+
+# --- a reused PID isn't the job
+fresh
+ready OIK-15
+mode OIK-15 hang
+mkdir -p "$FACTORY_STATE/jobs"
+jq -n --argjson pid $$ '{job: "old-OIK-15", issue: "OIK-15", kind: "work", pid: $pid, session: "a-session-long-gone", started: "2026-01-01T00:00:00Z"}' >"$FACTORY_STATE/jobs/old-OIK-15.json"
+tick
+[[ "$(started OIK-15)" == 1 ]] || fail "a job whose PID now runs something else shouldn't count as running"
+
+# --- a job's claim is released when it leaves it behind, and never another session's
+fresh
+git init -q --bare "$tmp/origin.git"
+rm -rf "$tmp/wtgit"
+git init -q "$tmp/wtgit"
+git -C "$tmp/wtgit" commit -q --allow-empty -m start
+git -C "$tmp/wtgit" remote add origin "$tmp/origin.git"
+git -C "$tmp/wtgit" push -q origin HEAD:refs/heads/main
+git -C "$tmp/wtgit" push -q origin "$(git -C "$tmp/wtgit" commit-tree "HEAD^{tree}" -p HEAD -m "chore: claim OIK-16" -m "other 1 2000-01-01T00:00:00Z 2"):refs/heads/claim/OIK-16"
+ready OIK-14 OIK-16
+mode OIK-14 claim
+mode OIK-16 nothing
+FACTORY_WORKTREE="$tmp/wtgit" tick
+gone OIK-14
+gone OIK-16
+FACTORY_WORKTREE="$tmp/wtgit" tick
+logged "plan|release OIK-14" || fail "a claim the job took and left should be released"
+logged "plan|release OIK-16" && fail "another session's claim should never be released"
+
+# stop --now releases the claim the job holds.
+fresh
+ready OIK-23
+mode OIK-23 claim-hang
+FACTORY_WORKTREE="$tmp/wtgit" tick
+for i in $(seq 100); do [[ -s "$MODES/child-OIK-23" ]] && break; sleep 0.05; done
+FACTORY_WORKTREE="$tmp/wtgit" factory stop --now >/dev/null
+logged "plan|release OIK-23" || fail "stop --now should release the claim the job holds"
+
+# --- stop with jobs a hand-run tick started, and no launchd job, doesn't wait for a tick
+fresh
+ready OIK-24
+mode OIK-24 hang
+tick
+out=$(factory stop)
+grep -q "isn't running, but 1 jobs" <<<"$out" || fail "stop with no launchd job should say the jobs finish on their own, got: $out"
+[[ ! -e "$FACTORY_STATE/stopping" ]] || fail "stop with no launchd job shouldn't wait for a tick that never comes"
+
+# --- one tick at a time
+fresh
+ready OIK-13
+mkdir -p "$FACTORY_STATE"
+echo $$ >"$FACTORY_STATE/tick.lock"
+grep -q "Another tick is running" <<<"$(factory tick)" || fail "a tick should wait for one that's running"
+[[ "$(started OIK-13)" == 0 ]] || fail "a locked tick shouldn't start a job"
+rm -f "$FACTORY_STATE/tick.lock"
+
+if factory nope >/dev/null; then fail "an unknown command should fail"; fi
+
+(( failed == 0 )) && echo "ok: factory"
+exit "$failed"
