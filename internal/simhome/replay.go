@@ -24,8 +24,9 @@ const (
 	// writeTolerance is how far apart two of the same write can be and still be the same one. A real
 	// write lags what caused it by a moment, and a simulated one doesn't.
 	writeTolerance = 5 * time.Second
-	// seenEvery is how often replayed devices count as seen. The log has their changes and not each
-	// report, and a budget refuses a reading that has gone stale.
+	// seenEvery is how often replayed devices count as seen, or more often for a signal with a shorter
+	// MaxAge. The log has their changes and not each report, and a budget refuses a reading that has
+	// gone stale.
 	seenEvery = 10 * time.Minute
 	// downFor is the shortest time your automations were down worth saying so.
 	downFor = time.Minute
@@ -192,7 +193,7 @@ func Replay(o Options, head ReplayHeader, events []api.Event) (Report, error) {
 	return r, nil
 }
 
-// feed puts what came from outside into the home, each at its time, and counts the changes after from.
+// feed returns how many changes went in after from.
 func (s *Sim) feed(outside []api.Event, from time.Time) (int, error) {
 	known := map[string]bool{}
 	for _, d := range s.devices {
@@ -240,11 +241,12 @@ func (s *Sim) feed(outside []api.Event, from time.Time) (int, error) {
 // quiet in the real home looks alive here, which the log can't tell apart from one with nothing new
 // to say.
 func (s *Sim) replayTo(to time.Time) error {
+	every := sweepEvery(s.home.Signals)
 	for s.clock.Now().Before(to) {
-		if err := s.Advance(min(to.Sub(s.clock.Now()), seenEvery)); err != nil {
+		if err := s.Advance(min(to.Sub(s.clock.Now()), every)); err != nil {
 			return err
 		}
-		if now := s.clock.Now(); now.Sub(s.swept) >= seenEvery {
+		if now := s.clock.Now(); now.Sub(s.swept) >= every {
 			s.swept = now
 			live := s.store.Liveness()
 			for _, d := range s.devices {
@@ -257,6 +259,18 @@ func (s *Sim) replayTo(to time.Time) error {
 	return nil
 }
 
+// sweepEvery keeps two sweeps closer together than any signal's MaxAge, so none leaves out a device
+// that's online.
+func sweepEvery(signals []engine.Signal) time.Duration {
+	every := seenEvery
+	for _, sig := range signals {
+		if sig.MaxAge > 0 {
+			every = min(every, sig.MaxAge/2)
+		}
+	}
+	return max(every, time.Second)
+}
+
 // went has a device go offline or come back, as the log says it did. One coming back counts as
 // reporting from then, as replayTo counts every device that's online, so a signal's MaxAge doesn't
 // leave it out for the time it was away.
@@ -267,8 +281,7 @@ func (s *Sim) went(device string, online bool, at time.Time) error {
 	return s.Availability(device, online)
 }
 
-// maxAged names the signals with a MaxAge, which leave out a device that has gone quiet, or is empty
-// when there are none.
+// maxAged is a note's start, naming the signals with a MaxAge.
 func maxAged(signals []engine.Signal) string {
 	var names []string
 	for _, sig := range signals {
@@ -426,9 +439,9 @@ func valuesAtStart(devices []Device, outside []api.Event, start time.Time) []api
 
 // withoutEchoes is what came from outside your automations: a person, a sensor, a device going
 // offline or coming back. Feeding in the rest would have the deployed version's writes happen
-// whatever your code does. A switch
-// answers once with the value written, so anything else is someone changing it. A level may pass
-// through several values on the way, so any change soon after the write is its answer.
+// whatever your code does. A switch answers once with the value written, so anything else is someone
+// changing it. A level may pass through several values on the way, so any change soon after the
+// write is its answer.
 func withoutEchoes(events []api.Event) []api.Event {
 	type target struct{ device, capability string }
 	wrote := map[target]api.Event{}

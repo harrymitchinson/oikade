@@ -683,6 +683,24 @@ func TestASensorOfflineBeforeTheStartIsLeftOutFromIt(t *testing.T) {
 	}
 }
 
+// A sensor that's online counts as reporting however short a signal's MaxAge, so the signal never
+// leaves it out between two of the replay's sweeps.
+func TestAShortMaxAgeLeavesOutNoSensorThatsOnline(t *testing.T) {
+	log := []api.Event{
+		{Time: monday, Type: api.EventChange, Device: "hall-sensor", Capability: occupied, Value: true},
+		{Time: monday, Type: api.EventChange, Device: "bathroom-sensor", Capability: occupied, Value: false},
+		{Time: monday, Type: api.EventChange, Device: "towel-rail", Capability: setpoint, Value: 19.0},
+	}
+	short := func(s oikade.Signal) oikade.Signal { return s.MaxAge(5 * time.Minute) }
+	r, err := simhome.Replay(awayOptions(t, short), head(monday.Add(3*time.Hour)), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Yours != 0 {
+		t.Fatalf("your code wrote %v, want nothing while the hall sensor sees someone", r.Added)
+	}
+}
+
 // A replay can't see a device go quiet, so a signal's MaxAge only ever leaves out one the log has
 // offline, and the report says so.
 func TestASignalsMaxAgeGetsANote(t *testing.T) {
