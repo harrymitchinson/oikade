@@ -3,9 +3,11 @@
 # two on one feature, that stop drains before it unloads and stop --now ends
 # them, that a feature stops after two failed jobs, that a question pauses it
 # until the user comments, that a usage limit or a spent budget starts
-# nothing, that stream follows the jobs as they work, and that a closed
-# issue's question leaves the inbox. claude, launchctl, osascript and gh are stubs on PATH, and so is
-# hack/plan, so nothing reaches Claude, launchd or GitHub. Run by make test-hack.
+# nothing, that a red main or a red PR is fixed before anything is built,
+# that stream follows the jobs as they work, and that a closed issue's
+# question leaves the inbox. claude, launchctl, osascript and gh are stubs on
+# PATH, and so is hack/plan, so nothing reaches Claude, launchd or GitHub. Run
+# by make test-hack.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -86,10 +88,19 @@ crash) echo boom >&2; exit 1 ;;
 esac
 STUB
 
+# issue files OIK-90, or the ID $MODES/issue-id names, keeping its body.
 cat >"$tmp/plan-stub" <<'STUB'
 #!/usr/bin/env bash
 echo "plan|$*" >>"$STUB_LOG"
-if [[ "$1" == ready ]]; then cat "$MODES/ready" 2>/dev/null || true; fi
+case "$1" in
+ready) cat "$MODES/ready" 2>/dev/null || true ;;
+issue)
+	id=$(cat "$MODES/issue-id" 2>/dev/null || echo OIK-90)
+	mkdir -p "$PLAN_DIR/todo/$id-main-is-red"
+	cp "$3" "$MODES/issue-body"
+	echo "$id"
+	;;
+esac
 STUB
 
 cat >"$tmp/bin/launchctl" <<'STUB'
@@ -108,7 +119,19 @@ for last; do :; done
 echo "notify|$last" >>"$STUB_LOG"
 STUB
 
-printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/gh"
+# gh lists main's runs of a workflow from $MODES/runs-<workflow>, the open PRs
+# from $MODES/pr-*.json and the claims from $MODES/claims.
+cat >"$tmp/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$1 $2" in
+"run list")
+	while [[ $# -gt 0 && "$1" != --workflow ]]; do shift; done
+	cat "$MODES/runs-$2" 2>/dev/null || echo '[]'
+	;;
+"pr list") if [[ " $* " != *" --label "* ]]; then cat "$MODES"/pr-*.json 2>/dev/null | jq -s .; fi ;;
+"api "*) cat "$MODES/claims" 2>/dev/null || echo '[]' ;;
+esac
+STUB
 chmod +x "$tmp/bin/"* "$tmp/plan-stub"
 
 export PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" MODES="$tmp/modes"
@@ -124,6 +147,28 @@ started() { grep -c "^$1|" "$STUB_LOG" || true; }
 ready() { printf '%s\t-\tA feature\n' "$@" >"$MODES/ready"; }
 mode() { echo "$2" >"$MODES/$1"; }
 logged() { grep -qF -- "$1" "$STUB_LOG"; }
+
+# runs WORKFLOW ID:CONCLUSION...: main's runs of WORKFLOW, newest first. A
+# conclusion of running is a run that hasn't finished.
+runs() {
+	local w="$1"
+	shift
+	printf '%s\n' "$@" | jq -Rn '[inputs | split(":") | {databaseId: (.[0] | tonumber),
+		status: (if .[1] == "running" then "in_progress" else "completed" end),
+		conclusion: (if .[1] == "running" then "" else .[1] end),
+		headSha: "abc1234def", url: "https://github.com/o/r/actions/runs/\(.[0])"}]' >"$MODES/runs-$w"
+}
+
+# pr N PLAN BRANCH MERGEABLE HEAD [WORKFLOW/CHECK:CONCLUSION]...: an open PR,
+# as gh pr list gives it, whose body ends with the PLAN line.
+pr() {
+	local n="$1" plan="$2" branch="$3" mergeable="$4" head="$5"
+	shift 5
+	printf '%s\n' "$@" | jq -Rn --argjson n "$n" --arg plan "$plan" --arg b "$branch" --arg m "$mergeable" --arg h "$head" '
+		{number: $n, headRefName: $b, headRefOid: $h, isDraft: false, mergeable: $m, body: "The step.\n\n\($plan)",
+		statusCheckRollup: [inputs | select(. != "") | capture("^(?<w>[^/]*)/(?<c>[^:]*):(?<s>.*)$")
+			| {__typename: "CheckRun", workflowName: .w, name: .c, status: "COMPLETED", conclusion: .s}]}' >"$MODES/pr-$n.json"
+}
 
 # within SECONDS CMD...: wait for CMD to succeed.
 within() {
@@ -522,6 +567,141 @@ factory stop --now >/dev/null
 within 10 stream_ended || fail "stream should end once stop --now stops the factory"
 streamed "OIK-33    Ended: stopped" || fail "stream should say stop --now ended the job, got: $(cat "$tmp/stream")"
 streamed "OIK-33    Error: ended by hack/factory stop --now" || fail "stream should say who ended the job, got: $(cat "$tmp/stream")"
+
+# --- a red main holds builds, and a job on the Bug the factory files fixes it
+fresh
+ready OIK-40
+mode OIK-40 hang
+mode OIK-90 hang
+runs Tests 101:failure 100:success
+runs Fuzz 201:success
+tick
+[[ "$(started OIK-40)" == 0 ]] || fail "a red main should hold builds"
+[[ "$(started OIK-90)" == 1 ]] || fail "a red main should start a job on the Bug filed for it, got $(started OIK-90)"
+logged "plan|issue Main is red on Tests " || fail "a red main should get a Bug, got: $(grep '^plan|issue' "$STUB_LOG")"
+logged " --state Todo --label Bug" || fail "main's Bug should be in Todo, labelled Bug"
+grep -qF -- "- Tests failed on abc1234: https://github.com/o/r/actions/runs/101" "$MODES/issue-body" ||
+	fail "main's Bug should name the red run, got: $(cat "$MODES/issue-body")"
+logged "/work OIK-90 --factory fix main" || fail "the job on main's Bug should be a fix of main"
+grep -qF "Started a job on OIK-90 to fix main, which is red on Tests" "$tmp/out" || fail "the tick should say why it started a fix, got: $(cat "$tmp/out")"
+grep -q "OIK-90 fixing main  started" <<<"$(factory status)" || fail "status should say a job is fixing main"
+grep -q "Main is red on Tests, so the factory builds nothing" <<<"$(factory status)" || fail "status should say main is red"
+tick
+[[ "$(grep -c '^plan|issue' "$STUB_LOG")" == 1 ]] || fail "a red main should get one Bug, got $(grep -c '^plan|issue' "$STUB_LOG")"
+[[ "$(started OIK-90)" == 1 ]] || fail "one job at a time should fix main, got $(started OIK-90)"
+# A workflow that turns red meanwhile is noted on the Bug.
+runs Lint 301:failure
+tick
+logged "plan|note OIK-90 Main is red on more: Lint failed on abc1234: https://github.com/o/r/actions/runs/301." ||
+	fail "a run that turns red while the Bug is open should be noted on it, got: $(grep '^plan|note' "$STUB_LOG")"
+[[ "$(grep -c '^plan|issue' "$STUB_LOG")" == 1 ]] || fail "a run that turns red while the Bug is open shouldn't file another"
+# Once the fix merges, the factory waits for main's next runs.
+runs Tests 102:running 101:failure
+runs Lint 302:running 301:failure
+release OIK-90
+tick
+[[ "$(started OIK-90)$(started OIK-40)" == 10 ]] || fail "main's next runs should be waited for, got $(started OIK-90) fixes and $(started OIK-40) builds"
+grep -q "Main was red on Tests and Lint, and its next run hasn't finished" <<<"$(factory status)" ||
+	fail "status should say main's next runs haven't finished, got: $(factory status)"
+runs Tests 102:success 101:failure
+runs Lint 302:success 301:failure
+tick
+[[ "$(started OIK-40)" == 1 ]] || fail "a green main should build again"
+[[ ! -e "$FACTORY_STATE/main-red" && ! -e "$FACTORY_STATE/main-fix" ]] || fail "a green main should forget the red one"
+grep -q "OIK-90 fixing main  merged" <<<"$(factory report)" || fail "report should say a job fixed main"
+
+# A job that leaves main red isn't started again on the same runs: main waits on the user.
+fresh
+tick
+ready OIK-40
+mode OIK-90 nothing
+runs Tests 101:failure
+tick
+gone OIK-90
+tick
+[[ "$(started OIK-90)$(started OIK-40)" == 10 ]] || fail "main red on runs a job has ended on should wait, got $(started OIK-90) fixes and $(started OIK-40) builds"
+logged "notify|1 new for you: main is red" || fail "main red with no job fixing it should notify the user"
+out=$(factory inbox)
+grep -qF "Tests  failed on abc1234: https://github.com/o/r/actions/runs/101" <<<"$out" || fail "inbox should list main's red runs, got: $out"
+runs Tests 102:failure 101:failure
+tick
+[[ "$(started OIK-90)" == 2 ]] || fail "a new red run should start another fix, got $(started OIK-90)"
+[[ "$(grep -c '^plan|issue' "$STUB_LOG")" == 1 ]] || fail "a new red run should go on the open Bug"
+
+# stream says why no job runs while main is red.
+fresh
+factory start >/dev/null
+date -u +%Y-%m-%dT%H:%M:%SZ >"$FACTORY_STATE/last-tick"
+printf 'Tests\tred\t101\thttps://github.com/o/r/actions/runs/101\tabc1234\n' >"$FACTORY_STATE/main-red"
+FACTORY_POLL=0.1 factory stream OIK-40 >"$tmp/stream" &
+spid=$!
+within 5 streamed "factory   Main is red on Tests, so the factory builds nothing" || fail "stream should say main is red, got: $(cat "$tmp/stream")"
+factory stop >/dev/null
+within 5 stream_ended || fail "stream should end once the factory stops"
+
+# --- a red or conflicting PR nobody is on gets a fix, before any build
+fresh
+ready OIK-41 OIK-45
+for i in 41 42 43 44 45 46 47; do mode "OIK-$i" hang; done
+pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE h50 "Tests/Run on Ubuntu:FAILURE" "Lint/Lint:SUCCESS"
+pr 51 "Plan: OIK-42" work/OIK-42 CONFLICTING h51
+pr 52 "Plan: part of OIK-43, step 2" work/OIK43-step2 MERGEABLE h52 "Review gate/Approved by the owner:FAILURE" "Tests/Run on Ubuntu:SUCCESS"
+pr 53 "Plan: part of OIK-44, step 1" work/OIK44-step1 MERGEABLE h53 "Tests/Run on Ubuntu:FAILURE"
+pr 54 "Plan: part of OIK-41, step 2" work/OIK41-step2 MERGEABLE h54 "Tests/Run on Ubuntu:FAILURE"
+pr 55 "Plan: OIK-46" work/OIK-46 MERGEABLE h55 "Tests/Run on Ubuntu:FAILURE"
+jq '.isDraft = true' "$MODES/pr-55.json" >"$MODES/draft" && mv "$MODES/draft" "$MODES/pr-55.json"
+pr 56 "Plan: OIK-47" fix-by-hand MERGEABLE h56 "Tests/Run on Ubuntu:FAILURE"
+echo '[{"ref": "refs/heads/claim/OIK-44"}]' >"$MODES/claims"
+tick
+logged "/work OIK-41 --factory fix #50" || fail "a red PR should get a fix"
+logged "/work OIK-42 --factory fix #51" || fail "a PR that conflicts with its base should get a fix"
+grep -qF "Started a job on OIK-41 to fix #50, which fails Tests / Run on Ubuntu" "$tmp/out" || fail "the tick should say what's red, got: $(cat "$tmp/out")"
+grep -qF "Started a job on OIK-42 to fix #51, which conflicts with its base" "$tmp/out" || fail "the tick should say what conflicts, got: $(cat "$tmp/out")"
+[[ "$(started OIK-41)" == 1 ]] || fail "two red PRs on one feature should get one job, got $(started OIK-41)"
+[[ "$(started OIK-43)" == 0 ]] || fail "a PR waiting for the user's review isn't red"
+[[ "$(started OIK-44)" == 0 ]] || fail "a PR whose feature someone has claimed should be left to them"
+[[ "$(started OIK-46)" == 0 ]] || fail "a draft PR should be left alone"
+[[ "$(started OIK-47)" == 0 ]] || fail "a PR that isn't a step's should be left alone"
+[[ "$(started OIK-45)" == 1 ]] || fail "the slot the fixes leave should go to a build"
+# A fix that ended leaves that head alone, and a new head gets another.
+release OIK-42
+tick
+[[ "$(started OIK-42)" == 1 ]] || fail "a PR head a fix has ended on shouldn't get another, got $(started OIK-42)"
+grep -q "OIK-42 fixing #51  merged" <<<"$(factory report)" || fail "report should say which PR a job fixed"
+pr 51 "Plan: OIK-42" work/OIK-42 CONFLICTING h51b
+tick
+[[ "$(started OIK-42)" == 2 ]] || fail "a new head that's still red should get another fix, got $(started OIK-42)"
+
+# A failed fix is tried again, and the feature stops after two.
+fresh
+pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE h50 "Tests/Run on Ubuntu:FAILURE"
+mode OIK-41 fail
+tick
+gone OIK-41
+tick
+gone OIK-41
+tick
+[[ "$(started OIK-41)" == 2 ]] || fail "a failed fix should be tried once more, got $(started OIK-41)"
+[[ -e "$FACTORY_STATE/stopped/OIK-41" ]] || fail "a feature whose fixes fail twice should stop"
+
+# A red main holds PR fixes too, since their checks run on main's code.
+fresh
+pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE h50 "Tests/Run on Ubuntu:FAILURE"
+mode OIK-41 hang
+mode OIK-90 hang
+runs Lint 301:failure
+tick
+[[ "$(started OIK-41)" == 0 ]] || fail "a red main should hold PR fixes"
+[[ "$(started OIK-90)" == 1 ]] || fail "a red main should be fixed first"
+
+# Claims that can't be read start no fix.
+fresh
+pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE h50 "Tests/Run on Ubuntu:FAILURE"
+mode OIK-41 hang
+echo 'not json' >"$MODES/claims"
+tick
+[[ "$(started OIK-41)" == 0 ]] || fail "claims that can't be read should start no fix"
+grep -q "Could not read the claims" "$tmp/out" || fail "the tick should say it couldn't read the claims"
 
 # --- one tick at a time
 fresh
