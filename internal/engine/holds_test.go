@@ -75,6 +75,8 @@ type rigOptions struct {
 	averageStates AverageStates
 	// arbitration, when set, takes the engine's claims, as the host does for your process.
 	arbitration Arbitration
+	// stopped leaves Run for the test to start with r.start, so reports wait in its queue.
+	stopped bool
 }
 
 func startRigWith(t *testing.T, o rigOptions, rules ...*Compiled) *rig {
@@ -110,14 +112,22 @@ func startRigWith(t *testing.T, o rigOptions, rules ...*Compiled) *rig {
 	for _, c := range rules {
 		r.e.Load(c)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
+	r.stop = func() {}
+	t.Cleanup(func() { r.stop() })
+	if !o.stopped {
+		r.start()
+		r.settle()
+	}
+	return r
+}
+
+// start runs the engine.
+func (r *rig) start() {
+	ctx, cancel := context.WithCancel(r.t.Context())
 	done := make(chan struct{})
 	go func() { r.e.Run(withEngine(ctx, r.e)); close(done) }()
 	var once sync.Once
 	r.stop = func() { once.Do(func() { cancel(); <-done }) }
-	t.Cleanup(r.stop)
-	r.settle()
-	return r
 }
 
 // settle waits until the engine is idle: every hold evaluated, no write in progress and the

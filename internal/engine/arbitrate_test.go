@@ -312,8 +312,8 @@ func railRig(t *testing.T, rules ...*Compiled) *rig {
 		values:  map[string]map[string]any{"towel-rail": {capability.On: false}},
 		control: map[string][]control.Entry{"towel-rail": {railEntry}},
 	})
-	// Loaded once the rail's first report is in. Before, Run may start a hold's write first, and
-	// then holds that report back as the rail catching up with it (OIK-391).
+	// Loaded once the rail's first report is in, so every run takes it before a hold's write
+	// starts. TestAReportQueuedBeforeAWriteIsntAnOverride takes it after.
 	for _, c := range rules {
 		r.e.Load(c)
 	}
@@ -567,6 +567,97 @@ func TestAnOldValueWhileAWriteIsUnderWayIsntAnOverride(t *testing.T) {
 	r.wrote(2, "the write again")
 	if w := winner(r.status("towel-rail", capability.On)); w != "Rule/rail Normal" {
 		t.Errorf("winner %q, want the rule's claim to stand", w)
+	}
+}
+
+// A report queued before a write starts is the device before it, though it's handled once the
+// write is done: the device going before it reports the write loses the write, which is made again
+// when it's back, rather than leaving the report as an Override (OIK-406).
+func TestAReportQueuedBeforeAWriteIsntAnOverride(t *testing.T) {
+	r := startRigWith(t, rigOptions{
+		now:     local("2026-10-21 12:00 BST"),
+		values:  map[string]map[string]any{"towel-rail": {capability.On: false}},
+		control: map[string][]control.Entry{"towel-rail": {railEntry}},
+		stopped: true,
+	})
+	dev := ident.ID{Name: "towel-rail"}
+	claim := control.Claim{Source: ruleSource("rail"), Level: control.Normal, Value: 1, Expires: r.clock.Now().Add(time.Hour)}
+	if _, err := r.e.Claim(t.Context(), dev, capability.On, claim); err != nil {
+		t.Fatal(err)
+	}
+	r.eventually("the write to be done", func() bool {
+		r.e.mu.Lock()
+		defer r.e.mu.Unlock()
+		return r.e.arbs[dev][capability.On].unconfirmed
+	})
+	// Run takes the rail's first report only now.
+	r.start()
+	r.settle()
+	r.store.Availability(dev, false)
+	r.at("2026-10-21 12:01 BST")
+	r.expect(call{"towel-rail", capability.On, true})
+	r.store.Availability(dev, true)
+	r.wrote(2, "the write again")
+	if w := winner(r.status("towel-rail", capability.On)); w != "Rule/rail Normal" {
+		t.Errorf("winner %q, want the rule's claim to stand", w)
+	}
+}
+
+// radiatorTurnedUp has the study radiator turned up from 18 to 21 just before a rule's write of 20
+// starts, and Run take that report while the write is held until open.
+func radiatorTurnedUp(t *testing.T) (r *rig, open func()) {
+	t.Helper()
+	r = startRigWith(t, rigOptions{
+		now:     local("2026-10-21 20:00 BST"),
+		values:  map[string]map[string]any{"study-radiator": {capability.Setpoint: 18.0}},
+		control: map[string][]control.Entry{"study-radiator": {entry(capability.Setpoint, "18", control.NameOverride, "1h")}},
+		stopped: true,
+	})
+	dev := ident.ID{Name: "study-radiator"}
+	claim := func(v float64) {
+		t.Helper()
+		c := control.Claim{Source: ruleSource("study"), Level: control.Normal, Value: v, Expires: r.clock.Now().Add(time.Hour)}
+		if _, err := r.e.Claim(t.Context(), dev, capability.Setpoint, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The arbiter knows 18 before the radiator is turned up.
+	claim(18)
+	r.store.Changed(driver.Update{Device: dev, Capability: capability.Setpoint, Value: 21.0})
+	g := &gate{fakeSetter: r.setter, open: make(chan struct{})}
+	r.e.Setter = g
+	open = sync.OnceFunc(func() { close(g.open) })
+	t.Cleanup(open)
+	claim(20)
+	r.start()
+	r.eventually("the reports taken", func() bool { return r.e.busy.Load() == 1 })
+	return r, open
+}
+
+// A report queued before a write starts, and handled while the write is under way, is news only
+// if the write fails. So a radiator that goes before it reports the write is written again when
+// it's back.
+func TestAReportQueuedBeforeAWriteUnderWayIsntAnOverride(t *testing.T) {
+	r, open := radiatorTurnedUp(t)
+	open()
+	r.settle()
+	r.store.Availability(ident.ID{Name: "study-radiator"}, false)
+	r.at("2026-10-21 20:01 BST")
+	r.expect(call{"study-radiator", capability.Setpoint, 20.0})
+	r.store.Availability(ident.ID{Name: "study-radiator"}, true)
+	r.wrote(2, "the write again")
+	if w := winner(r.status("study-radiator", capability.Setpoint)); w != "Rule/study Normal" {
+		t.Errorf("winner %q, want the rule's claim to stand", w)
+	}
+}
+
+func TestAReportQueuedBeforeAWriteThatFailsIsAnOverride(t *testing.T) {
+	r, open := radiatorTurnedUp(t)
+	r.failing("study-radiator")
+	open()
+	r.settle()
+	if w := winner(r.status("study-radiator", capability.Setpoint)); w != "Device Override" {
+		t.Errorf("winner %q, want the turn to 21", w)
 	}
 }
 
