@@ -84,7 +84,7 @@ func statements(src string) string {
 var qualified = regexp.MustCompile(`\b([A-Za-z]\w*)\.([A-Z]\w*)\b`)
 
 // The prose in oikadetest's doc comments names only what oikade and oikadetest have, so it can't
-// outlive what it names.
+// outlive what it names. A home's own devices, such as PorchLight.On, belong in a code line.
 func TestTheDocCommentsNameWhatExists(t *testing.T) {
 	fset := token.NewFileSet()
 	root, own := declared(t, fset, ".."), declared(t, fset, ".")
@@ -100,10 +100,10 @@ func TestTheDocCommentsNameWhatExists(t *testing.T) {
 					switch {
 					case x == "oikade":
 						ok = root.names[y]
-					case own.types[x]:
-						ok = own.has(x, y)
-					case root.types[x]:
-						ok = root.has(x, y)
+					case x == "oikadetest":
+						ok = own.names[y]
+					case own.types[x] || root.types[x]:
+						ok = own.has(x, y) || root.has(x, y)
 					case unicode.IsLower(rune(x[0])):
 						continue
 					}
@@ -116,8 +116,6 @@ func TestTheDocCommentsNameWhatExists(t *testing.T) {
 	}
 }
 
-// api is what a package declares: its top-level names, its types, and each type's fields, methods
-// and embedded types.
 type api struct {
 	names, types map[string]bool
 	members      map[string]map[string]bool
@@ -191,7 +189,6 @@ func declared(t *testing.T, fset *token.FileSet, dir string) api {
 	return a
 }
 
-// typeName is a type's name, without a pointer, a package or type arguments.
 func typeName(e ast.Expr) string {
 	switch e := e.(type) {
 	case *ast.StarExpr:
@@ -208,7 +205,6 @@ func typeName(e ast.Expr) string {
 	return ""
 }
 
-// parsed are the package's files in dir, without its tests.
 func parsed(t *testing.T, fset *token.FileSet, dir string) []*ast.File {
 	t.Helper()
 	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))

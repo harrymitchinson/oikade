@@ -37,8 +37,8 @@ type Device struct {
 	Hardware, Room string
 	// Capabilities are its capabilities' names, such as string(oikade.On).
 	Capabilities []string
-	// DeviceType is what a device that's on or off is, as its oikade.Device line says, such as
-	// oikade.OnOffLight{}. Nil is what its capabilities say: a dimmable light with
+	// DeviceType is what a device that's on or off is, such as oikade.OnOffLight{}, to match its
+	// oikade.Device line. Nil is what its capabilities say: a dimmable light with
 	// oikade.Brightness, and a plug without.
 	DeviceType oikade.DeviceType
 	// Values are its first values, by capability. A capability without one hasn't reported yet.
