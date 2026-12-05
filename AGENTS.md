@@ -43,7 +43,7 @@ test/fixtures/                 simswitch, the simulated-relay plugin the conform
 config/grafana/                The "Oikade home" dashboard
 site/                          oikade.dev, whose go-import tag tells Go where the module's code is
 docs/                          The user guides, and architecture, the plugin contract, host protocol, host API, planning
-hack/                          plan, agent-token, owner-approval and fuzz, with their tests in hack/test
+hack/                          plan, factory, agent-token, owner-approval and fuzz, with their tests in hack/test
 .claude/skills/                design, plan, work, handoff
 .github/workflows/             CI and releases
 Makefile                       Build and test commands
@@ -166,6 +166,7 @@ How planning works is in `docs/planning.md`. In short:
 - **The issue is the design's only record:** nothing is committed for it. The repo's docs say how things work instead (the README, which stays lean, the guides in `docs/`, each plugin's README in `plugins/<name>`, `docs/architecture.md`, `docs/plugin-contract.md`), and a step that changes how something works updates them in the same PR.
 - **Parallel agents claim before building.** `hack/plan claim OIK-N` takes the branch `claim/OIK-N`, and fails if another agent holds it. Build each step on its own branch (`work/OIKN-stepk`, or `work/OIK-S` for a sub-issue), in the worktree it creates, and open its PR with `hack/plan pr`. `hack/plan release OIK-N` frees the claim when you stop.
 - **Merge each step yourself with `hack/plan merge`** once its checks pass: the user reviews designs, not diffs. Never merge any other way. `hack/plan digest` lists what agents merged.
+- **The factory builds while the user is away.** `hack/factory`, which the user starts and stops, runs each ready feature's next step as a fresh `claude -p` session (`/work OIK-N --factory`), and collects what each decided for `hack/factory report`.
 - **Nothing waits for the user by default,** CI and `hack/plan` changes included. Only a PR or feature the user labelled `needs-review` waits for their Approve (a required check), and the next step stacks on it. Once they approve one, merge it with `hack/plan merge` like the rest.
 - **Agents can't change `.claude/settings.json` themselves:** propose the change, and the user applies it.
 - **Agents don't run the journeys within a step:** `make test` is the bar, and main's journeys are fixed forward.

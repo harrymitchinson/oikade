@@ -1,0 +1,505 @@
+#!/usr/bin/env bash
+# factory: keep agents working on the plan while the user is away. launchd runs
+# tick every few minutes, and each tick starts jobs: a fresh claude -p session
+# per feature, which builds one step and exits, so no session builds up
+# context. How it works is in docs/planning.md's Factory section.
+#
+# Usage: hack/factory <command>   (hack/factory help lists the commands)
+# shellcheck disable=SC2016,SC2329 # $s and the like are jq's, and cmd_$cmd is called from the block at the end
+set -euo pipefail
+
+JOBS="${FACTORY_JOBS:-3}"
+JOB_BUDGET="${FACTORY_JOB_BUDGET:-30}"
+DAY_BUDGET="${FACTORY_DAY_BUDGET:-300}"
+INTERVAL="${FACTORY_INTERVAL:-300}"
+FAILURES="${FACTORY_FAILURES:-2}"
+LIMIT_PAUSE="${FACTORY_LIMIT_PAUSE:-1800}"
+LABEL="${FACTORY_LABEL:-dev.oikade.factory}"
+TEAM="${PLAN_TEAM:-OIK}"
+AGENT="Oikade Agent"
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${FACTORY_ROOT:-$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir | sed 's#/\.git$##')}"
+STATE="${FACTORY_STATE:-$ROOT/.claude/factory}"
+WT="${FACTORY_WORKTREE:-$ROOT/.claude/worktrees/factory}"
+PLAN="${FACTORY_PLAN:-$HERE/plan}"
+PLIST="${FACTORY_PLIST:-$HOME/Library/LaunchAgents/$LABEL.plist}"
+export PLAN_DIR="${PLAN_DIR:-$ROOT/plan}"
+
+# What a job reports when it ends: the work skill's Factory mode says what each
+# field holds.
+SCHEMA='{"type":"object","properties":{
+"outcome":{"type":"string","enum":["merged","pr-open","asked","nothing","failed"]},
+"prs":{"type":"array","items":{"type":"string"}},
+"summary":{"type":"string"},
+"decisions":{"type":"array","items":{"type":"string"}},
+"questions":{"type":"array","items":{"type":"string"}},
+"unverified":{"type":"array","items":{"type":"string"}}},
+"required":["outcome","summary","decisions","questions"]}'
+
+die() { echo "Error: $*" >&2; exit 1; }
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# A time as digits, so a question's time compares with a comment's, whose file
+# name starts with it.
+stamp() { date -u +%Y%m%d%H%M%S; }
+plan() { CLAUDECODE=1 "$PLAN" "$@"; }
+dirs() { mkdir -p "$STATE/jobs" "$STATE/logs" "$STATE/waiting" "$STATE/stopped" "$STATE/failures"; }
+domain() { echo "gui/$(id -u)"; }
+loaded() { launchctl print "$(domain)/$LABEL" >/dev/null 2>&1; }
+
+uuid() {
+	if command -v uuidgen >/dev/null; then uuidgen | tr '[:upper:]' '[:lower:]'; else cat /proc/sys/kernel/random/uuid; fi
+}
+
+# jq helpers for times stored as UTC ISO 8601.
+JQ_TIME='def ago: (now - fromdateiso8601) as $s
+	| if $s < 90 then "\($s | floor) s ago" elif $s < 5400 then "\($s / 60 | floor) min ago"
+	elif $s < 172800 then "\($s / 3600 | floor) h ago" else "\($s / 86400 | floor) days ago" end;
+def local: fromdateiso8601 | localtime | strftime("%a %H:%M");
+def day: fromdateiso8601 | localtime | strftime("%Y-%m-%d");
+def usd: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)";'
+
+notify() {
+	echo "$*"
+	[[ "${FACTORY_NOTIFY:-1}" == 1 ]] && command -v osascript >/dev/null || return 0
+	osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Oikade factory"' -e 'end run' "$*" >/dev/null 2>&1 || true
+}
+
+# alive PID: the job's claude is still running.
+alive() { [[ -n "$1" ]] && kill -0 "$1" 2>/dev/null && ps -p "$1" -o command= 2>/dev/null | grep -q claude; }
+
+# live: the job files of the jobs still running.
+live() {
+	local f
+	for f in "$STATE"/jobs/*.json; do
+		[[ -e "$f" ]] || continue
+		if alive "$(jq -r .pid "$f")"; then echo "$f"; fi
+	done
+}
+
+count() { if [[ -z "$1" ]]; then echo 0; else wc -l <<<"$1" | tr -d ' '; fi; }
+issues_of() { local f; for f in "$@"; do jq -r .issue "$f"; done | paste -sd, - | sed 's/,/, /g'; }
+
+# result OUT: what a job's claude -p --output-format json said, as a run's fields.
+result() {
+	if jq -e 'type == "object"' "$1" >/dev/null 2>&1; then
+		jq -c '(.structured_output // {}) as $s | {
+			outcome: (if .is_error then "failed" else ($s.outcome // "failed") end),
+			prs: ($s.prs // []), summary: ($s.summary // ""), decisions: ($s.decisions // []),
+			questions: ($s.questions // []), unverified: ($s.unverified // []),
+			cost: (.total_cost_usd // 0),
+			error: (if .is_error then ((.errors // []) + [.result // empty] | map(select(. != "")) | join("; "))
+				elif $s.outcome == null then "the job gave no summary" else null end)}' "$1"
+	else
+		jq -cn --arg e "the job ended without a result: $(tail -c 300 "${1%.out}.err" 2>/dev/null | tr '\n' ' ')" \
+			'{outcome: "failed", prs: [], summary: "", decisions: [], questions: [], unverified: [], cost: 0, error: $e}'
+	fi
+}
+
+# finish JOB_FILE [WHY]: record a job that has ended, and act on how it went.
+# WHY says the user ended it, which is no failure of the feature's.
+finish() {
+	local job run
+	job=$(jq -r .job "$1")
+	run=$(jq -c --arg ended "$(now)" --arg why "${2:-}" --argjson r "$(result "$STATE/logs/$job.out")" \
+		'. + {ended: $ended} + $r + (if $why != "" then {outcome: "stopped", error: $why} else {} end)' "$1")
+	echo "$run" >>"$STATE/runs.jsonl"
+	rm -f "$1"
+	if [[ -z "${2:-}" ]]; then judge "$run"; fi
+}
+
+judge() {
+	local issue outcome n
+	issue=$(jq -r .issue <<<"$1")
+	outcome=$(jq -r .outcome <<<"$1")
+	case "$outcome" in
+	merged | pr-open | nothing) rm -f "$STATE/failures/$issue" ;;
+	asked)
+		rm -f "$STATE/failures/$issue"
+		{ stamp; jq -r '.questions | join(" ")' <<<"$1"; } >"$STATE/waiting/$issue"
+		notify "$issue asks: $(jq -r '.questions[0] // .summary' <<<"$1")"
+		;;
+	*)
+		plan release "$issue" >/dev/null 2>&1 || true
+		if jq -e '.error // "" | test("usage limit|rate limit|hit your limit|limit reached|out of extra usage"; "i")' <<<"$1" >/dev/null; then
+			echo $(($(date +%s) + LIMIT_PAUSE)) >"$STATE/paused-until"
+			notify "Paused the factory for $((LIMIT_PAUSE / 60)) min: $issue's job hit a usage limit"
+			return 0
+		fi
+		n=$(($(cat "$STATE/failures/$issue" 2>/dev/null || echo 0) + 1))
+		echo "$n" >"$STATE/failures/$issue"
+		if ((n >= FAILURES)); then
+			jq -r '.error // "no error given"' <<<"$1" >"$STATE/stopped/$issue"
+			notify "Stopped $issue after $n failed jobs: $(cat "$STATE/stopped/$issue")"
+		fi
+		;;
+	esac
+}
+
+reap() {
+	local f
+	for f in "$STATE"/jobs/*.json; do
+		[[ -e "$f" ]] || continue
+		alive "$(jq -r .pid "$f")" || finish "$f"
+	done
+}
+
+# answered ISSUE SINCE: someone other than an agent has commented on the issue
+# since SINCE, a stamp.
+answered() {
+	local f t
+	for f in "$PLAN_DIR"/*/"$1"-*/comments/*.md "$PLAN_DIR"/*/"$1"/comments/*.md; do
+		[[ -e "$f" ]] || continue
+		t=$(basename "$f" | cut -c1-20 | tr -cd 0-9)
+		if [[ -z "$t" ]] || ((t <= $2)); then continue; fi
+		grep -q "^author: \"$AGENT\"" "$f" || return 0
+	done
+	return 1
+}
+
+# busy ISSUE: the factory mustn't start a job on the feature now.
+busy() {
+	local f
+	for f in $(live); do
+		[[ "$(jq -r .issue "$f")" != "$1" ]] || return 0
+	done
+	[[ ! -e "$STATE/stopped/$1" ]] || return 0
+	if [[ -e "$STATE/waiting/$1" ]]; then
+		answered "$1" "$(head -1 "$STATE/waiting/$1")" || return 0
+		rm -f "$STATE/waiting/$1"
+	fi
+	return 1
+}
+
+spent_today() {
+	[[ -s "$STATE/runs.jsonl" ]] || { echo 0; return; }
+	jq -rs --arg d "$(date +%Y-%m-%d)" "$JQ_TIME"' map(select((.ended | day) == $d) | .cost) | add // 0' "$STATE/runs.jsonl"
+}
+over_budget() { jq -en --argjson s "$(spent_today)" --argjson b "$DAY_BUDGET" '$s >= $b' >/dev/null; }
+paused() { [[ -e "$STATE/paused-until" ]] && (($(cat "$STATE/paused-until") > $(date +%s))); }
+
+start_job() {
+	local issue="$1" job session pid dir="$WT"
+	job="$(date -u +%Y%m%dT%H%M%SZ)-$issue"
+	session=$(uuid)
+	[[ -d "$dir" ]] || dir="$ROOT"
+	(cd "$dir" && exec nohup claude -p --permission-mode auto --max-budget-usd "$JOB_BUDGET" \
+		--output-format json --json-schema "$SCHEMA" --session-id "$session" --name "factory $issue" \
+		"/work $issue --factory" >"$STATE/logs/$job.out" 2>"$STATE/logs/$job.err" </dev/null) &
+	pid=$!
+	jq -n --arg job "$job" --arg issue "$issue" --argjson pid "$pid" --arg session "$session" --arg started "$(now)" \
+		'{job: $job, issue: $issue, kind: "work", pid: $pid, session: $session, started: $started}' >"$STATE/jobs/$job.json"
+	echo "Started a job on $issue (session $session)"
+}
+
+# lock: one tick at a time, since the user can run one by hand while launchd runs another.
+lock() {
+	local f="$STATE/tick.lock"
+	if ! (set -o noclobber; echo $$ >"$f") 2>/dev/null; then
+		! kill -0 "$(cat "$f" 2>/dev/null || echo 0)" 2>/dev/null || return 1
+		rm -f "$f"
+		(set -o noclobber; echo $$ >"$f") 2>/dev/null || return 1
+	fi
+	trap 'rm -f "$STATE/tick.lock"' EXIT
+}
+
+refresh_worktree() {
+	git -C "$WT" rev-parse --git-dir >/dev/null 2>&1 || return 0
+	if [[ -n "$(git -C "$WT" status --porcelain)" ]]; then
+		echo "The factory's worktree $WT has changes, so it stays at $(git -C "$WT" rev-parse --short HEAD)" >&2
+		return 0
+	fi
+	git -C "$WT" fetch -q origin main && git -C "$WT" checkout -q --detach origin/main ||
+		echo "Could not move the factory's worktree to origin/main" >&2
+}
+
+unload() {
+	rm -f "$PLIST"
+	launchctl bootout "$(domain)/$LABEL" >/dev/null 2>&1 || true
+}
+
+cmd_tick() {
+	local slots issue
+	dirs
+	lock || { echo "Another tick is running"; return 0; }
+	now >"$STATE/last-tick"
+	reap
+	if [[ -e "$STATE/stopping" ]]; then
+		[[ -z "$(live)" ]] || return 0
+		rm -f "$STATE/stopping"
+		notify "Stopped the factory: its last job finished"
+		unload
+		return 0
+	fi
+	if paused || over_budget; then
+		inbox_notify
+		return 0
+	fi
+	plan sync >/dev/null 2>&1 || echo "hack/plan sync failed, so ready may be out of date" >&2
+	slots=$((JOBS - $(live | wc -l)))
+	while IFS=$'\t' read -r issue _ && ((slots > 0)); do
+		[[ "$issue" == "$TEAM"-* ]] || continue
+		busy "$issue" && continue
+		start_job "$issue"
+		slots=$((slots - 1))
+	done < <(plan ready 2>/dev/null || true)
+	inbox_notify
+	refresh_worktree
+}
+
+plist_value() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"; }
+
+write_plist() {
+	local v name
+	mkdir -p "$(dirname "$PLIST")"
+	{
+		cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>$LABEL</string>
+	<key>ProgramArguments</key>
+	<array><string>$(plist_value "$WT/hack/factory")</string><string>tick</string></array>
+	<key>WorkingDirectory</key><string>$(plist_value "$WT")</string>
+	<key>StartInterval</key><integer>$INTERVAL</integer>
+	<key>RunAtLoad</key><true/>
+	<key>AbandonProcessGroup</key><true/>
+	<key>StandardOutPath</key><string>$(plist_value "$STATE/tick.log")</string>
+	<key>StandardErrorPath</key><string>$(plist_value "$STATE/tick.log")</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+EOF
+		for name in PATH HOME LANG PLAN_DIR $(compgen -e | grep '^FACTORY_' || true); do
+			v="${!name:-}"
+			[[ -n "$v" ]] || continue
+			printf '\t\t<key>%s</key><string>%s</string>\n' "$name" "$(plist_value "$v")"
+		done
+		printf '\t</dict>\n</dict>\n</plist>\n'
+	} >"$PLIST"
+}
+
+cmd_start() {
+	dirs
+	if [[ -e "$STATE/stopping" ]]; then
+		rm -f "$STATE/stopping"
+		echo "Cancelled the factory's stop: it keeps going"
+	fi
+	if loaded; then
+		echo "The factory is already running. hack/factory status shows its jobs."
+		return 0
+	fi
+	if [[ ! -d "$WT" ]]; then
+		git -C "$ROOT" fetch -q origin main
+		git -C "$ROOT" worktree add -q --detach "$WT" origin/main
+	else
+		refresh_worktree
+	fi
+	[[ -x "$WT/hack/factory" ]] || die "$WT has no hack/factory: origin/main must have it before the factory can run from it"
+	write_plist
+	launchctl bootstrap "$(domain)" "$PLIST"
+	echo "Started the factory: a tick every $((INTERVAL / 60)) min, up to $JOBS jobs at once, \$$JOB_BUDGET a job and \$$DAY_BUDGET a day"
+	echo "hack/factory status shows what it's doing, and hack/factory stop asks it to stop." >&2
+}
+
+cmd_stop() {
+	local now=0 jobs f n
+	[[ "${1:-}" != --now ]] || now=1
+	dirs
+	reap
+	jobs=$(live)
+	if ! loaded && [[ -z "$jobs" ]]; then
+		rm -f "$STATE/stopping" "$PLIST"
+		echo "The factory isn't running"
+		return 0
+	fi
+	if [[ -z "$jobs" ]]; then
+		rm -f "$STATE/stopping"
+		unload
+		echo "Stopped the factory"
+		return 0
+	fi
+	n=$(count "$jobs")
+	if ((now)); then
+		# shellcheck disable=SC2086 # one job file a line
+		set -- $jobs
+		echo "Ending $n jobs: $(issues_of "$@")"
+		for f in "$@"; do
+			pkill -TERM -P "$(jq -r .pid "$f")" 2>/dev/null || true
+			kill -TERM "$(jq -r .pid "$f")" 2>/dev/null || true
+			plan release "$(jq -r .issue "$f")" >/dev/null 2>&1 || true
+			finish "$f" "ended by hack/factory stop --now"
+		done
+		rm -f "$STATE/stopping"
+		unload
+		echo "Stopped the factory. Their pushed branches stay, and the next job on each feature resumes from them."
+		return 0
+	fi
+	touch "$STATE/stopping"
+	# shellcheck disable=SC2086 # one job file a line
+	echo "Stopping the factory: it starts nothing new, and stops once $n jobs finish their step ($(issues_of $jobs))"
+	echo "hack/factory status shows them, and hack/factory stop --now ends them at once." >&2
+}
+
+cmd_status() {
+	local jobs n
+	dirs
+	reap
+	jobs=$(live)
+	n=$(count "$jobs")
+	if [[ -e "$STATE/stopping" ]]; then
+		echo "The factory is stopping: it stops once its $n jobs finish their step"
+	elif loaded; then
+		echo "The factory is running: a tick every $((INTERVAL / 60)) min, up to $JOBS jobs at once"
+	else
+		echo "The factory is stopped. hack/factory start starts it."
+	fi
+	if [[ -s "$STATE/last-tick" ]]; then
+		echo "Last tick $(jq -rn --arg t "$(cat "$STATE/last-tick")" "$JQ_TIME"' $t | ago')"
+	fi
+	if [[ -n "$jobs" ]]; then
+		echo
+		echo "Jobs:"
+		# shellcheck disable=SC2086 # one job file a line
+		jq -r "$JQ_TIME"' "  \(.issue)  started \(.started | ago)  claude --resume \(.session)"' $jobs
+	fi
+	echo
+	jq -rn --argjson s "$(spent_today)" --argjson b "$DAY_BUDGET" --argjson j "$JOB_BUDGET" "$JQ_TIME"' "Today: \($s | usd) of \($b | usd), and \($j | usd) a job"'
+	if paused; then
+		echo "Paused until $(jq -rn --argjson t "$(cat "$STATE/paused-until")" '$t | localtime | strftime("%H:%M")'): a job hit a usage limit"
+	fi
+	if over_budget; then echo "Today's budget is spent, so it starts nothing until tomorrow"; fi
+	echo "Waiting on you: $(inbox_keys | wc -l | tr -d ' '). hack/factory inbox lists them, and hack/factory report says what jobs did."
+}
+
+cmd_report() {
+	local since all=0
+	[[ "${1:-}" != --all ]] || all=1
+	dirs
+	reap
+	since=$(cat "$STATE/report-read" 2>/dev/null || echo 1970-01-01T00:00:00Z)
+	((all == 0)) || since=1970-01-01T00:00:00Z
+	if [[ ! -s "$STATE/runs.jsonl" ]] || ! jq -se --arg s "$since" 'map(select(.ended > $s)) | length > 0' "$STATE/runs.jsonl" >/dev/null; then
+		echo "No jobs have finished since you last looked. hack/factory report --all shows every one."
+	else
+		jq -rs --arg s "$since" "$JQ_TIME"'
+			map(select(.ended > $s)) as $r
+			| ($r[] | "\(.issue)  \(.outcome)\(if (.prs | length) > 0 then "  " + (.prs | join(" ")) else "" end)  \(.ended | local)  \(.cost | usd)",
+				(select(.summary != "") | "  \(.summary)"),
+				(.decisions[]? | "  Decided: \(.)"),
+				(.questions[]? | "  Asked: \(.)"),
+				(.unverified[]? | "  Not verified: \(.)"),
+				(select(.error != null) | "  Error: \(.error)"),
+				""),
+			"\($r | length) jobs, \($r | map(.cost) | add | usd)"' "$STATE/runs.jsonl"
+	fi
+	now >"$STATE/report-read"
+	echo "Waiting on you: $(inbox_keys | wc -l | tr -d ' '). hack/factory inbox lists them."
+}
+
+title() { sed -n 's/^title: //p' "$1" | head -1 | jq -r .; }
+
+designs() {
+	local d
+	for d in "$PLAN_DIR"/design-review/*/; do
+		[[ -f "$d/issue.md" ]] || continue
+		printf '%s\t%s\n' "$(basename "$d" | grep -oE "^$TEAM-[0-9]+")" "$(title "$d/issue.md")"
+	done | sort -t- -k2 -n
+}
+
+ideas() { find "$PLAN_DIR/triage" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' '; }
+held_prs() { gh pr list --label needs-review --json number,title --jq '.[] | "#\(.number)\t\(.title)"' 2>/dev/null || true; }
+
+inbox_keys() {
+	local f
+	designs | cut -f1 | sed 's/^/design:/'
+	for f in "$STATE"/waiting/* "$STATE"/stopped/*; do
+		[[ -e "$f" ]] || continue
+		echo "$(basename "$(dirname "$f")"):$(basename "$f")"
+	done
+	held_prs | cut -f1 | sed 's/^/pr:/'
+	find "$PLAN_DIR/triage" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed -E "s#.*/($TEAM-[0-9]+).*#idea:\1#"
+	if over_budget; then echo budget; fi
+}
+
+inbox_notify() {
+	local keys new
+	keys=$(inbox_keys | sort)
+	if [[ -e "$STATE/inbox" ]]; then
+		new=$(comm -13 "$STATE/inbox" <(echo "$keys") | grep . || true)
+		if [[ -n "$new" ]]; then
+			notify "$(count "$new") new for you: $(head -3 <<<"$new" | sed -e 's/^design:/design /' -e 's/^waiting:/question on /' \
+				-e 's/^stopped:/stopped /' -e 's/^pr:/PR /' -e 's/^idea:/idea /' -e 's/^budget$/budget spent/' |
+				paste -sd, - | sed 's/,/, /g'). hack/factory inbox"
+		fi
+	fi
+	echo "$keys" >"$STATE/inbox"
+}
+
+# section TITLE LINES: a part of the inbox, when it has anything in it.
+section() {
+	[[ -n "$2" ]] || return 0
+	echo "$1 ($(count "$2")):"
+	sed 's/^/  /; s/\t/  /' <<<"$2"
+	echo
+}
+
+listed() {
+	local f
+	for f in "$STATE/$1"/*; do
+		[[ -e "$f" ]] || continue
+		printf '%s\t%s\n' "$(basename "$f")" "$(tail -n +"$2" "$f" | paste -sd' ' -)"
+	done
+}
+
+cmd_inbox() {
+	local out n
+	dirs
+	out=$(
+		section "Designs in Design Review, for you to approve or comment on" "$(designs)"
+		section "Questions, which a comment on the issue answers" "$(listed waiting 2)"
+		section "Features the factory stopped after their jobs failed (hack/factory retry ID)" "$(listed stopped 1)"
+		section "PRs held for your review" "$(held_prs)"
+		n=$(ideas)
+		if ((n > 0)); then echo "Ideas in Triage: $n. hack/plan ideas lists them."; fi
+		if over_budget; then echo "Today's budget of \$$DAY_BUDGET is spent, so the factory starts nothing until tomorrow."; fi
+	)
+	if [[ -n "$out" ]]; then echo "$out"; else echo "Nothing is waiting on you."; fi
+}
+
+cmd_retry() {
+	local id="${1:?usage: hack/factory retry ID}"
+	dirs
+	rm -f "$STATE/stopped/$id" "$STATE/failures/$id" "$STATE/waiting/$id"
+	echo "The factory may start $id again, at its next tick"
+}
+
+cmd_help() {
+	cat <<EOF
+Usage: hack/factory <command>
+
+  start           Start the factory: launchd runs tick every $((INTERVAL / 60)) min until it's stopped, after a restart too
+  stop [--now]    Start nothing new, and stop once the running jobs finish their step. --now ends them at once
+  status          Whether it's running, its jobs and their sessions, and today's spend
+  report [--all]  What the jobs that finished since you last looked did and decided
+  inbox           What waits on you: designs, questions, stopped features, held PRs and ideas
+  retry ID        Let the factory start ID again after it stopped it or it asked a question
+  tick            One pass: record finished jobs, then start one on each ready feature, up to the cap
+
+Each job is /work ID --factory in a fresh claude -p session. FACTORY_JOBS ($JOBS), FACTORY_JOB_BUDGET
+(\$$JOB_BUDGET), FACTORY_DAY_BUDGET (\$$DAY_BUDGET) and FACTORY_INTERVAL ($INTERVAL s), set at start, change them.
+EOF
+}
+
+# Each tick may move this file to a newer main as it ends, and bash reads a
+# script as it runs, so the block is read in full before any of it runs.
+{
+	cmd="${1:-help}"
+	[[ $# -eq 0 ]] || shift
+	case "$cmd" in
+	start | stop | status | report | inbox | retry | tick | help) "cmd_$cmd" "$@" ;;
+	-h | --help) cmd_help ;;
+	*) die "hack/factory has no command $cmd. hack/factory help lists them" ;;
+	esac
+	exit
+}

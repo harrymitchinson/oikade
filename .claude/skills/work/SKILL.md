@@ -52,7 +52,7 @@ Run `hack/plan show OIK-N`. It prints the feature, its steps and their PRs, the 
 
 1. **Merge what the user approved:** for each step waiting for review, bottom first, run `hack/plan merge OIK-N <PR>`. It merges a step whose head the user's Approve covers, restacks the rest, and refuses the others. Stop at the first refusal.
 2. **Release the claim:** `hack/plan release OIK-N`. Your PRs and step branches stay, and the next session continues from them. Don't hold a claim you aren't building under.
-3. **Reply** with the PR links in stack order, what's verified and what isn't, and anything that needs the user. Don't claim another feature unless the user asked you to keep going, as with a `/loop`.
+3. **Reply** with the PR links in stack order, what's verified and what isn't, and anything that needs the user. Don't claim another feature unless the user asked you to keep going, as with a `/loop`. In factory mode, never.
 
 - **If the user asks you to address comments on a step's PR,** you don't need a claim, because the PR's branch belongs to that step. If `hack/plan claims` shows another session holding the feature, ask the user first, so you don't rewrite a branch it's building on. Check out the branch in your own worktree (`git worktree add <path> origin/work/OIK-S`, then `git switch -c work/OIK-S`), fix it, and `git push`. If it's low in a stack, rebase each step above it onto the one below (`git rebase --onto <new tip> <old tip>`) and push each with `--force-with-lease`.
 - **A step in another repo** (its sub-issue has `Repo: OWNER/NAME`) gets its own worktree from that repo's `main`: `hack/plan claim` and `step` print its path. Run `hack/plan` there by its path in this checkout (`<oikade>/hack/plan pr …`), and merge with `hack/plan merge OIK-N OWNER/NAME#PR`. If the repo doesn't exist yet, create it (`gh repo create OWNER/NAME --public`). If it's empty, run `hack/plan repo init OWNER/NAME`. If `hack/plan` can't write to it, ask the user to give the oikade-agent App access to it. Its CI needs workflows named `Tests` and `Lint`.
@@ -60,6 +60,20 @@ Run `hack/plan show OIK-N`. It prints the feature, its steps and their PRs, the 
 - **If you can't finish a step,** commit and push what you have to its `work/OIK-S` branch, use the `handoff` skill, then release the claim. The next claim finds the pushed branch and resumes it rather than starting over.
 - **An approved step left after its feature's claim was released** merges without claiming: run `hack/plan merge OIK-N <PR>`. It holds the claim while it runs if nobody else does, and gives it back.
 - **After a merge,** whether yours or the user's, GitHub deletes the step's branch, and `hack/plan sync` ticks the step or marks it Done. The next `hack/plan claim` restacks the steps above it onto main. `git worktree remove <path>` cleans up locally.
+
+## Factory mode
+
+`hack/factory` starts you with `/work OIK-N --factory`, in a fresh session nobody is watching (`docs/planning.md`, The factory). Everything above holds, except:
+
+- **Build one step.** Claim OIK-N, build its next step, open its PR and merge it once its checks pass. Don't start the next step: the factory starts a fresh session for it, so leave what it needs with `hack/plan note`. If the claim fails or there's nothing to build, end with `nothing`.
+- **Nobody answers in the session.** A choice that's hard to reverse or shapes a design is the user's: ask it on the issue with `hack/plan note OIK-N "Question: …"`, giving the options and the one you'd pick, push what you have, and end with `asked`. The factory starts nothing more on the feature until the user comments. Make every other choice yourself, and list it in `decisions`.
+- **End by releasing the claim** (`hack/plan release OIK-N`), then reply with the summary the factory asks for. It's what the user reads instead of the session:
+  - `outcome`: `merged` (the step merged), `pr-open` (its PR is open, such as one held for the user's review), `asked`, `nothing`, or `failed` (you couldn't finish, and `summary` says why)
+  - `prs`: the PRs you opened or merged, as `#N`
+  - `summary`: a sentence or two on what changed, in the user's terms
+  - `decisions`: each choice you made yourself that the user might care about, a line each
+  - `questions`: what you asked
+  - `unverified`: what you couldn't check, such as manual acceptance
 
 ## Running in parallel
 
