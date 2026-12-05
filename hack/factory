@@ -274,8 +274,10 @@ start_job() {
 		--output-format stream-json --verbose --json-schema "$SCHEMA" --session-id "$session" --name "factory $issue" \
 		"/work $issue --factory" >"$STATE/logs/$job.out" 2>"$STATE/logs/$job.err" </dev/null) &
 	pid=$!
+	# Written whole, so stream never reads it half-written.
 	jq -n --arg job "$job" --arg issue "$issue" --argjson pid "$pid" --arg session "$session" --arg started "$(now)" \
-		'{job: $job, issue: $issue, kind: "work", pid: $pid, session: $session, started: $started}' >"$STATE/jobs/$job.json"
+		'{job: $job, issue: $issue, kind: "work", pid: $pid, session: $session, started: $started}' >"$STATE/jobs/$job.json.tmp"
+	mv "$STATE/jobs/$job.json.tmp" "$STATE/jobs/$job.json"
 	echo "Started a job on $issue (session $session)"
 }
 
@@ -581,13 +583,13 @@ def what: .description // .file_path // .notebook_path // .path // .pattern // .
 	| tostring | short;
 def text: if type == "array" then map(.text? // "") | join(" ") else tostring end;
 fromjson? | select(type == "object") | (if .parent_tool_use_id then "  " else "" end) as $nest
-| if .type == "assistant" then .message.content[]?
+| try (if .type == "assistant" then .message.content[]? | objects
 	| if .type == "text" then .text | split("\n")[] | select(test("\\S")) | $p + $nest + .
 	elif .type == "tool_use" and .name != "StructuredOutput" then $p + $nest + ("\(.name)  \(.input | what | flat)" | clip)
 	else empty end
-elif .type == "user" then .message.content[]? | select(type == "object" and .type == "tool_result" and .is_error == true)
+elif .type == "user" then .message.content[]? | objects | select(.type == "tool_result" and .is_error == true)
 	| $p + $nest + ("Failed: \(.content | text | flat)" | clip)
-else empty end'
+else empty end)'
 
 prefix() { printf '%-8s  ' "$1"; }
 events() { jq -rR --arg p "$1" --arg root "$ROOT" --argjson w "$WIDTH" "$JQ_EVENT"; }
@@ -612,9 +614,9 @@ begin() {
 	local job d p
 	job=$(jq -r .job "$1")
 	d="$STREAM/jobs/$job"
+	touch "$STREAM/seen/${1##*/}"
 	mkdir -p "$d"
 	echo "$job" >"$d/job"
-	jq -r .pid "$1" >"$d/pid"
 	p=$(prefix "$(jq -r .issue "$1")")
 	echo "$p" >"$d/prefix"
 	jq -r --arg p "$p" "$JQ_TIME"' "\($p)Started \(.started | ago), claude --resume \(.session)"' "$1"
@@ -638,11 +640,11 @@ ended() {
 # poll DIR: print what the job stream follows in DIR has logged since the last
 # poll, and how it went once it has ended.
 poll() {
-	local job pid p
+	local job p
 	job=$(cat "$1/job")
-	pid=$(cat "$1/pid")
 	p=$(cat "$1/prefix")
-	if kill -0 "$pid" 2>/dev/null && [[ -e "$STATE/jobs/$job.json" ]]; then
+	if [[ -e "$STATE/jobs/$job.json" ]] && running "$STATE/jobs/$job.json"; then
+		rm -f "$1/gone"
 		gained "$STATE/logs/$job.out" "$1/at" | events "$p"
 		return 0
 	fi
@@ -655,6 +657,23 @@ poll() {
 	fi
 	ended "$job" "$p"
 	rm -rf "$1"
+}
+
+# ticked [ID]: what a tick logged, which says what it notified, for stream: on
+# ID's feature or the whole factory if it names one. stream says itself when a
+# job starts.
+ticked() {
+	awk -v id="${1:-}" -v team="$TEAM" -v p="$(prefix factory)" '
+	/^Started a job on / { next }
+	id != "" && !/[Ff]actory/ {
+		s = $0; mine = 0; other = 0
+		while (match(s, team "-[0-9]+")) {
+			if (substr(s, RSTART, RLENGTH) == id) mine = 1; else other = 1
+			s = substr(s, RSTART + RLENGTH)
+		}
+		if (other && !mine) next
+	}
+	{ print p $0 }'
 }
 
 ticking() { [[ -e "$STATE/tick.lock" ]] && kill -0 "$(cat "$STATE/tick.lock" 2>/dev/null || echo 0)" 2>/dev/null; }
@@ -713,13 +732,14 @@ cmd_stream() {
 	while :; do
 		for f in "$STATE"/jobs/*.json; do
 			[[ -e "$f" && ! -e "$STREAM/seen/${f##*/}" ]] || continue
-			touch "$STREAM/seen/${f##*/}"
-			[[ -z "$only" || "$(jq -r .issue "$f")" == "$only" ]] || continue
+			if [[ -n "$only" && "$(jq -r .issue "$f")" != "$only" ]]; then
+				touch "$STREAM/seen/${f##*/}"
+				continue
+			fi
 			begin "$f"
 			idle=""
 		done
-		# A tick's log says what it notified.
-		gained "$STATE/tick.log" "$STREAM/tick" | sed -e '/^Started a job on /d' -e "s/^/$(prefix factory)/"
+		gained "$STATE/tick.log" "$STREAM/tick" | ticked "$only"
 		for d in "$STREAM"/jobs/*; do
 			[[ -d "$d" ]] || continue
 			poll "$d"

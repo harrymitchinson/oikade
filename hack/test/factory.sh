@@ -428,8 +428,10 @@ mode OIK-31 stream
 mode OIK-32 stream
 tick
 within 5 streamed "OIK-31    Reading the issue." || fail "stream should follow a job a tick starts, got: $(cat "$tmp/stream")"
-printf 'Started a job on OIK-99 (session s)\nPaused the factory for 30 min: OIK-9 hit a usage limit\n' >>"$FACTORY_STATE/tick.log"
-within 5 streamed "factory   Paused the factory for 30 min" || fail "stream should pass on what a tick says, got: $(cat "$tmp/stream")"
+printf '%s\n' "Started a job on OIK-99 (session s)" "OIK-32 asks: Which name?" "OIK-31 asks: Which width?" \
+	"Paused the factory for 30 min: OIK-9's job hit a usage limit" >>"$FACTORY_STATE/tick.log"
+within 5 streamed "factory   Paused the factory for 30 min" || fail "stream should pass on what a tick says about the factory, got: $(cat "$tmp/stream")"
+streamed "factory   OIK-31 asks: Which width?" || fail "stream OIK-31 should pass on what a tick says about OIK-31, got: $(cat "$tmp/stream")"
 streamed "OIK-99" && fail "stream should leave out a tick's line for a job it shows itself"
 touch "$MODES/release-OIK-31"
 within 10 streamed "OIK-31    Ended: merged" || fail "stream should say how the job ended, got: $(cat "$tmp/stream")"
