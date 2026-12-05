@@ -312,8 +312,8 @@ func railRig(t *testing.T, rules ...*Compiled) *rig {
 		values:  map[string]map[string]any{"towel-rail": {capability.On: false}},
 		control: map[string][]control.Entry{"towel-rail": {railEntry}},
 	})
-	// Loaded once the rail's first report is in. Before, Run may start a hold's write first, and
-	// then holds that report back as the rail catching up with it (OIK-391).
+	// Loaded once the rail's first report is in, so every run takes it before a hold's write
+	// starts. TestAReportQueuedBeforeAWriteIsntAnOverride takes it after.
 	for _, c := range rules {
 		r.e.Load(c)
 	}
@@ -561,6 +561,38 @@ func TestAnOldValueWhileAWriteIsUnderWayIsntAnOverride(t *testing.T) {
 	r.store.Availability(dev, false)
 	open()
 	r.settle()
+	r.at("2026-10-21 12:01 BST")
+	r.expect(call{"towel-rail", capability.On, true})
+	r.store.Availability(dev, true)
+	r.wrote(2, "the write again")
+	if w := winner(r.status("towel-rail", capability.On)); w != "Rule/rail Normal" {
+		t.Errorf("winner %q, want the rule's claim to stand", w)
+	}
+}
+
+// A report queued before a write starts is the device before it, though it's handled once the
+// write is done: the device going before it reports the write loses the write, which is made again
+// when it's back, rather than leaving the report as an Override (OIK-406).
+func TestAReportQueuedBeforeAWriteIsntAnOverride(t *testing.T) {
+	r := startRigWith(t, rigOptions{
+		now:     local("2026-10-21 12:00 BST"),
+		values:  map[string]map[string]any{"towel-rail": {capability.On: false}},
+		control: map[string][]control.Entry{"towel-rail": {railEntry}},
+		stopped: true,
+	})
+	dev := ident.ID{Name: "towel-rail"}
+	claim := control.Claim{Source: ruleSource("rail"), Level: control.Normal, Value: 1, Expires: r.clock.Now().Add(time.Hour)}
+	if _, err := r.e.Claim(t.Context(), dev, capability.On, claim); err != nil {
+		t.Fatal(err)
+	}
+	r.eventually("the write to be done", func() bool {
+		r.e.mu.Lock()
+		defer r.e.mu.Unlock()
+		return r.e.arbs[dev][capability.On].unconfirmed
+	})
+	// Run takes the rail's first report only now.
+	r.start()
+	r.store.Availability(dev, false)
 	r.at("2026-10-21 12:01 BST")
 	r.expect(call{"towel-rail", capability.On, true})
 	r.store.Availability(dev, true)

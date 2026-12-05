@@ -135,8 +135,10 @@ type Engine struct {
 	parked  map[int]parking
 	parkSeq int
 
-	// events are reports, each the changes of one, from one device.
-	events chan []driver.Update
+	// events are reports, each the changes of one, from one device. queued counts the reports
+	// queue has numbered, so a write can tell those that came before it.
+	events chan report
+	queued atomic.Uint64
 	// wake makes Run look at the timers again.
 	wake chan struct{}
 
@@ -199,7 +201,7 @@ type state struct {
 func (e *Engine) Init() {
 	e.Log = logging.OrDiscard(e.Log)
 	e.metrics = newMetrics(e.RuleMetrics, e.ControlMetrics, e.ruleRef)
-	e.events = make(chan []driver.Update, 1024)
+	e.events = make(chan report, 1024)
 	e.wake = make(chan struct{}, 1)
 	e.busy.quiet = make(chan struct{}, 1)
 	e.parked = map[int]parking{}
@@ -411,11 +413,17 @@ func (e *Engine) Changed(changes ...driver.Update) {
 	}
 }
 
+// report is one device's changes, and its place in the order queue took them.
+type report struct {
+	seq     uint64
+	changes []driver.Update
+}
+
 // queue puts one report on the events queue, or drops it when the engine is behind.
 func (e *Engine) queue(changes []driver.Update) {
 	e.busy.Add(1)
 	select {
-	case e.events <- changes:
+	case e.events <- report{seq: e.queued.Add(1), changes: changes}:
 	default:
 		e.busy.Add(-1)
 		if e.metrics.dropped != nil {
@@ -472,8 +480,8 @@ func (e *Engine) Run(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
-			case changes := <-e.events:
-				e.handle(ctx, changes)
+			case r := <-e.events:
+				e.handle(ctx, r)
 				e.busy.Add(-1)
 			case <-e.wake:
 				woke = true
@@ -650,7 +658,8 @@ func (e *Engine) conditionVars(now time.Time, h *home) Vars {
 // handle takes in one report, its changes all from one device. Every value is in the store before
 // any rule looks, so a hold sees the whole report, and the holds' writes start once all have
 // looked.
-func (e *Engine) handle(ctx context.Context, changes []driver.Update) {
+func (e *Engine) handle(ctx context.Context, r report) {
+	changes := r.changes
 	dev := changes[0].Device
 	var room string
 	var types []devicetype.Type
@@ -661,7 +670,7 @@ func (e *Engine) handle(ctx context.Context, changes []driver.Update) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, u := range changes {
-		e.outside(u)
+		e.outside(u, r.seq)
 	}
 	now := e.Clock.Now()
 	e.observeAverages(changes, now)
