@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.0-alpha.8](https://github.com/harrymitchinson/oikade/compare/v0.2.0-alpha.7...v0.2.0-alpha.8) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **host:** log each capability change at Debug, and take --log-level ([#467](https://github.com/harrymitchinson/oikade/issues/467))
+* oikade check refuses a Daily that crosses midnight on some days of the year and not others, such as Daily(Clock("06:30"), Sunrise(0)). Write one that should be empty on some days as two conditions.
+
+### Features
+
+* a time can have a limit: sunset+2h, but never after 22:00 ([#465](https://github.com/harrymitchinson/oikade/issues/465)) ([7227df8](https://github.com/harrymitchinson/oikade/commit/7227df86fb13cc899b7909fc55be3c4a15b04b6d))
+* **cli:** oikade history folds a run of changes to one reading into one line ([#468](https://github.com/harrymitchinson/oikade/issues/468)) ([7e1f24c](https://github.com/harrymitchinson/oikade/commit/7e1f24c58707ef6d2bb81116eee4e339fe3d66a4))
+* **hack:** hack/factory runs each ready step as a fresh claude -p session ([#469](https://github.com/harrymitchinson/oikade/issues/469)) ([419b062](https://github.com/harrymitchinson/oikade/commit/419b062ab291e910a328e558b31c8a6d5b004bc9))
+* **host:** log each capability change at Debug, and take --log-level ([#467](https://github.com/harrymitchinson/oikade/issues/467)) ([bf97263](https://github.com/harrymitchinson/oikade/commit/bf9726328a9f6903bc7da4442100566d1dcace24))
+
 ## [0.2.0-alpha.7](https://github.com/harrymitchinson/oikade/compare/v0.2.0-alpha.6...v0.2.0-alpha.7) (2026-12-01)
 
 
