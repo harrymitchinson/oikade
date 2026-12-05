@@ -9,6 +9,7 @@ import (
 
 	"oikade.dev/internal/host/wire"
 	"oikade.dev/internal/registry"
+	"oikade.dev/internal/testkit"
 )
 
 // fakeGo puts a go on PATH that prints Go's own lines and fails on the subcommand failOn, if any.
@@ -111,4 +112,17 @@ func TestCheckSaysWhatTheHostHasNeverSeen(t *testing.T) {
 	if b.String() != want {
 		t.Errorf("got\n%s\nwant\n%s", b.String(), want)
 	}
+}
+
+// A check counts a home's rules and plugins in words that fit one of each, as a new home has, and
+// none or several.
+func TestCheckCountsWhatAHomeHas(t *testing.T) {
+	var b strings.Builder
+	for _, m := range []wire.Manifest{
+		{Rules: []wire.RuleInfo{{Name: "porch-at-dusk"}}, Plugins: []string{"hue"}},
+		{Rules: []wire.RuleInfo{{Name: "porch-at-dusk"}, {Name: "fan-when-humid"}}},
+	} {
+		b.WriteString(homeIsFine(m) + "\n")
+	}
+	testkit.Golden(t, "check-fine", []byte(b.String()))
 }
