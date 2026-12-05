@@ -74,9 +74,12 @@ type arb struct {
 	due, writing, pending bool
 	// wrote is when the engine last wrote the device, and retry when to try a failed write again.
 	wrote, retry time.Time
-	// seen is the last report queued when that write started. Up to it, a report is the device
-	// before the write, so it says nothing about it.
-	seen uint64
+	// seen is the last report queued when that write started, and started the same for the write
+	// under way. A report up to one is the device before that write, so it says nothing about it.
+	seen, started uint64
+	// before is set when a report from before the write under way differed from the device's
+	// value, which is news only if the write fails.
+	before bool
 	// next is when the decision can next change without new input. Zero means never.
 	next time.Time
 	// dropped is set when a report was ignored while a write settled, so the device's value is
@@ -326,7 +329,8 @@ func (e *Engine) ensure(dev ident.ID) {
 		switch {
 		case old != nil:
 			// A write in progress finishes on the new arbiter.
-			ar.writing, ar.pending, ar.wrote, ar.retry, ar.seen, ar.dropped = old.writing, old.pending, old.wrote, old.retry, old.seen, old.dropped
+			ar.writing, ar.pending, ar.wrote, ar.retry, ar.dropped = old.writing, old.pending, old.wrote, old.retry, old.dropped
+			ar.seen, ar.started, ar.before = old.seen, old.started, old.before
 			ar.unconfirmed, ar.lost, ar.away = old.unconfirmed, old.lost, old.away
 		case st.Known:
 			// Started from what was saved, as after the host starts: the device may have changed
@@ -479,7 +483,7 @@ func (e *Engine) flushWrites() {
 		var writes []controlWrite
 		for name, ar := range e.arbs[dev] {
 			if ar.due && !ar.writing {
-				ar.due, ar.writing = false, true
+				ar.due, ar.writing, ar.started = false, true, seen
 				writes = append(writes, controlWrite{name: name, ar: ar, value: ar.d.Value})
 			}
 		}
@@ -491,15 +495,15 @@ func (e *Engine) flushWrites() {
 		for i, w := range writes {
 			set[i] = driver.Write{Capability: w.name, Value: ValueOf(w.name, w.value), By: writer(w.ar.d.Source)}
 		}
-		e.goBusy(func() { e.writeControl(ctx, dev, set, writes, seen) })
+		e.goBusy(func() { e.writeControl(ctx, dev, set, writes) })
 	}
 	clear(e.writesDue)
 }
 
 // writeControl writes a device's decisions as one set, each for the claim source that won it,
 // records them, and decides again. Only the write is the winners': the next decision may be
-// anyone's. seen is the last report queued when it started.
-func (e *Engine) writeControl(ctx context.Context, dev ident.ID, set []driver.Write, writes []controlWrite, seen uint64) {
+// anyone's.
+func (e *Engine) writeControl(ctx context.Context, dev ident.ID, set []driver.Write, writes []controlWrite) {
 	err := e.Setter.Set(ctx, dev, set...)
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -519,16 +523,17 @@ func (e *Engine) writeControl(ctx context.Context, dev ident.ID, set []driver.Wr
 			continue
 		}
 		cur.writing = false
-		went := cur.away
-		cur.away = false
+		went, before := cur.away, cur.before
+		cur.away, cur.before = false, false
 		if err != nil {
 			if ctx.Err() != nil {
 				continue
 			}
 			cur.retry = now.Add(retryFailed)
+			cur.dropped = cur.dropped || before
 		} else {
 			cur.a.Wrote(w.value)
-			cur.wrote, cur.retry, cur.seen = now, time.Time{}, seen
+			cur.wrote, cur.retry, cur.seen = now, time.Time{}, cur.started
 			cur.unconfirmed, cur.lost = true, false
 			if went && !cur.dropped {
 				snap, _ := e.Store.Get(dev)
@@ -575,12 +580,15 @@ func (e *Engine) outside(u driver.Update, seq uint64) {
 	case !st.Known:
 		// The first value seen is the device's, not a change.
 		ar.a.Wrote(v)
+	case seq <= ar.seen:
+		// Should the device go before it reports the write, lose takes this as what it is.
+		return
 	case capability.Near(u.Capability, v, st.Value):
 		// The write, or its rounding: the arbiter keeps what it wrote, so it doesn't write again.
 		ar.unconfirmed, ar.lost = false, false
 		return
-	case seq <= ar.seen:
-		// Should the device go before it reports the write, lose takes this as what it is.
+	case ar.writing && seq <= ar.started:
+		ar.before = true
 		return
 	case ar.lost && !ar.writing:
 		ar.lost = false

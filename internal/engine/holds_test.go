@@ -116,19 +116,18 @@ func startRigWith(t *testing.T, o rigOptions, rules ...*Compiled) *rig {
 	t.Cleanup(func() { r.stop() })
 	if !o.stopped {
 		r.start()
+		r.settle()
 	}
 	return r
 }
 
-// start runs the engine, and waits for it to settle.
+// start runs the engine.
 func (r *rig) start() {
-	r.t.Helper()
 	ctx, cancel := context.WithCancel(r.t.Context())
 	done := make(chan struct{})
 	go func() { r.e.Run(withEngine(ctx, r.e)); close(done) }()
 	var once sync.Once
 	r.stop = func() { once.Do(func() { cancel(); <-done }) }
-	r.settle()
 }
 
 // settle waits until the engine is idle: every hold evaluated, no write in progress and the
