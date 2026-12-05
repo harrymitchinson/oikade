@@ -460,6 +460,7 @@ Only writes that can reach the same device wait for each other: in one room, or 
 - **Echoes don't go in.** Changes within 10 seconds of a write to the same capability are the device answering it. Otherwise the deployed version's writes would happen whatever your code does.
 - **Only your automations' writes count,** here and in the comparison. One whose `by` is `matter` or `command` is a person's, which a replay doesn't make, so what it changed goes in as a change from outside (OIK-355).
 - **A device's first value starts it off,** rather than going in as a change.
+- **Availability goes in.** A device the log has going offline goes offline in the `Sim` then, so a signal leaves it out as it did in the home (OIK-386). The log keeps changes and not each report, so every device that's online counts as reporting every 10 minutes, or more often for a signal with a shorter `MaxAge`, and one coming back counts as reporting from then: a signal's `MaxAge` leaves out only a device that's offline, and the report notes it.
 - **The start follows the log.** If the log begins with the deployed version's process connecting, your code starts when it did, with what the devices said before that as how they were, and what each wrote on starting is compared. Otherwise your code starts a second before the first event, and neither's writes on starting count (OIK-320).
 - **Flows' outside calls don't run.** `Flow.Dry` answers each from the log, by name and in order.
 

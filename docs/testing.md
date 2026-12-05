@@ -145,8 +145,9 @@ A `-` is a write the deployed version made and your code doesn't, and a `+` the 
 A replay never reaches a device. Your code runs in a simulated home, as in `oikade dev`, and asks the host only for its status and its log.
 
 - **A flow's `Do` isn't called.** It gets the answer the deployed version got, or none if that call isn't on record, and the report says so.
-- **What it can't know comes as a note:** a pause, a deploy, or your automations being down. It also runs a rule the deployed version had paused.
-- **Some things it can't see at all.** A device that went quiet counts as alive, and a host that died outright leaves no note.
+- **What it can't know comes as a note:** a pause, a deploy, your automations being down, or a signal's `MaxAge`. It also runs a rule the deployed version had paused.
+- **A device that went offline is offline in the replay too,** so a signal leaves it out as it did at home.
+- **Some things it can't see at all.** A device that went quiet without going offline counts as alive, and a host that died outright leaves no note.
 - **Anything your code prints** goes to standard error, with its errors.
 
 The log's length is the host's: [How far back](working-with-a-home.md#how-far-back) says how to change it.

@@ -36,3 +36,41 @@ func TestDevicesStayFreshWhileOthersKeepTheClockBusy(t *testing.T) {
 		t.Fatalf("last seen at %s", snap.LastSeen)
 	}
 }
+
+// A device the log has offline isn't heard from, so a signal's MaxAge would leave it out, and it's
+// heard from again as it comes back.
+func TestAnOfflineDeviceIsntSeenUntilItsBack(t *testing.T) {
+	start := time.Date(2030, time.January, 7, 8, 0, 0, 0, time.UTC)
+	sim, err := New(Options{
+		Home: Home{Compile: noRules}, Start: start, Log: logging.Discard(),
+		Devices: []Device{{Name: "quiet", Capabilities: []string{"temperature"}}, {Name: "gone", Capabilities: []string{"temperature"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Close()
+	lastSeen := func(name string) time.Time {
+		t.Helper()
+		snap, ok := sim.store.Get(key(name))
+		if !ok {
+			t.Fatalf("no device %s", name)
+		}
+		return snap.LastSeen
+	}
+	if err := sim.went("gone", false, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := sim.replayTo(start.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if !lastSeen("gone").Equal(start) || lastSeen("quiet").Before(start.Add(50*time.Minute)) {
+		t.Fatalf("gone last seen at %s, quiet at %s", lastSeen("gone"), lastSeen("quiet"))
+	}
+	back := start.Add(time.Hour)
+	if err := sim.went("gone", true, back); err != nil {
+		t.Fatal(err)
+	}
+	if !lastSeen("gone").Equal(back) {
+		t.Fatalf("gone last seen at %s once back, want %s", lastSeen("gone"), back)
+	}
+}

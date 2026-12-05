@@ -62,6 +62,8 @@ type Device struct {
 	// DeviceTypes are what it is, which a room write can be limited to.
 	DeviceTypes []devicetype.Type
 	Values      map[string]any
+	// Offline is a device whose driver can't reach it as the home starts.
+	Offline bool
 }
 
 // Write is something your automations wrote to a device.
@@ -190,6 +192,9 @@ func New(o Options) (*Sim, error) {
 			s.store.Changed(driver.Update{Device: key(d.Name), Capability: name, Value: v, Time: o.Start})
 		}
 		s.store.Seen(key(d.Name), o.Start)
+		if d.Offline {
+			s.store.Availability(key(d.Name), false)
+		}
 	}
 	if err := s.start(); err != nil {
 		return nil, err
