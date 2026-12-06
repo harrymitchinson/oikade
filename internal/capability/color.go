@@ -2,6 +2,7 @@ package capability
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -137,13 +138,15 @@ const xyNear = 0.0002
 
 // NearColor says a colour a light reported is the one written to it, allowing for the rounding on
 // the way: two whites within half a mired, and two colours within xyNear, compared through the same
-// conversion.
+// conversion, or within half of Hue's and Saturation's steps, for a platform that keeps them whole.
 func NearColor(reported, wrote LightColor) bool {
 	switch {
 	case reported.White != wrote.White:
 		return false
 	case reported.White:
 		return nearMireds(reported.Kelvin, wrote.Kelvin)
+	case Near(Hue, math.Mod(reported.Hue-wrote.Hue+540, 360)-180, 0) && Near(Saturation, reported.Saturation, wrote.Saturation):
+		return true
 	}
 	a := color.HS{Hue: reported.Hue, Saturation: reported.Saturation}.XY()
 	b := color.HS{Hue: wrote.Hue, Saturation: wrote.Saturation}.XY()
@@ -167,6 +170,27 @@ func ForLight(capabilities []string, c LightColor) LightColor {
 		return HS(math.Round(hs.Hue*100)/100, math.Round(hs.Saturation*100)/100)
 	}
 	return c
+}
+
+// LightReport is values as a light with these capabilities reports them: a colour as its parts, and
+// no colour temperature while it's given a colour, as a real light reports while it shows one.
+func LightReport(capabilities []string, values map[string]any) (map[string]any, error) {
+	out := maps.Clone(values)
+	if v, ok := out[Color]; ok {
+		c, err := Validate(Color, v)
+		if err != nil {
+			return nil, err
+		}
+		delete(out, Color)
+		for _, p := range Parts(capabilities, c.(LightColor)) {
+			out[p.Capability] = p.Value
+		}
+	}
+	_, colour := out[Hue]
+	if _, white := out[ColorTemperature]; colour && !white && slices.Contains(capabilities, ColorTemperature) {
+		out[ColorTemperature] = nil
+	}
+	return out, nil
 }
 
 // Part is a number a colour is written as.

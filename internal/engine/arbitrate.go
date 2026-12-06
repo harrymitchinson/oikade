@@ -279,9 +279,12 @@ func (e *Engine) set(ctx context.Context, dev ident.ID, writes ...driver.Write) 
 	out := make([]driver.Write, 0, len(writes)+1)
 	for _, w := range writes {
 		c, ok := w.Value.(capability.LightColor)
-		if w.Capability != capability.Color || !ok {
+		switch {
+		case w.Capability != capability.Color || !ok:
 			out = append(out, w)
 			continue
+		case !capability.Takes(snap.Info.Capabilities, capability.Color, c):
+			return fmt.Errorf("%s has no hue, so it shows no %v", dev.Name, c)
 		}
 		for _, p := range capability.Parts(snap.Info.Capabilities, c) {
 			out = append(out, driver.Write{Capability: p.Capability, Value: p.Value, By: w.By})
@@ -484,10 +487,15 @@ func (e *Engine) decide(dev ident.ID, name string, ar *arb) {
 	}
 	// The engine writes only to a device its driver has reported, so it reads the range from that
 	// report, not the registry's copy.
+	ar.a.Takes(nil)
 	if r, ranged := snap.Info.Ranges[name]; ranged {
 		ar.a.Covers(&r)
 	} else if name == capability.Color {
 		ar.a.Fits(colorFit(snap.Info))
+		ar.a.Takes(func(v float64) bool {
+			c, _ := capability.ColorOf(v)
+			return capability.Takes(snap.Info.Capabilities, capability.Color, c)
+		})
 	} else {
 		ar.a.Covers(nil)
 	}

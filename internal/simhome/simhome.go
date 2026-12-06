@@ -329,18 +329,9 @@ func (s *Sim) set(_ context.Context, dev ident.ID, writes ...driver.Write) error
 	}
 	s.mu.Unlock()
 	if snap, ok := s.store.Get(dev); ok {
-		shows(snap.Info.Capabilities, values)
+		values, _ = capability.LightReport(snap.Info.Capabilities, values)
 	}
 	return s.report(dev, values)
-}
-
-// shows has a light that's given a colour report no colour temperature, as a real one does while it
-// shows a colour rather than a white.
-func shows(capabilities []string, values map[string]any) {
-	_, colour := values[capability.Hue]
-	if _, white := values[capability.ColorTemperature]; colour && !white && slices.Contains(capabilities, capability.ColorTemperature) {
-		values[capability.ColorTemperature] = nil
-	}
 }
 
 // report is the device reporting values, as one report.
@@ -427,18 +418,9 @@ func (s *Sim) Report(device string, values map[string]any) error {
 		return fmt.Errorf("no device %s", device)
 	}
 	now := s.clock.Now()
-	if c, ok := values[capability.Color]; ok {
-		// A light reports its colour as its parts.
-		lc, err := capability.Validate(capability.Color, c)
-		if err != nil {
-			return err
-		}
-		values = maps.Clone(values)
-		delete(values, capability.Color)
-		for _, p := range capability.Parts(snap.Info.Capabilities, lc.(capability.LightColor)) {
-			values[p.Capability] = p.Value
-		}
-		shows(snap.Info.Capabilities, values)
+	values, err := capability.LightReport(snap.Info.Capabilities, values)
+	if err != nil {
+		return err
 	}
 	var changes []driver.Update
 	for _, name := range slices.Sorted(maps.Keys(values)) {

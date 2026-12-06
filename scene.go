@@ -773,6 +773,9 @@ func (w Write) check() error {
 	case w.group != nil && w.group.room == "" && len(w.devices) == 0:
 		return fmt.Errorf("no member of %s has %s", w.group.what(), w.capability)
 	}
+	if err := checkColors(handle{w.device, w.capability, w.group}, []any{w.value}); err != nil {
+		return err
+	}
 	if _, err := engine.NewHold(ident.ID{Name: "check"}, engine.Hold{
 		Device: "check", Capability: w.capability, Value: w.value, When: func(engine.Vars) (bool, error) { return true, nil },
 	}); err != nil {

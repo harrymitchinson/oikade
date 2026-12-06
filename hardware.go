@@ -74,7 +74,8 @@ type (
 		Brightness Number
 	}
 	// ColorTemperatureLight is a light that dims and shows whites, warm to cool. Its Color takes only
-	// a White: oikade check refuses an HS.
+	// a White: oikade check refuses an HS in a decision, a look or a scene, and a flow that writes one
+	// fails its run.
 	ColorTemperatureLight struct {
 		Hardware
 		On         Bool

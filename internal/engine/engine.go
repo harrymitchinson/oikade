@@ -630,6 +630,11 @@ type home struct {
 // home reads the devices, and the signals as last worked out. Call with e.mu held.
 func (e *Engine) home() *home {
 	devices := e.Store.Values()
+	for _, values := range devices {
+		if c, ok := capability.Shown(values); ok {
+			values[capability.Color] = c
+		}
+	}
 	e.addAverages(devices, e.Clock.Now())
 	h := &home{devices: devices, members: e.Store.Members(), signals: maps.Clone(e.signals.values)}
 	if len(e.signals.list) > 0 {

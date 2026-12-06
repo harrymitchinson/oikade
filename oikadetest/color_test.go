@@ -157,3 +157,54 @@ func TestAScenesColourBeatsTheDefaultLooks(t *testing.T) {
 	h.ExpectValue(LoungeLamp, oikade.HS(30, 60))
 	h.ExpectClaim(LoungeLamp, "scene/evening/rank/device/lounge-lamp/color", "Normal")
 }
+
+// A room's decision with a colour leaves it out on a bulb with no hue, where the white below it wins,
+// rather than writing a hue the bulb doesn't have.
+func TestARoomsDecidedColourSkipsABulbWithNoHue(t *testing.T) {
+	home := oikade.NewHome(oikade.Options{})
+	home.Decide(home.Room(LoungeRoom, oikade.Lights).Color).
+		Case("party", oikade.HS(300, 80), oikade.Daily("19:00", "23:00")).
+		Default(oikade.White(2700))
+	h := oikadetest.New(t, home, oikadetest.Options{Start: at6pm, Devices: []oikadetest.Device{
+		{Hardware: "lounge-lamp", Room: "lounge", Capabilities: colourLight,
+			Values: map[string]any{colorTemperature: 4000.0}},
+		{Hardware: "lounge-bulb", Room: "lounge", Capabilities: []string{on, brightness, colorTemperature},
+			Values: map[string]any{colorTemperature: 4000.0}},
+	}})
+	h.ExpectValue(LoungeBulb, oikade.White(2700))
+	h.Advance(90 * time.Minute)
+	h.ExpectValue(LoungeLamp, oikade.HS(300, 80))
+	h.ExpectValue(LoungeBulb, oikade.White(2700))
+	h.Restart()
+	h.Advance(time.Minute)
+	h.ExpectValue(LoungeBulb, oikade.White(2700))
+}
+
+// A condition reads a light's colour as it shows it, and a flow's read of it outlives a restart.
+func TestALightsColourCanBeRead(t *testing.T) {
+	home := oikade.NewHome(oikade.Options{})
+	home.Decide(HallLamp).
+		Case("matching", true, oikade.ConditionFunc("lamp is blue", func(s oikade.Snapshot) bool {
+			return s.Get(LoungeLamp) == oikade.HS(230, 70)
+		})).
+		Default(false)
+	home.Flow("echo", func(r *oikade.FlowRun) {
+		c := r.Get(LoungeLamp)
+		r.Sleep(time.Hour)
+		r.Set(LoungeStrip.To(c))
+	}).At(oikade.Clock("19:00"))
+	h := oikadetest.New(t, home, oikadetest.Options{Start: at6pm, Devices: []oikadetest.Device{
+		{Hardware: "lounge-lamp", Capabilities: colourLight, Values: map[string]any{colorTemperature: 4000.0}},
+		{Hardware: "lounge-strip", Capabilities: []string{on, hue, saturation},
+			Values: map[string]any{hue: 0.0, saturation: 0.0}},
+		{Hardware: "hall-lamp", Capabilities: []string{on}, Values: map[string]any{on: false}},
+	}})
+	h.ExpectValue(HallLamp, false)
+	h.Set(LoungeLamp, oikade.HS(230, 70))
+	h.ExpectValue(HallLamp, true)
+
+	h.Advance(61 * time.Minute)
+	h.Restart()
+	h.Advance(time.Hour)
+	h.ExpectValue(LoungeStrip, oikade.HS(230, 70))
+}

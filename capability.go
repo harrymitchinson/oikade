@@ -36,6 +36,16 @@ func (c LightColor) String() string { return c.internal().String() }
 // MarshalText is String, which a decision's Default is saved as.
 func (c LightColor) MarshalText() ([]byte, error) { return []byte(c.String()), nil }
 
+// UnmarshalText reads a colour as String writes it, as a flow's journal keeps one it read.
+func (c *LightColor) UnmarshalText(b []byte) error {
+	v, err := capability.ParseColor(string(b))
+	if err != nil {
+		return err
+	}
+	*c = publicColor(v)
+	return nil
+}
+
 func (c LightColor) internal() capability.LightColor {
 	if c.white {
 		return capability.White(c.kelvin)

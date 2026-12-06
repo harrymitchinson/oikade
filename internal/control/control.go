@@ -272,8 +272,10 @@ type Arbiter struct {
 	clock    Clock
 	st       State
 	// fits is what the device can be of a value, and the limit that holds it there, or nil for any
-	// value. It's the driver's to say, so it isn't saved.
-	fits Fit
+	// value, and takes whether it can be a value at all, or nil for any. They're the driver's to say,
+	// so they aren't saved.
+	fits  Fit
+	takes func(v float64) bool
 }
 
 // Fit is what a device can be of v, and the limit that holds it there, if one does: a value past
@@ -308,6 +310,11 @@ func (a *Arbiter) Covers(r *capability.Range) {
 // Fits says what the device can be of each value, as Covers does for a range, for a value that isn't
 // a plain number, such as a colour. Nil is any value.
 func (a *Arbiter) Fits(f Fit) { a.fits = f }
+
+// Takes says which values the device can be at all, or nil for any. A claim of one it can't be, as a
+// colour is to a light with no hue, doesn't count, so whatever is below it wins, and a default it
+// can't be is none.
+func (a *Arbiter) Takes(f func(v float64) bool) { a.takes = f }
 
 // Within is the Fit of a range: a value past it is its end.
 func Within(r capability.Range) Fit {
@@ -542,7 +549,7 @@ func (a *Arbiter) Decide() Decision {
 func (a *Arbiter) winner(skip int) (float64, Level, string, bool) {
 	best := -1
 	for i, c := range a.st.Claims {
-		if i == skip {
+		if i == skip || a.takes != nil && !a.takes(c.Value) {
 			continue
 		}
 		if best < 0 || !a.beats(a.st.Claims[best], c) {
@@ -550,7 +557,7 @@ func (a *Arbiter) winner(skip int) (float64, Level, string, bool) {
 		}
 	}
 	if best < 0 {
-		return a.settings.Default, LevelDefault, "", !a.settings.NoDefault
+		return a.settings.Default, LevelDefault, "", !a.settings.NoDefault && (a.takes == nil || a.takes(a.settings.Default))
 	}
 	c := a.st.Claims[best]
 	return c.Value, c.Level, c.Source, true

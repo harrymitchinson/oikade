@@ -89,7 +89,7 @@ func TestEveryCapabilityButLinkQualityHasAMatterAttribute(t *testing.T) {
 		m := registry[name].Matter
 		switch {
 		case name == Color || PartOf(name) == Color:
-			// Color Control comes with the bridge's colour lights (OIK-22).
+			// The bridge has no Color Control yet.
 		case name == LinkQuality && m != nil:
 			t.Errorf("%s has a Matter attribute", name)
 		case name != LinkQuality && (m == nil || m.Cluster == "" || m.Attribute == "" || m.ClusterID == 0):

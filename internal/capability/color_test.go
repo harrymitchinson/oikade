@@ -128,3 +128,32 @@ func TestAColourIsWrittenAsWhatTheLightHas(t *testing.T) {
 		t.Error("color is reportable, or its parts aren't its")
 	}
 }
+
+// A platform that keeps hue and saturation whole reports a colour written to hundredths as the
+// nearest whole ones, which is still the write.
+func TestAColourKeptWholeIsTheOneWritten(t *testing.T) {
+	if !NearColor(HS(31, 52), HS(30.67, 52.31)) || !NearColor(HS(0, 80), HS(359.6, 80)) {
+		t.Error("whole degrees and percent aren't the write")
+	}
+}
+
+func TestALightReportsAColourAsItsParts(t *testing.T) {
+	full := []string{ColorTemperature, Hue, Saturation}
+	got, err := LightReport(full, map[string]any{Color: HS(230, 70), On: true})
+	if err != nil || len(got) != 4 || got[ColorTemperature] != nil || got[Hue] != 230.0 || got[On] != true {
+		t.Errorf("a colour reports %v, %v", got, err)
+	}
+	if _, present := got[ColorTemperature]; !present {
+		t.Error("a colour leaves the colour temperature as it was")
+	}
+	got, _ = LightReport(full, map[string]any{Color: "White(2700)"})
+	if len(got) != 1 || got[ColorTemperature] != 2700.0 {
+		t.Errorf("a white reports %v", got)
+	}
+	if got, _ := LightReport([]string{Hue, Saturation}, map[string]any{Hue: 10.0}); len(got) != 1 {
+		t.Errorf("a light with no colour temperature reports %v", got)
+	}
+	if _, err := LightReport(full, map[string]any{Color: "Red"}); err == nil {
+		t.Error("a light reported a colour that isn't one")
+	}
+}

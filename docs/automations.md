@@ -415,8 +415,8 @@ home.Flow("party", func(r *oikade.FlowRun) {
 
 - **A colour is written as one set:** a white as the light's `color-temperature`, and a colour as its `hue` and `saturation`. A tap on a colour in an app is one [outside change](#arbitration) of the light's colour, not of half of it.
 - **A light shows what it can.** A white warmer or cooler than the light goes is written as the nearest it goes, which `oikade status` says, and its report of that isn't an outside change. A light with no colour temperature shows a white as that white's colour.
-- **A light with no hue takes no `HS`.** `oikade check` refuses one on a light your code declares a `ColorTemperatureLight`, and a room's or group's `HS` leaves such a light out, so its colour stays with whatever sets it below.
-- **A colour can't be read** in a condition, and a light's colour temperature, hue and saturation have no fields of their own.
+- **A light with no hue takes no `HS`.** `oikade check` refuses one in a decision, a look or a scene of a light your code declares a `ColorTemperatureLight`, and a flow that writes one to it fails its run. A room's or group's `HS` leaves such a light out, so its colour stays with whatever sets it below.
+- **`s.Get(LoungeLamp.Color)` is the colour the light shows:** a white while it has a colour temperature, and otherwise its hue and saturation, as it reports them, so compare it with care. Its colour temperature, hue and saturation have no fields of their own.
 
 ## Groups and rooms
 

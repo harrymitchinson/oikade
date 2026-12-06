@@ -251,13 +251,16 @@ func (h *Home) Writes() []Write {
 	out := make([]Write, 0, len(writes))
 	for i := 0; i < len(writes); i++ {
 		w := writes[i]
-		switch w.Capability {
-		case capability.ColorTemperature:
-			w.Capability, w.Value = capability.Color, capability.White(w.Value.(float64))
-		case capability.Hue:
-			if i+1 < len(writes) && writes[i+1].Capability == capability.Saturation && writes[i+1].Device == w.Device &&
-				writes[i+1].Time.Equal(w.Time) {
-				w.Capability, w.Value = capability.Color, capability.HS(w.Value.(float64), writes[i+1].Value.(float64))
+		f, isNumber := w.Value.(float64)
+		switch {
+		case !isNumber:
+		case w.Capability == capability.ColorTemperature:
+			w.Capability, w.Value = capability.Color, capability.White(f)
+		case w.Capability == capability.Hue && i+1 < len(writes):
+			next := writes[i+1]
+			if s, ok := next.Value.(float64); ok && next.Capability == capability.Saturation && next.Device == w.Device &&
+				next.Time.Equal(w.Time) {
+				w.Capability, w.Value = capability.Color, capability.HS(f, s)
 				i++
 			}
 		}
