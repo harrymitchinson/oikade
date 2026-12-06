@@ -269,6 +269,12 @@ The Matter stack is Oikade's own, in `internal/matter`, built from the Matter Co
 
 Primitives, certificates and setup payloads are checked against published vectors. PASE, CASE with its resumption, and the encrypted message are checked against handshakes recorded with chip-tool, which connectedhomeip's own tests don't pin (`internal/matter/securechannel/testdata`, OIK-306).
 
+`internal/matter/clusters` serves the clusters a bridged device can have: On/Off, Level Control, Color Control, Boolean State, Occupancy Sensing, Temperature, Relative Humidity and Illuminance Measurement, Thermostat, Door Lock, Window Covering and Power Source.
+
+- **Color Control** has colour temperature, xy, and hue and saturation, as the light has them. A command to one view sets the others to the same colour, and ColorMode to the one it set, so a controller that writes hue and saturation reads xy back. A colour temperature lands within the light's physical range (OIK-22).
+- **`internal/color`** is the one place a light's colour is converted: between kelvin and mireds, xy, and hue and saturation, over a wide-gamut RGB, and to the nearest a light's gamut holds.
+- **A move or step goes at once to where it ends,** since the bridge can't run a transition on the device, and one with no end, such as MoveHue, does nothing.
+
 ### The bridge in the host
 
 `internal/host/matter.go`'s `matterBridge` wraps `matterbridge.Bridge`, a `driver.Sink` of the hub, and calls its `Apply` with what the registry says whenever the registry or a device's discovery changes.

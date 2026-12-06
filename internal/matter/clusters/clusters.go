@@ -31,7 +31,7 @@ var names = map[uint32]string{
 	IDGroupKeyManagement: "group_key_management", IDBooleanState: "boolean_state",
 	IDTemperatureMeasurement: "temperature_measurement", IDRelativeHumidityMeasurement: "relative_humidity_measurement",
 	IDOccupancySensing: "occupancy_sensing", IDThermostat: "thermostat", IDDoorLock: "door_lock",
-	IDWindowCovering: "window_covering",
+	IDWindowCovering: "window_covering", IDColorControl: "color_control", IDIlluminanceMeasurement: "illuminance_measurement",
 }
 
 // Name is the snake-case name of a cluster a node serves, such as on_off, and "other" for any
