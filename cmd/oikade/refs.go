@@ -152,6 +152,16 @@ func valueOf(device, name, raw string) (any, error) {
 	}
 	value := parseValue(raw)
 	switch spec.Kind {
+	case capability.KindColor:
+		c, err := capability.Validate(name, raw)
+		if err != nil {
+			part := func(name string) capability.Spec { s, _ := capability.Lookup(name); return s }
+			k, h, s := part(capability.ColorTemperature), part(capability.Hue), part(capability.Saturation)
+			return nil, cli.Errorf("%s takes White(%g to %g) or HS(%g to %g, %g to %g), not %s",
+				ref, k.Min, k.Max, h.Min, h.Max, s.Min, s.Max, raw).
+				WithHint("oikade set %s 'White(2700)' or 'HS(230, 70)'", ref)
+		}
+		return c.(capability.LightColor).String(), nil
 	case capability.KindBool:
 		if _, ok := value.(bool); !ok {
 			return nil, cli.Errorf("%s takes true or false, not %s", ref, raw)

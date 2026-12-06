@@ -63,6 +63,15 @@ type Snapshot struct {
 	LastSeen     time.Time
 }
 
+// Value is what the device last reported of a capability: for a colour, what its parts show.
+func (s Snapshot) Value(name string) (any, bool) {
+	if name == capability.Color {
+		return capability.Shown(s.Values)
+	}
+	v, ok := s.Values[name]
+	return v, ok
+}
+
 type entry struct {
 	Snapshot
 }

@@ -231,6 +231,26 @@ func PartOf(name string) string {
 	return ""
 }
 
+// ColorOfPart is the colour to set in place of a set of one of its parts, with the other part as
+// the device's values have it: White(2700) for a colour temperature of 2700, and HS(200, 70) for a
+// hue of 200 on a light whose saturation is 70. A part neither gives is named, as in
+// HS(200, saturation).
+func ColorOfPart(part string, v any, values map[string]any) string {
+	number := func(v any, name string) string {
+		if f, ok := toFloat(v); ok {
+			return colorNumber(f)
+		}
+		return name
+	}
+	switch part {
+	case Hue:
+		return "HS(" + number(v, "hue") + ", " + number(values[Saturation], "saturation") + ")"
+	case Saturation:
+		return "HS(" + number(values[Hue], "hue") + ", " + number(v, "saturation") + ")"
+	}
+	return "White(" + number(v, "kelvin") + ")"
+}
+
 // Reportable says a device can report a capability: it's known, and not one a home writes as
 // others, as Color is.
 func Reportable(name string) bool {

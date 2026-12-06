@@ -337,6 +337,48 @@ func TestSetPastTheDevicesRangeSaysItGoesNoFurther(t *testing.T) {
 	}
 }
 
+// A light's colour is one value: the answer names it, a rounding of it is it, a white the light goes
+// no warmer than says so and exits 0, and one that isn't a colour says what one is.
+func TestSetOfALightsColourNamesIt(t *testing.T) {
+	command := []api.Claim{{Source: "command", Level: "Override", Value: "HS(230, 70)", Winner: true}}
+	for _, tc := range []struct {
+		name, capability, value string
+		outcome                 *api.Capability
+		code                    int
+		says                    string
+	}{
+		{
+			"colour", "color", "HS(230,70)",
+			&api.Capability{Name: "color", Value: "HS(230, 70)", Level: "Override", Claims: command},
+			0, "hardware/hue/0x2/color is HS(230, 70): oikade set holds it\n",
+		},
+		{
+			"rounded", "color", "HS(230, 70)", &api.Capability{Name: "color", Value: "HS(229.98, 70.02)"},
+			0, "hardware/hue/0x2/color is HS(229.98, 70.02)\n",
+		},
+		{
+			"warmest", "color", "White(2000)", &api.Capability{Name: "color", Value: "White(2237)", Limit: "RangeMin"},
+			0, "hardware/hue/0x2/color is White(2237), not White(2000): the device goes no warmer\n",
+		},
+		{
+			"not a colour", "color", "red", nil, 1,
+			"Error: hardware/hue/0x2/color takes White(1000 to 20000) or HS(0 to 360, 0 to 100), not red\n" +
+				"Hint: oikade set hardware/hue/0x2/color 'White(2700)' or 'HS(230, 70)'\n",
+		},
+		{
+			"too warm", "color", "White(500)", nil, 1,
+			"Error: hardware/hue/0x2/color takes White(1000 to 20000) or HS(0 to 360, 0 to 100), not White(500)\n" +
+				"Hint: oikade set hardware/hue/0x2/color 'White(2700)' or 'HS(230, 70)'\n",
+		},
+	} {
+		dir := aSetHost(t, api.Response{Outcome: tc.outcome})
+		out, errs, code := runOikade(t, cli.Plain, "set", "hardware/hue/0x2/"+tc.capability, tc.value, "--data-dir", dir)
+		if code != tc.code || errs+out != tc.says {
+			t.Errorf("%s: exit %d:\n%s%s\nwant exit %d:\n%s", tc.name, code, errs, out, tc.code, tc.says)
+		}
+	}
+}
+
 // aSetHost is a host that answers every set with resp.
 func aSetHost(t *testing.T, resp api.Response) (dir string) {
 	t.Helper()

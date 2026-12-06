@@ -378,8 +378,8 @@ func took(name string, c api.Capability, asked any) bool {
 	if stuck(name, c.Value, asked) {
 		return true
 	}
-	got, ok := c.Value.(float64)
-	a, ok2 := asked.(float64)
+	got, ok := ranged(name, c.Value)
+	a, ok2 := ranged(name, asked)
 	switch {
 	case !ok || !ok2:
 		return false
@@ -389,6 +389,23 @@ func took(name string, c api.Capability, asked any) bool {
 		return a < got
 	}
 	return false
+}
+
+// ranged is a value as the number a device's range holds: for a colour, a white's kelvin.
+func ranged(name string, v any) (float64, bool) {
+	if name == capability.Color {
+		c, ok := colorValue(v)
+		return c.Kelvin, ok && c.White
+	}
+	f, ok := v.(float64)
+	return f, ok
+}
+
+// colorValue reads a colour as the host sends it, White(2700) or HS(230, 70).
+func colorValue(v any) (capability.LightColor, bool) {
+	s, _ := v.(string)
+	c, err := capability.ParseColor(s)
+	return c, err == nil
 }
 
 // outcome says what a set left the capability at, and why, rather than what it asked for.
@@ -433,8 +450,15 @@ func outcome(device, name string, asked any, c *api.Capability) string {
 }
 
 // rounded reports whether a number the device reported is the one asked for, as a driver rounds it:
-// brightness 33 comes back as 33.1.
+// brightness 33 comes back as 33.1. A colour is near the one asked, or, asked a white, that white as
+// a light without colour temperature shows it.
 func rounded(name string, reported, asked any) bool {
+	if name == capability.Color {
+		r, ok := colorValue(reported)
+		a, ok2 := colorValue(asked)
+		shown := capability.ForLight([]string{capability.Hue}, a)
+		return ok && ok2 && (capability.NearColor(r, a) || capability.NearColor(r, shown))
+	}
 	r, ok := reported.(float64)
 	a, ok2 := asked.(float64)
 	return ok && ok2 && capability.Near(name, r, a)
