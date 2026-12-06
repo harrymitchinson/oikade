@@ -31,7 +31,7 @@ The plugin SDK, the conformance suite and the simswitch fixture are Go, in the s
 | Pages (`pages.yml`) | Publishes `site/` to oikade.dev, whose go-import tag tells Go the module `oikade.dev` is this repo | Main, when `site/` or `pages.yml` changes, or by hand |
 | Review gate (`review-gate.yml`) | "Approved by the owner", a required check | Every PR ([docs/planning.md](docs/planning.md#the-review-gate)) |
 
-A PR or merge that changes only docs and planning files (Markdown, `docs/`, `.claude/`, `hack/plan`) skips Tests and Lint's Go jobs (`changes.yml`), but not `make test-hack`, and runs `make test-docs` in place of `make test`: the packages whose tests read the docs, such as `oikadetest`'s check of the README's test. A test that names a Markdown file needs its package in the Makefile's `DOCS_TEST_PACKAGES`, which `test/repo` checks.
+A PR or merge that changes only docs and planning files (Markdown, `docs/`, `.claude/`, `hack/plan`) skips Tests and Lint's Go jobs (`changes.yml`), but not `make test-hack`, and runs `make test-docs` in place of `make test`: the packages whose tests read the docs, such as `oikadetest`'s check of the README's test. A test that names one of those files needs its package in the Makefile's `DOCS_TEST_PACKAGES`, which `test/repo` checks.
 
 ## Versioning
 

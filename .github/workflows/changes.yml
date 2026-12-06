@@ -1,9 +1,9 @@
 name: Changes
 
 # A PR, or merge to main, that touches only docs and planning files can break
-# only the tests that read the docs, so Tests runs just those (make test-docs),
-# and Tests and Lint skip their other Go jobs. Skipped jobs still report, so
-# hack/plan merge sees the checks.
+# only the tests that read the docs, so Tests runs just those (make test-docs)
+# in place of its Go jobs, and Lint skips its Go jobs. Skipped jobs still
+# report, so hack/plan merge sees the checks.
 on:
   workflow_call:
     outputs:

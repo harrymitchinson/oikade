@@ -51,7 +51,7 @@ DOCS_TEST_PACKAGES = ./cmd/oikade ./contract/v1 ./internal/capability ./oikadete
 
 .PHONY: test-docs
 test-docs: ## Run the tests that read the docs.
-	go test -count=1 $(DOCS_TEST_PACKAGES)
+	go test -count=1 -parallel 8 -timeout 20m $(DOCS_TEST_PACKAGES)
 
 # The race detector, on everything but test/host and test/cli, which take minutes under it and have
 # a target of their own.

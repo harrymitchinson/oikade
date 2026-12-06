@@ -90,11 +90,12 @@ func TestTheDashboardQueriesCapabilitiesThatExist(t *testing.T) {
 	}
 }
 
-// mdPath is a string that names a Markdown file, such as "../README.md", or ".md".
-var mdPath = regexp.MustCompile(`"[^"\s]*\.md"`)
+// docsPath is a string that names what changes.yml counts as docs, such as "../README.md", ".md",
+// "docs" or ".claude/settings.json".
+var docsPath = regexp.MustCompile(`"(?:[^"\s]*\.md|(?:[^"\s]*/)?(?:docs|\.claude|LICENSE|hack/plan)(?:/[^"\s]*)?)"`)
 
 // A PR that changes only docs runs make test-docs, not make test, so its DOCS_TEST_PACKAGES are the
-// packages with a test that names a Markdown file. This file names one too.
+// packages with a test that names a docs file. This file names one too.
 func TestTheDocsTestsAreThoseThatReadTheDocs(t *testing.T) {
 	makefile, err := os.ReadFile(filepath.Join(root, "Makefile"))
 	if err != nil {
@@ -118,10 +119,10 @@ func TestTheDocsTestsAreThoseThatReadTheDocs(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			// What go list ./... skips, and the plan and what builds leave, from the root.
+			// What go list ./... skips, what make test leaves out, and the plan and what builds leave.
 			name := d.Name()
 			if rel != "." && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata" ||
-				slices.Contains([]string{"plan", "bin", "dist"}, rel)) {
+				slices.Contains([]string{"plan", "bin", "dist", filepath.Join("test", "journeys")}, rel)) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -133,7 +134,7 @@ func TestTheDocsTestsAreThoseThatReadTheDocs(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if mdPath.Match(raw) {
+		if docsPath.Match(raw) {
 			readers[filepath.Dir(rel)] = rel
 		}
 		return nil
@@ -143,13 +144,13 @@ func TestTheDocsTestsAreThoseThatReadTheDocs(t *testing.T) {
 	}
 	for dir, file := range readers {
 		if !listed[dir] {
-			t.Errorf("%s names a Markdown file, but the Makefile's DOCS_TEST_PACKAGES doesn't have ./%s, "+
+			t.Errorf("%s names a docs file, but the Makefile's DOCS_TEST_PACKAGES doesn't have ./%s, "+
 				"so a docs-only PR doesn't run it", file, filepath.ToSlash(dir))
 		}
 	}
 	for dir := range listed {
 		if _, ok := readers[dir]; !ok {
-			t.Errorf("the Makefile's DOCS_TEST_PACKAGES has ./%s, whose tests name no Markdown file", filepath.ToSlash(dir))
+			t.Errorf("the Makefile's DOCS_TEST_PACKAGES has ./%s, whose tests name no docs file", filepath.ToSlash(dir))
 		}
 	}
 }
