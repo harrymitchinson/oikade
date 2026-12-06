@@ -77,6 +77,7 @@ Run the `code-review` skill (`/code-review`) on the branch and fix or explain ea
 ```bash
 make test                # Unit and integration tests, with a real host and simulated devices
 make test-conformance    # The plugin contract
+make test-docs           # The tests that read the docs, which a docs-only PR runs in place of make test
 make test-race           # The tests in this process, under the race detector
 make test-race-binaries  # test/host and test/cli, with the race detector in every binary (nightly in CI)
 make test-hack           # The hack/ scripts, no denied gh writes in skills and AGENTS.md, and no links to Linear anywhere

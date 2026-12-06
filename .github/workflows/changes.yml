@@ -1,7 +1,8 @@
 name: Changes
 
-# Docs and planning changes can't break Go, so Tests and Lint skip their jobs
-# for PRs, and merges to main, that touch nothing else. Skipped jobs still
+# A PR, or merge to main, that touches only docs and planning files can break
+# only the tests that read the docs, so Tests runs just those (make test-docs)
+# in place of its Go jobs, and Lint skips its Go jobs. Skipped jobs still
 # report, so hack/plan merge sees the checks.
 on:
   workflow_call:
@@ -39,7 +40,6 @@ jobs:
           # into. On main, HEAD is a squash merge, and HEAD^1 main before it.
           # --no-renames lists both sides, so moving code into docs/ counts.
           files=$(git diff --no-renames --name-only HEAD^1 HEAD)
-          # contract/v1's tests check docs/plugin-contract.md, so it counts as code
-          code=$(grep -vE '\.md$|^docs/|^\.claude/|^hack/plan$|^LICENSE$' <<<"$files"; grep -Fx docs/plugin-contract.md <<<"$files" || true)
+          code=$(grep -vE '\.md$|^docs/|^\.claude/|^hack/plan$|^LICENSE$' <<<"$files" || true)
           echo "$code"
           if [ -n "$code" ]; then echo code=true; else echo code=false; fi >>"$GITHUB_OUTPUT"

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,6 +86,71 @@ func TestTheDashboardQueriesCapabilitiesThatExist(t *testing.T) {
 			if _, ok := capability.Lookup(name); !ok {
 				t.Errorf("the dashboard queries capability %q, which the registry doesn't have", name)
 			}
+		}
+	}
+}
+
+// docsPath is a string that names what changes.yml counts as docs, such as "../README.md", ".md",
+// "docs" or ".claude/settings.json".
+var docsPath = regexp.MustCompile(`"(?:[^"\s]*\.md|(?:[^"\s]*/)?(?:docs|\.claude|LICENSE|hack/plan)(?:/[^"\s]*)?)"`)
+
+// A PR that changes only docs runs make test-docs, not make test, so its DOCS_TEST_PACKAGES are the
+// packages with a test that names a docs file. This file names one too.
+func TestTheDocsTestsAreThoseThatReadTheDocs(t *testing.T) {
+	makefile, err := os.ReadFile(filepath.Join(root, "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^DOCS_TEST_PACKAGES = (.+)$`).FindSubmatch(makefile)
+	if m == nil {
+		t.Fatal("the Makefile has no DOCS_TEST_PACKAGES")
+	}
+	listed := map[string]bool{}
+	for pkg := range strings.FieldsSeq(string(m[1])) {
+		listed[filepath.Clean(pkg)] = true
+	}
+	readers := map[string]string{}
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			// What go list ./... skips, what make test leaves out, and the plan and what builds leave.
+			name := d.Name()
+			if rel != "." && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata" ||
+				slices.Contains([]string{"plan", "bin", "dist", filepath.Join("test", "journeys")}, rel)) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		raw, err := os.ReadFile(path) //nolint:gosec // the repo's own files
+		if err != nil {
+			return err
+		}
+		if docsPath.Match(raw) {
+			readers[filepath.Dir(rel)] = rel
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dir, file := range readers {
+		if !listed[dir] {
+			t.Errorf("%s names a docs file, but the Makefile's DOCS_TEST_PACKAGES doesn't have ./%s, "+
+				"so a docs-only PR doesn't run it", file, filepath.ToSlash(dir))
+		}
+	}
+	for dir := range listed {
+		if _, ok := readers[dir]; !ok {
+			t.Errorf("the Makefile's DOCS_TEST_PACKAGES has ./%s, whose tests name no docs file", filepath.ToSlash(dir))
 		}
 	}
 }
