@@ -4,8 +4,8 @@
 # them, that a feature stops after two failed jobs, that a question pauses it
 # until the user comments, that a usage limit or a spent budget starts
 # nothing, that a red main or a red PR is fixed before anything is built,
-# that stream follows the jobs as they work, and that a closed issue's
-# question leaves the inbox. claude, launchctl, osascript and gh are stubs on
+# that designs get revisions, steps and drafts, that stream follows the jobs
+# as they work, and that a closed issue's question leaves the inbox. claude, launchctl, osascript and gh are stubs on
 # PATH, and so is hack/plan, so nothing reaches Claude, launchd or GitHub. Run
 # by make test-hack.
 set -euo pipefail
@@ -33,11 +33,13 @@ fail() { echo "FAIL: $*" >&2; failed=1; }
 # that of a merge running here as $MERGE_PID; stream, which logs some of a session,
 # then the rest once released; or late or late-fail, which take another turn
 # after the summary, as a background review can make a session do, that
-# succeeds or runs out of budget.
+# succeeds or runs out of budget. A design job's modes are planned, which
+# changes nothing, steps, which adds a step line, reply, which comments as the
+# agent, and draft, which moves the issue to Design Review.
 cat >"$tmp/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 for last; do :; done
-issue=${last#/work }
+issue=${last#/* }
 issue=${issue%% *}
 echo "$issue|$*" >>"$STUB_LOG"
 echo "env|${OIKADE_FACTORY_JOB:-}" >>"$STUB_LOG"
@@ -78,6 +80,23 @@ stream)
 	ok 2 '{"outcome":"merged","prs":["#4"],"summary":"Built the stream.","decisions":[],"questions":["Which width?"]}'
 	;;
 nothing) ok 0.1 '{"outcome":"nothing","summary":"It was claimed.","decisions":[],"questions":[]}' ;;
+planned) ok 1 '{"outcome":"planned","summary":"Planned it.","decisions":[],"questions":[]}' ;;
+steps)
+	printf '\n## Steps\n\n- [ ] Build it: all of it. Acceptance: it works (unit)\n' >>"$(compgen -G "$PLAN_DIR/*/$issue-*/issue.md" | head -1)"
+	ok 1 '{"outcome":"planned","summary":"Wrote its steps.","decisions":[],"questions":[]}'
+	;;
+reply)
+	c="$(compgen -G "$PLAN_DIR/*/$issue-*" | head -1)/comments"
+	mkdir -p "$c"
+	t=$(date -u +%FT%TZ)
+	printf -- '---\nauthor: "Oikade Agent"\ncreated: "%s"\n---\n\nRevised it.\n' "$t" >"$c/${t//:/-}-oikade-agent.md"
+	ok 1 '{"outcome":"planned","summary":"Revised the design.","decisions":["Kept it small"],"questions":[]}'
+	;;
+draft)
+	mkdir -p "$PLAN_DIR/design-review"
+	mv "$PLAN_DIR"/backlog/"$issue"-* "$PLAN_DIR/design-review/"
+	ok 1 '{"outcome":"planned","summary":"Drafted a design.","decisions":[],"questions":[]}'
+	;;
 merged) ok 2 '{"outcome":"merged","prs":["#2"],"summary":"Built the step.","decisions":["Kept the old name"],"questions":[]}' ;;
 asked)
 	d=$(compgen -G "$PLAN_DIR/*/$issue-*" | head -1)
@@ -117,7 +136,7 @@ sync)
 	if [[ -s "$MODES/sync-release" ]]; then
 		i=$(cat "$MODES/sync-release")
 		touch "$MODES/release-$i"
-		while pgrep -f "/bin/claude -p .*/work $i --factory" >/dev/null; do sleep 0.05; done
+		while pgrep -f "/bin/claude -p .*/[a-z]* $i --factory" >/dev/null; do sleep 0.05; done
 	fi
 	;;
 esac
@@ -194,6 +213,29 @@ pr() {
 				conclusion: (if .s == "RUNNING" then "" else .s end)}]}' >"$MODES/pr-$n.json"
 }
 
+# issue STATUS ID [FRONT_MATTER]...: an issue in STATUS's folder, with these
+# lines in its front matter.
+issue() {
+	local d="$PLAN_DIR/$1/$2-an-issue"
+	mkdir -p "$d/comments"
+	{
+		echo ---
+		echo "title: \"$2\""
+		shift 2
+		[[ $# -eq 0 ]] || printf '%s\n' "$@"
+		printf -- '---\n\nThe issue.\n'
+	} >"$d/issue.md"
+}
+APPROVED='status-history: ["2026-12-01T00:00:00Z Backlog -> Design Review by Oikade Agent", "2026-12-02T00:00:00Z Design Review -> Todo by the user"]'
+
+# comment ID AUTHOR TIME: a comment on ID.
+comment() {
+	local c
+	c="$(compgen -G "$PLAN_DIR/*/$1-*" | head -1)/comments"
+	mkdir -p "$c"
+	printf -- '---\nauthor: "%s"\ncreated: "%s"\n---\n\nA comment.\n' "$2" "$3" >"$c/${3//:/-}-$(tr ' ' - <<<"$2").md"
+}
+
 # within SECONDS CMD...: wait for CMD to succeed.
 within() {
 	local i
@@ -210,7 +252,7 @@ stream_ended() { ! kill -0 "$spid" 2>/dev/null; }
 gone() {
 	local i
 	for i in $(seq 100); do
-		pgrep -f "$tmp/bin/claude .*/work $1 --factory" >/dev/null || return 0
+		pgrep -f "$tmp/bin/claude .*/[a-z]* $1 --factory" >/dev/null || return 0
 		sleep 0.05
 	done
 	fail "the job on $1 didn't end"
@@ -991,6 +1033,135 @@ echo 'not json' >"$MODES/claims"
 tick
 [[ "$(started OIK-41)" == 0 ]] || fail "claims that can't be read should start no fix"
 grep -q "Could not read the claims" "$tmp/out" || fail "the tick should say it couldn't read the claims"
+
+# --- an approved design with no steps gets them before it's built
+fresh
+issue todo OIK-70 "$APPROVED"
+issue todo OIK-71 "$APPROVED"
+printf '\n## Steps\n\n- [ ] One: it. Acceptance: it works (unit)\n' >>"$PLAN_DIR/todo/OIK-71-an-issue/issue.md"
+issue todo OIK-72
+issue todo OIK-73 "$APPROVED"
+issue todo OIK-74 'parent: "OIK-73"'
+ready OIK-70 OIK-71 OIK-72 OIK-73
+mode OIK-70 steps
+for i in 71 72 73; do mode "OIK-$i" hang; done
+FACTORY_JOBS=4 tick
+logged "/design OIK-70 --factory steps" || fail "an approved design with no steps should get a job that writes them"
+logged "/work OIK-70" && fail "an approved design with no steps shouldn't be built yet"
+grep -qF "Started a job on OIK-70 to write its steps, as the user approved its design" "$tmp/out" || fail "the tick should say why it started a design job, got: $(cat "$tmp/out")"
+logged "/work OIK-71 --factory" || fail "an approved design with steps should be built"
+logged "/work OIK-72 --factory" || fail "a feature that never needed a design is its own step, and should be built"
+logged "/work OIK-73 --factory" || fail "an approved design whose steps are sub-issues should be built"
+gone OIK-70
+FACTORY_JOBS=4 tick
+logged "/work OIK-70 --factory" || fail "once its steps are written, the feature should be built"
+grep -q "OIK-70 writing steps  planned" <<<"$(factory report)" || fail "report should say a job wrote a design's steps"
+# A steps job that writes none failed, and stops the feature after two.
+fresh
+issue todo OIK-70 "$APPROVED"
+ready OIK-70
+mode OIK-70 planned
+tick
+gone OIK-70
+tick
+gone OIK-70
+tick
+[[ "$(started OIK-70)" == 2 ]] || fail "a steps job that writes none should be tried once more, got $(started OIK-70)"
+grep -q "left OIK-70's approved design with no steps" "$FACTORY_STATE/stopped/OIK-70" 2>/dev/null || fail "a feature whose steps jobs write none should stop, saying why"
+
+# --- the user's comment on a design gets a revision and a reply
+fresh
+for i in 75 76 77 78; do issue design-review "OIK-$i"; done
+comment OIK-75 "Oikade Agent" 2026-12-01T00:00:00Z
+comment OIK-75 "the user" 2026-12-02T00:00:00Z
+comment OIK-76 "the user" 2026-12-01T00:00:00Z
+comment OIK-76 "Oikade Agent" 2026-12-02T00:00:00Z
+comment OIK-77 "Oikade Agent" 2026-12-01T00:00:00Z
+comment OIK-78 "Oikade Agent" 2026-12-01T00:00:00Z
+comment OIK-78 "Harry" 2026-12-03T00:00:00Z
+mode OIK-75 reply
+mode OIK-78 hang
+tick
+logged "/design OIK-75 --factory revise" || fail "the user's comment on a design should get a job that revises it"
+grep -qF "Started a job on OIK-75 to revise its design, as the user commented on it" "$tmp/out" || fail "the tick should say why it revises a design, got: $(cat "$tmp/out")"
+logged "/design OIK-78 --factory revise" || fail "a comment the user wrote by hand should get a revision too"
+[[ "$(started OIK-76)$(started OIK-77)" == 00 ]] || fail "a design an agent has replied on since, or nobody else commented on, shouldn't be revised"
+grep -q "OIK-78 revising its design  started" <<<"$(factory status)" || fail "status should say a job is revising a design, got: $(factory status)"
+gone OIK-75
+tick
+[[ "$(started OIK-75)" == 1 ]] || fail "a design the job replied on shouldn't be revised again, got $(started OIK-75)"
+grep -q "Decided: Kept it small" <<<"$(factory report)" || fail "report should list what a design job decided"
+# A comment added by hand, with no time, counts from when it was written.
+printf 'Shorter, please.\n' >"$PLAN_DIR/design-review/OIK-77-an-issue/comments/reply.md"
+mode OIK-77 planned
+tick
+logged "/design OIK-77 --factory revise" || fail "a comment with no time, newer than the agent's, should get a revision"
+# A revision that doesn't reply failed.
+gone OIK-77
+tick
+grep -q "didn't reply to the user's comment on OIK-77" "$FACTORY_STATE/runs.jsonl" || fail "a revision that doesn't reply should fail, saying why"
+[[ "$(cat "$FACTORY_STATE/failures/OIK-77" 2>/dev/null)" == 1 ]] || fail "a revision that doesn't reply should count as the feature failing"
+
+# --- Backlog features get drafts while fewer than 5 designs wait
+fresh
+for i in 80 81 82; do issue design-review "OIK-$i"; done
+issue backlog OIK-83 'release: "v0.4.0"' 'status-history: ["2026-12-01T00:00:00Z Triage -> Backlog by the user"]'
+issue backlog OIK-84 'release: "v0.3.0"'
+issue backlog OIK-85 'parent: "OIK-83"'
+issue backlog OIK-86 'status-history: ["2026-12-01T00:00:00Z Backlog -> Design Review by Oikade Agent", "2026-12-02T00:00:00Z Design Review -> Backlog by the user"]'
+issue backlog OIK-87 'release: "Parked"'
+issue backlog OIK-88 'blocked-by: ["OIK-80"]'
+issue backlog OIK-89
+issue todo OIK-91 'status-history: ["2026-12-01T00:00:00Z Backlog -> Todo by Oikade Agent"]'
+mv "$PLAN_DIR/todo/OIK-91-an-issue" "$PLAN_DIR/backlog/"
+for i in 83 84 89; do mode "OIK-$i" hang; done
+tick
+[[ "$(started OIK-84)$(started OIK-83)" == 11 ]] || fail "two Backlog features should get drafts while 3 designs wait, got $(started OIK-84) on OIK-84 and $(started OIK-83) on OIK-83"
+logged "/design OIK-84 --factory draft" || fail "a draft should be a design job"
+[[ "$(grep -oE 'Started a job on OIK-8[34]' "$tmp/out" | head -1)" == "Started a job on OIK-84" ]] || fail "the earliest release should be drafted first, got: $(cat "$tmp/out")"
+for i in 85 86 87 88 91; do
+	[[ "$(started "OIK-$i")" == 0 ]] || fail "OIK-$i shouldn't be drafted: a sub-issue, sent back to Backlog, Parked, blocked or moved there by hand"
+done
+tick
+[[ "$(started OIK-89)" == 0 ]] || fail "running drafts should count toward the 5 designs, so OIK-89 waits"
+mkdir -p "$PLAN_DIR/todo"
+mv "$PLAN_DIR/backlog/OIK-84-an-issue" "$PLAN_DIR/design-review/"
+mv "$PLAN_DIR/backlog/OIK-83-an-issue" "$PLAN_DIR/todo/"
+release OIK-84
+release OIK-83
+mode OIK-89 draft
+tick
+[[ "$(started OIK-89)" == 1 ]] || fail "a draft that went to Todo should leave room for another, got $(started OIK-89)"
+gone OIK-89
+issue backlog OIK-92
+tick
+[[ "$(started OIK-92)" == 0 ]] || fail "5 designs in Design Review should start no draft"
+# A draft that leaves the feature in Backlog failed.
+fresh
+issue backlog OIK-83
+mode OIK-83 planned
+tick
+gone OIK-83
+tick
+grep -q "left OIK-83 in Backlog" "$FACTORY_STATE/runs.jsonl" || fail "a draft that leaves the feature in Backlog should fail, saying why"
+
+# --- design jobs run while main is red, and take no claim
+fresh
+runs Tests 101:failure
+mode OIK-90 hang
+issue todo OIK-70 "$APPROVED"
+issue design-review OIK-75
+comment OIK-75 "the user" 2026-12-02T00:00:00Z
+ready OIK-40 OIK-70
+mode OIK-40 hang
+mode OIK-70 hang
+mode OIK-75 claim
+FACTORY_WORKTREE="$tmp/wtgit" tick
+[[ "$(started OIK-90)$(started OIK-75)$(started OIK-70)$(started OIK-40)" == 1110 ]] ||
+	fail "a red main should hold builds but not design jobs, got $(started OIK-90) $(started OIK-75) $(started OIK-70) $(started OIK-40)"
+gone OIK-75
+FACTORY_WORKTREE="$tmp/wtgit" tick
+logged "plan|release OIK-75" && fail "a design job takes no claim, so its end shouldn't release one"
 
 # --- one tick at a time
 fresh

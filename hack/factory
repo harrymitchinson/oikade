@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # factory: keep agents working on the plan while the user is away. launchd runs
 # tick every few minutes, and each tick starts jobs: a fresh claude -p session
-# per feature, which builds one step or fixes what's red and exits, so no
-# session builds up context. How it works is in docs/planning.md's Factory
+# per feature, which builds one step, fixes what's red or moves a design along
+# and exits, so no session builds up context. How it works is in docs/planning.md's Factory
 # section.
 #
 # Usage: hack/factory <command>   (hack/factory help lists the commands)
@@ -15,6 +15,7 @@ DAY_BUDGET="${FACTORY_DAY_BUDGET:-300}"
 INTERVAL="${FACTORY_INTERVAL:-300}"
 FAILURES="${FACTORY_FAILURES:-2}"
 FIX_TRIES="${FACTORY_FIX_TRIES:-3}"
+DESIGNS="${FACTORY_DESIGNS:-5}"
 LIMIT_PAUSE="${FACTORY_LIMIT_PAUSE:-1800}"
 POLL="${FACTORY_POLL:-1}"
 LABEL="${FACTORY_LABEL:-dev.oikade.factory}"
@@ -31,10 +32,10 @@ MAIN_WORKFLOWS=(Tests Lint Journeys Fuzz)
 PLIST="${FACTORY_PLIST:-$HOME/Library/LaunchAgents/$LABEL.plist}"
 export PLAN_DIR="${PLAN_DIR:-$ROOT/plan}"
 
-# What a job reports when it ends: the work skill's Factory mode says what each
-# field holds.
+# What a job reports when it ends: the work and design skills' Factory modes
+# say what each field holds.
 SCHEMA='{"type":"object","properties":{
-"outcome":{"type":"string","enum":["merged","pr-open","asked","nothing","failed"]},
+"outcome":{"type":"string","enum":["merged","pr-open","planned","asked","nothing","failed"]},
 "prs":{"type":"array","items":{"type":"string"}},
 "summary":{"type":"string"},
 "decisions":{"type":"array","items":{"type":"string"}},
@@ -55,8 +56,11 @@ uuid() {
 	if command -v uuidgen >/dev/null; then uuidgen | tr '[:upper:]' '[:lower:]'; else cat /proc/sys/kernel/random/uuid; fi
 }
 
-# jq helpers for times stored as UTC ISO 8601, money, and what a job fixes.
-JQ_TIME='def fixing: if .fix then " fixing \(.fix)" else "" end;
+# jq helpers for times stored as UTC ISO 8601, money, and what a job does
+# other than build.
+JQ_TIME='def doing: if .fix then " fixing \(.fix)"
+	elif .design then " \({steps: "writing steps", revise: "revising its design", draft: "drafting a design"}[.design] // .design)"
+	else "" end;
 def ago: (now - fromdateiso8601) as $s
 	| if $s < 90 then "\($s | floor) s ago" elif $s < 5400 then "\($s / 60 | floor) min ago"
 	elif $s < 172800 then "\($s / 3600 | floor) h ago" else "\($s / 86400 | floor) days ago" end;
@@ -144,12 +148,18 @@ result() {
 }
 
 # finish JOB_FILE [WHY]: record a job that has ended, and act on how it went.
-# WHY says the user ended it, which is no failure of the feature's.
+# WHY says the user ended it, which is no failure of the feature's. A design
+# job that left its task undone failed, whatever it says, or the next tick
+# would start it again.
 finish() {
-	local job run
+	local job run left
 	job=$(jq -r .job "$1")
 	run=$(jq -c --arg ended "$(now)" --arg why "${2:-}" --argjson r "$(result "$STATE/logs/$job.out")" \
 		'. + {ended: $ended} + $r + (if $why != "" then {outcome: "stopped", error: $why} else {} end)' "$1")
+	if jq -e '.kind == "design" and (.outcome | IN("planned", "nothing"))' <<<"$run" >/dev/null; then
+		left=$(undone "$(jq -r .issue <<<"$run")" "$(jq -r .design <<<"$run")")
+		if [[ -n "$left" ]]; then run=$(jq -c --arg e "$left" '.outcome = "failed" | .error = $e' <<<"$run"); fi
+	fi
 	echo "$run" >>"$STATE/runs.jsonl"
 	rm -f "$1"
 	release_ours "$run"
@@ -173,9 +183,11 @@ repo() { if git -C "$WT" rev-parse --git-dir >/dev/null 2>&1; then echo "$WT"; e
 # release_ours RUN: give up the feature's claim if the job took it and left it
 # behind, which a claim taken while the job ran says, but never another
 # session's. A claim's commit says when it was taken. A job fixing a PR takes
-# no claim of its own, so only one hack/plan merge left behind is its.
+# no claim of its own, so only one hack/plan merge left behind is its, and a
+# design job takes none at all.
 release_ours() {
 	local issue sha t r subject host pid
+	[[ "$(jq -r .kind <<<"$1")" != design ]] || return 0
 	issue=$(jq -r .issue <<<"$1")
 	r=$(repo)
 	sha=$(git -C "$r" ls-remote origin "refs/heads/claim/$issue" 2>/dev/null | cut -f1) || true
@@ -197,11 +209,13 @@ release_ours() {
 	fi
 }
 
-# created FILE: a comment's time as digits, from its front matter or its name.
+# created FILE: a comment's time as digits, from its front matter, its name,
+# or else when it was last written, as for one the user added by hand.
 created() {
 	local t
 	t=$(digits "$(sed -n 's/^created: //p' "$1" | head -1)")
-	[[ -n "$t" ]] || t=$(digits "$(basename "$1" | cut -c1-20)")
+	[[ ${#t} == 14 ]] || t=$(digits "$(basename "$1" | cut -c1-20)")
+	[[ ${#t} == 14 ]] || t=$(date -u -r "$1" +%Y%m%d%H%M%S)
 	echo "$t"
 }
 
@@ -231,7 +245,7 @@ judge() {
 	issue=$(jq -r .issue <<<"$1")
 	outcome=$(jq -r .outcome <<<"$1")
 	case "$outcome" in
-	merged | pr-open | nothing) rm -f "$STATE/failures/$issue" ;;
+	merged | pr-open | planned | nothing) rm -f "$STATE/failures/$issue" ;;
 	asked)
 		rm -f "$STATE/failures/$issue"
 		{ asked_at "$issue" "$(jq -r .started <<<"$1")"; jq -r '.questions | join(" ")' <<<"$1"; } >"$STATE/waiting/$issue"
@@ -263,19 +277,13 @@ reap() {
 }
 
 # answered ISSUE: someone other than an agent has commented on the issue since
-# the question it waits on. A comment with no time counts if it's newer than
-# the wait.
+# the question it waits on.
 answered() {
-	local f t since
+	local f since
 	since=$(head -1 "$STATE/waiting/$1")
 	for f in $(comments "$1"); do
 		! by_agent "$f" || continue
-		t=$(created "$f")
-		if [[ -n "$t" ]]; then
-			if ((t > since)); then return 0; fi
-		elif [[ "$f" -nt "$STATE/waiting/$1" ]]; then
-			return 0
-		fi
+		if (($(created "$f") > since)); then return 0; fi
 	done
 	return 1
 }
@@ -324,28 +332,43 @@ room() {
 over_budget() { (($(room 0) == 0)); }
 paused() { [[ -e "$STATE/paused-until" ]] && (($(cat "$STATE/paused-until") > $(date +%s))); }
 
+JOB=""
+SESSION=""
+# run_job ISSUE PROMPT FIELDS: start PROMPT on ISSUE in a fresh claude -p
+# session, recorded as a job whose file has FIELDS too, and named JOB.
+run_job() {
+	local issue="$1" pid dir="$WT"
+	JOB="$(date -u +%Y%m%dT%H%M%SZ)-$issue"
+	SESSION=$(uuid)
+	[[ -d "$dir" ]] || dir="$ROOT"
+	(cd "$dir" && export OIKADE_FACTORY_JOB=1 && exec nohup claude -p --permission-mode auto --max-budget-usd "$JOB_BUDGET" \
+		--output-format stream-json --verbose --json-schema "$SCHEMA" --session-id "$SESSION" --name "factory $issue" \
+		--disallowedTools "Bash(hack/plan approve*)" "Bash(*/hack/plan approve*)" "Bash(* hack/plan approve*)" \
+		"Bash(hack/plan comment*)" "Bash(*/hack/plan comment*)" "Bash(* hack/plan comment*)" \
+		-- "$2" >"$STATE/logs/$JOB.out" 2>"$STATE/logs/$JOB.err" </dev/null) &
+	pid=$!
+	# Written whole, so stream never reads it half-written.
+	jq -n --arg job "$JOB" --arg issue "$issue" --argjson pid "$pid" --arg session "$SESSION" --arg started "$(now)" --argjson f "$3" \
+		'{job: $job, issue: $issue, pid: $pid, session: $session, started: $started} + $f' >"$STATE/jobs/$JOB.json.tmp"
+	mv "$STATE/jobs/$JOB.json.tmp" "$STATE/jobs/$JOB.json"
+}
+
 # start_job ISSUE [FIX RED WHY]: a job on ISSUE that builds its next step, or
 # with FIX (main, or a PR as #N) fixes it, started for main's red runs or the
 # PR's head (RED), because of WHY.
 start_job() {
-	local issue="$1" fix="${2:-}" red="${3:-}" why="${4:-}" job session pid dir="$WT"
-	job="$(date -u +%Y%m%dT%H%M%SZ)-$issue"
-	session=$(uuid)
-	[[ -d "$dir" ]] || dir="$ROOT"
-	(cd "$dir" && export OIKADE_FACTORY_JOB=1 && exec nohup claude -p --permission-mode auto --max-budget-usd "$JOB_BUDGET" \
-		--output-format stream-json --verbose --json-schema "$SCHEMA" --session-id "$session" --name "factory $issue" \
-		--disallowedTools "Bash(hack/plan approve*)" "Bash(*/hack/plan approve*)" "Bash(* hack/plan approve*)" \
-		"Bash(hack/plan comment*)" "Bash(*/hack/plan comment*)" "Bash(* hack/plan comment*)" \
-		-- "/work $issue --factory${fix:+ fix $fix}" >"$STATE/logs/$job.out" 2>"$STATE/logs/$job.err" </dev/null) &
-	pid=$!
-	# Written whole, so stream never reads it half-written.
-	jq -n --arg job "$job" --arg issue "$issue" --argjson pid "$pid" --arg session "$session" --arg started "$(now)" \
-		--arg fix "$fix" --arg red "$red" '{job: $job, issue: $issue, kind: (if $fix == "" then "work" else "fix" end),
-			pid: $pid, session: $session, started: $started} + (if $fix == "" then {} else {fix: $fix, red: $red} end)' \
-		>"$STATE/jobs/$job.json.tmp"
-	mv "$STATE/jobs/$job.json.tmp" "$STATE/jobs/$job.json"
-	[[ -z "$fix" ]] || echo "$job" >>"$STATE/fixes/$(fix_key "$issue" "$fix")"
-	echo "Started a job on $issue${fix:+ to fix $fix$why} (session $session)"
+	local issue="$1" fix="${2:-}"
+	run_job "$issue" "/work $issue --factory${fix:+ fix $fix}" \
+		"$(jq -cn --arg fix "$fix" --arg red "${3:-}" 'if $fix == "" then {kind: "work"} else {kind: "fix", fix: $fix, red: $red} end')"
+	[[ -z "$fix" ]] || echo "$JOB" >>"$STATE/fixes/$(fix_key "$issue" "$fix")"
+	echo "Started a job on $issue${fix:+ to fix $fix${4:-}} (session $SESSION)"
+}
+
+# start_design ISSUE TASK WHY: a job on ISSUE that runs the design skill's
+# TASK (steps, revise or draft), to do WHY.
+start_design() {
+	run_job "$1" "/design $1 --factory $2" "$(jq -cn --arg d "$2" '{kind: "design", design: $d}')"
+	echo "Started a job on $1 to $3 (session $SESSION)"
 }
 
 # --- fixes: main red, or a step's PR red or in conflict, is fixed before
@@ -474,13 +497,13 @@ issue_md() {
 	return 1
 }
 open_issue() { issue_md "$1" >/dev/null && ! closed "$1"; }
+# status_of ISSUE: the folder of the issue's status, such as todo.
+status_of() { local f; f=$(issue_md "$1") && basename "$(dirname "$(dirname "$f")")"; }
 
 # buildable ISSUE: the issue is in Todo, In Progress or In Review, not closed
 # or taken back to Design Review, so its PR is still work to finish.
 buildable() {
-	local f
-	f=$(issue_md "$1") || return 1
-	case "$(basename "$(dirname "$(dirname "$f")")")" in todo | in-progress | in-review) return 0 ;; esac
+	case "$(status_of "$1")" in todo | in-progress | in-review) return 0 ;; esac
 	return 1
 }
 
@@ -592,6 +615,112 @@ fix_prs() {
 	done <<<"$prs"
 }
 
+# --- designs: the user's comments on a design get an answer, an approved
+# design gets its steps, and Backlog features get designs while few wait for
+# the user. A design job changes only the plan, so it needs no green main.
+
+# last_said ISSUE agent|user: when an agent, or anyone else, last commented on
+# ISSUE, as digits, or 0.
+last_said() {
+	local f t at=0
+	for f in $(comments "$1"); do
+		if by_agent "$f"; then [[ "$2" == agent ]] || continue; elif [[ "$2" != user ]]; then continue; fi
+		t=$(created "$f")
+		if ((t > at)); then at=$t; fi
+	done
+	echo "$at"
+}
+# commented ISSUE: the user has commented on ISSUE since an agent last did.
+commented() { (($(last_said "$1" user) > $(last_said "$1" agent))); }
+
+# needs_steps ISSUE: ISSUE is in Todo or In Progress and has been in Design
+# Review, so ready listing it means the user approved its design, and it has
+# no steps yet: no line under ## Steps and no sub-issue.
+needs_steps() {
+	local f
+	case "$(status_of "$1")" in todo | in-progress) ;; *) return 1 ;; esac
+	f=$(issue_md "$1")
+	grep -q '^status-history: .*Design Review' "$f" || return 1
+	! awk '/^##[ \t]+Steps[ \t]*$/ && !d {s = 1; next} s && /^##[ \t]/ {s = 0; d = 1}
+		s && /^[-*][ \t]+\[[ xX]\][ \t]/ {n++} END {exit !n}' "$f" &&
+		! grep -qxF "parent: \"$1\"" "$PLAN_DIR"/*/*/issue.md 2>/dev/null
+}
+
+# draftable FILE: the issue FILE is a feature the factory may draft a design
+# for: no sub-issue, no open blocker, and in a release that's a version or in
+# none, so not Parked. Its status history moves only forward, into Backlog,
+# since the user moving it back there says "not now".
+draftable() {
+	local r h b
+	! grep -q '^parent: ' "$1" || return 1
+	r=$(sed -n 's/^release: //p' "$1" | head -1)
+	[[ -z "$r" ]] || jq -e 'test("^v[0-9]")' <<<"$r" >/dev/null 2>&1 || return 1
+	h=$(sed -n 's/^status-history: //p' "$1" | head -1)
+	[[ -z "$h" ]] || jq -e 'map(capture("^[^ ]+ (?<f>.+?) -> (?<t>.+?) by "))
+		| all(.f | IN("none", "Triage", "Backlog")) and (last == null or (last.t | IN("Triage", "Backlog")))' <<<"$h" >/dev/null 2>&1 || return 1
+	for b in $(sed -n 's/^blocked-by: //p' "$1" | head -1 | jq -r '.[]' 2>/dev/null); do
+		! open_issue "$b" || return 1
+	done
+}
+
+# drafts: the Backlog features the factory may draft designs for, the earliest
+# release first, then those in none, each by ID.
+drafts() {
+	local f
+	for f in "$PLAN_DIR"/backlog/"$TEAM"-*/issue.md; do
+		if [[ -e "$f" ]] && draftable "$f"; then
+			printf '%s\t%s\n' "$(basename "$(dirname "$f")" | grep -oE "^$TEAM-[0-9]+")" "$(sed -n 's/^release: //p' "$f" | head -1 | jq -r .)"
+		fi
+	done | jq -Rnr '[inputs | split("\t") | select(.[0] != "")]
+		| sort_by([(.[1] // "" | if . == "" then "v9999" else . end | ltrimstr("v") | split(".") | map(tonumber? // 9999)),
+			(.[0] | split("-")[1] | tonumber)])[] | .[0]'
+}
+
+# reviews: how many designs wait in Design Review, counting those the running
+# draft jobs may add.
+reviews() {
+	local f
+	{
+		designs | cut -f1
+		for f in $(job_files); do jq -r 'select(.design == "draft") | .issue' "$f"; done
+	} | sort -u | grep -c . || true
+}
+
+# undone ISSUE TASK: what the design job TASK on ISSUE left undone, if it did.
+undone() {
+	case "$2" in
+	steps) if needs_steps "$1"; then echo "the job left $1's approved design with no steps"; fi ;;
+	revise) if [[ "$(status_of "$1")" == design-review ]] && commented "$1"; then echo "the job didn't reply to the user's comment on $1"; fi ;;
+	draft) if [[ "$(status_of "$1")" == backlog ]]; then echo "the job left $1 in Backlog, neither in Design Review nor in Todo"; fi ;;
+	esac
+}
+
+# revise_designs: a job on each design in Design Review the user has commented
+# on since an agent last did, if a slot is free.
+revise_designs() {
+	local issue
+	for issue in $(designs | cut -f1); do
+		((SLOTS > 0)) || return 0
+		if ! commented "$issue" || busy "$issue"; then continue; fi
+		start_design "$issue" revise "revise its design, as the user commented on it"
+		SLOTS=$((SLOTS - 1))
+	done
+}
+
+# draft_designs: a job on each Backlog feature drafts can find, while fewer
+# than DESIGNS designs wait in Design Review and a slot is free.
+draft_designs() {
+	local issue n
+	n=$(reviews)
+	for issue in $(drafts); do
+		((SLOTS > 0 && n < DESIGNS)) || return 0
+		busy "$issue" && continue
+		start_design "$issue" draft "draft its design, as only $n designs wait in Design Review"
+		SLOTS=$((SLOTS - 1))
+		n=$((n + 1))
+	done
+}
+
 # lock: one tick at a time, since the user can run one by hand while launchd runs another.
 lock() {
 	local f="$STATE/tick.lock"
@@ -644,17 +773,21 @@ cmd_tick() {
 	n=$(room "$(live | wc -l)")
 	if ((n < SLOTS)); then SLOTS=$n; fi
 	red=$(cat "$STATE/main-red" 2>/dev/null || true)
-	if [[ -n "$red" ]]; then
-		fix_main "$red"
-	else
-		fix_prs
-		while IFS=$'\t' read -r issue _ && ((SLOTS > 0)); do
-			[[ "$issue" == "$TEAM"-* ]] || continue
-			busy "$issue" && continue
+	if [[ -n "$red" ]]; then fix_main "$red"; else fix_prs; fi
+	revise_designs
+	while IFS=$'\t' read -r issue _ && ((SLOTS > 0)); do
+		[[ "$issue" == "$TEAM"-* ]] || continue
+		busy "$issue" && continue
+		if needs_steps "$issue"; then
+			start_design "$issue" steps "write its steps, as the user approved its design"
+		elif [[ -z "$red" ]]; then
 			start_job "$issue"
-			SLOTS=$((SLOTS - 1))
-		done < <(plan ready 2>/dev/null || true)
-	fi
+		else
+			continue
+		fi
+		SLOTS=$((SLOTS - 1))
+	done < <(plan ready 2>/dev/null || true)
+	draft_designs
 	inbox_notify
 	refresh_worktree
 }
@@ -776,7 +909,7 @@ cmd_status() {
 		echo
 		echo "Jobs:"
 		# shellcheck disable=SC2086 # one job file a line
-		jq -r "$JQ_TIME"' "  \(.issue)\(fixing)  started \(.started | ago)  claude --resume \(.session)"' $jobs
+		jq -r "$JQ_TIME"' "  \(.issue)\(doing)  started \(.started | ago)  claude --resume \(.session)"' $jobs
 		echo "hack/factory stream follows them as they work." >&2
 	fi
 	echo
@@ -802,7 +935,7 @@ cmd_report() {
 	else
 		jq -rs --arg s "$since" "$JQ_TIME"'
 			map(select(.ended > $s)) as $r
-			| ($r[] | "\(.issue)\(fixing)  \(.outcome)\(if (.prs | length) > 0 then "  " + (.prs | join(" ")) else "" end)  \(.ended | local)  \(.cost | usd)",
+			| ($r[] | "\(.issue)\(doing)  \(.outcome)\(if (.prs | length) > 0 then "  " + (.prs | join(" ")) else "" end)  \(.ended | local)  \(.cost | usd)",
 				(select(.summary != "") | "  \(.summary)"),
 				(.decisions[]? | "  Decided: \(.)"),
 				(.questions[]? | "  Asked: \(.)"),
@@ -954,7 +1087,7 @@ begin() {
 	echo "$job" >"$d/job"
 	p=$(prefix "$(jq -r .issue "$1")")
 	echo "$p" >"$d/prefix"
-	jq -r --arg p "$p" "$JQ_TIME"' "\($p)Started\(fixing) \(.started | ago), claude --resume \(.session)"' "$1"
+	jq -r --arg p "$p" "$JQ_TIME"' "\($p)Started\(doing) \(.started | ago), claude --resume \(.session)"' "$1"
 	if [[ -n "${2:-}" ]]; then
 		gained "$STATE/logs/$job.out" "$d/at" | events "$p" | tail -n "$2"
 	else
@@ -1108,10 +1241,12 @@ Usage: hack/factory <command>
   report [--all]  What the jobs that finished since you last looked did and decided
   inbox           What waits on you: a red main the factory stopped fixing, designs, questions, stopped features, held PRs and ideas
   retry ID        Let the factory start ID, or fixing main, again after it stopped it or it asked a question
-  tick            One pass: record finished jobs, fix a red main or else red PRs, then start one on each ready feature, up to the cap
+  tick            One pass: record finished jobs, fix a red main or else red PRs, answer your comments on designs, start one on
+                  each ready feature, or write its steps if you approved its design, then draft designs while few wait, up to the cap
 
-Each job is /work ID --factory, with fix main or fix #PR for a fix, in a fresh claude -p session. FACTORY_JOBS ($JOBS), FACTORY_JOB_BUDGET
-(\$$JOB_BUDGET), FACTORY_DAY_BUDGET (\$$DAY_BUDGET) and FACTORY_INTERVAL ($INTERVAL s), set at start, change them.
+Each job is /work ID --factory, with fix main or fix #PR for a fix, or /design ID --factory with steps, revise or draft, in a fresh
+claude -p session. FACTORY_JOBS ($JOBS), FACTORY_JOB_BUDGET (\$$JOB_BUDGET), FACTORY_DAY_BUDGET (\$$DAY_BUDGET), FACTORY_INTERVAL
+($INTERVAL s) and FACTORY_DESIGNS ($DESIGNS, the designs in Design Review it drafts up to), set at start, change them.
 EOF
 }
 

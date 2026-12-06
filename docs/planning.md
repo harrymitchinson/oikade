@@ -133,15 +133,20 @@ The user's review is the design, before any code. Code is vouched for by CI, the
 
 - **Each job is a fresh session.** A tick starts `/work OIK-N --factory` on each ready feature (`hack/plan ready`), each in its own `claude -p` process, up to 3 at once. A job builds one step, merges it and exits, so no session builds up context. The plan, branches and PRs carry state from one job to the next, and `hack/plan note` carries anything else a later step needs.
 - **It fixes before it builds.** While Tests, Lint, Journeys or Fuzz is red on main, a tick builds nothing. It files a Bug naming the red runs and starts `/work OIK-N --factory fix main` on it, which fixes main forward. Builds start again once each workflow's newest run on main has passed, so a rerun of a red run holds them until it ends. Then the factory cancels its Bug, unless a job is on it, has left a PR or a question on it, or has made it a flake's Bug. Otherwise a step's PR that's red or conflicts with its base, whose feature is in Todo, In Progress or In Review with no job or claim on it, gets `/work OIK-N --factory fix #PR` before any build. A fix isn't started again on runs or a PR head that fix jobs have already ended on, nor after 3 fix jobs on main or on one PR before it's green, nor once two failed jobs stop main's Bug. A job that `stop --now` ended or that hit a usage limit doesn't count. Then main waits on the user in the inbox, or the PR's feature stops, until main or the PR is green, or `hack/factory retry main` or `retry OIK-N`.
+- **It keeps designs moving.** A design job runs the design skill in its Factory mode, and changes only the plan, so it runs while main is red too:
+  - The user's comment on a design in Design Review, newer than any agent's there, gets `/design OIK-N --factory revise` before any build, which revises the design and replies.
+  - A ready feature that has been through Design Review, so the user approved it, but has no steps, gets `/design OIK-N --factory steps`, which writes them, in place of a build.
+  - While fewer than 5 designs wait in Design Review, counting what running drafts may add, a feature in Backlog gets `/design OIK-N --factory draft`: a design for the user's review, or its steps and a move to Todo if it needs none. The earliest release goes first, and it skips sub-issues, features with an open blocker, those Parked, and those the user moved back to Backlog, which says "not now".
+  - A design job that ends with its work undone (no steps, no reply, or the feature still in Backlog) failed, so it isn't started again and again.
 - **The user starts and stops it.** `hack/factory start` loads the launchd job, which runs again after a restart until it's stopped. `hack/factory stop` starts nothing new, and stops once the running jobs finish their step. `stop --now` ends them at once: their pushed branches stay, and the next job on each feature resumes from them. The user can also ask any session to stop it.
 - **It runs main's code.** The launchd job runs `hack/factory` from its own worktree, `.claude/worktrees/factory`, which each tick moves to `origin/main`, and jobs start there.
-- **A job ends with a summary:** what it did, the choices it made itself, what it asked and what it couldn't check (the work skill's Factory mode). `hack/factory report` shows the summaries since the user last looked.
+- **A job ends with a summary:** what it did, the choices it made itself, what it asked and what it couldn't check (the work and design skills' Factory modes). `hack/factory report` shows the summaries since the user last looked.
 - **It asks only what's the user's.** A choice that's hard to reverse or shapes a design is a question on the issue. The job ends, and the factory starts nothing on that feature until the user answers, by telling a session (which runs `hack/plan comment`) or commenting by hand, or runs `hack/factory retry OIK-N`.
 - **`hack/factory inbox` lists what waits on the user:** a red main the factory has stopped fixing, designs in Design Review, questions, features the factory stopped, PRs labelled `needs-review`, and ideas in Triage, with how to act on each. It leaves out the questions and stops of issues that have since closed. A macOS notification says when that list grows.
 - **Guardrails.** A job has a budget of $30 (`--max-budget-usd`, which stops it after the turn that crosses it), and a day $300. A feature whose jobs fail twice in a row is stopped until `hack/factory retry`. A job that hits a usage limit pauses the factory for half an hour.
 - **The user can watch it work.** `hack/factory stream [ID]` follows the running jobs as `tail -f` would: what each says, the tools it calls, the calls that fail and how it ended, each job a tick starts, and what a tick notifies. It only reads, so a tick still records how each job ended.
 - **Every job leaves a trail:** its session's events as they happen in `.claude/factory/logs/` (`claude -p --output-format stream-json`), and its conversation, which `claude --resume <session>` opens (`hack/factory status` names each running job's session, and `runs.jsonl` the rest).
-- `FACTORY_JOBS`, `FACTORY_JOB_BUDGET`, `FACTORY_DAY_BUDGET` and `FACTORY_INTERVAL`, set when it starts, change the defaults.
+- `FACTORY_JOBS`, `FACTORY_JOB_BUDGET`, `FACTORY_DAY_BUDGET`, `FACTORY_INTERVAL` and `FACTORY_DESIGNS` (the designs in Design Review it drafts up to), set when it starts, change the defaults.
 
 ## Agent identity
 
@@ -168,7 +173,7 @@ Agents act as themselves, so only the user's decisions count as the user's.
 
 | Skill | Job |
 |---|---|
-| `design` | Decide whether a design is needed, write it into the issue, and once the user approves it, write the steps |
+| `design` | Decide whether a design is needed, write it into the issue, and once the user approves it, write the steps, or, run by the factory, one of those |
 | `plan` | What's next, ideas, releases and the README's "Not doing" |
 | `work` | Take the next ready feature, build its steps, review them and open the PRs, or, run by the factory, one step |
 | `handoff` | A handoff note, and the status and next steps on the feature, so another agent can see them |
