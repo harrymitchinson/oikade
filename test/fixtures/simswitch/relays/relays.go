@@ -105,6 +105,8 @@ func discoveredAs(d contract.DeclaredDevice, id string, capabilities ...string) 
 //
 // One with .air-conditioner has a mode as well as an on, so the suite writes a name. One with
 // .heater has a setpoint it covers from 16 to 28 °C, so the suite writes within a device's range.
+// One with .light-sensor has an illuminance it has no reading of, as a sensor whose light level is
+// invalid, so the suite takes a null as its value.
 //
 // Five break it, so the conformance suite's own tests can see it fail: one with .unstable-id
 // is discovered under a new ID each start, one with .old-name reports a capability by a name
@@ -150,6 +152,8 @@ func newSwitches(declared []contract.DeclaredDevice) *switches {
 		case "past-range":
 			r.values[contract.Setpoint] = 20.0
 			r.ranges = map[string]contract.Range{contract.Setpoint: {Min: 16, Max: 60}}
+		case "light-sensor":
+			r.values[contract.Illuminance] = nil
 		}
 		s.order = append(s.order, r)
 		s.relays[d.ID] = r

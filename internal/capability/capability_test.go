@@ -140,3 +140,19 @@ func TestOnlyPositionAndLockedSettleForLonger(t *testing.T) {
 		t.Errorf("an unknown capability settles for %v", got)
 	}
 }
+
+// A number reads with its unit: a symbol right after it, and a word after a space.
+func TestFormatWritesTheUnitAsAPersonWould(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		v    float64
+		want string
+	}{
+		{Setpoint, 21.5, "21.5°C"}, {Brightness, 40, "40%"}, {Illuminance, 3_576_000, "3576000 lux"}, {LinkQuality, 80, "80"},
+	} {
+		spec, _ := Lookup(tc.name)
+		if got := spec.Format(tc.v); got != tc.want {
+			t.Errorf("%s %v is %q, want %q", tc.name, tc.v, got, tc.want)
+		}
+	}
+}

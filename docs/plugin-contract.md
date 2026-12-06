@@ -60,7 +60,7 @@ oikade/v1/<plugin>
 |---|---|---|---|
 | `status` | plugin → Oikade | yes | `{"state":"online","contract":1}`. Set the MQTT Last Will to `{"state":"offline","contract":1}`, retained |
 | `devices` | plugin → Oikade | yes | The devices the plugin serves: see [`devices`](#devices) |
-| `<id>/state` | plugin → Oikade | yes | The device's **full** current values, such as `{"on":true}`, leaving out only values a device has yet to report and can't be asked for |
+| `<id>/state` | plugin → Oikade | yes | The device's **full** current values, such as `{"on":true}`, with `null` for one it doesn't have now, leaving out only values a device has yet to report and can't be asked for |
 | `<id>/availability` | plugin → Oikade | yes | `online` or `offline`, as a bare string |
 | `<id>/set` | Oikade → plugin | no | One or more of the device's capabilities, applied as one change, such as `{"on":false}` or `{"brightness":40,"on":true}` |
 | `_setup/in` | Oikade → plugin | no | A [setup](#setup) request. Only for a plugin with a setup |
@@ -150,6 +150,7 @@ A plugin that can list the devices in its app, such as a hub or a cloud account,
 Publish the device's full current values every time one changes. Oikade compares them with the previous values, so unchanged values cost nothing.
 
 - **Leave out only what a device hasn't reported.** A device that reports when it chooses and can't be asked, such as a battery sensor, may leave out what it has yet to report. Go plugins use `ReportState` for that.
+- **`null` is a value the device doesn't have now,** such as a light level its sensor says is invalid. A value left out stays as it was, so say `null` to take one away. Oikade reads it as a value that hasn't been reported, until the next state has one again: rules can't read it, `oikade status` shows it blank, and its `oikade_capability_value` series goes (OIK-22).
 - **Use only capabilities announced for that `id`** in `devices`.
 - **Booleans are JSON `true` or `false`,** and numbers are JSON numbers within the capability's range.
 - **`mode` is the one capability whose value is a string:** one of `auto`, `heat`, `cool`, `dry` or `fan`, in lower case ([capabilities](capabilities.md)). Any other is an `invalid_value`. There's no `off` mode: a unit that's off reports `on` false, and keeps reporting the mode it will start in.
@@ -249,7 +250,7 @@ The contract's version appears twice: in the topic root (`oikade/v1`) and in `st
 The conformance suite is a fake hub: an in-process broker and Oikade's own decoder for this contract. It starts the plugin with a devices file and checks that:
 
 - `status` goes online with contract 1, and `devices` lists every declared device
-- every found device with no `error` has availability, state and a value for each capability it announced, and one with a `deviceType` has `on`. One found with an `error` needs none of them, and the suite doesn't set it
+- every found device with no `error` has availability, state and a value, or `null`, for each capability it announced, and one with a `deviceType` has `on`. One found with an `error` needs none of them, and the suite doesn't set it
 - each range a found device reports is of a number it announced, within that capability's range
 - `status`, `devices`, `<id>/state` and `<id>/availability` are retained, and nothing is retained on `<id>/set`
 - a `/set` for each writable capability is applied and reported back as state: the opposite bool, a number in the device's range, or the next of `mode`'s names

@@ -485,7 +485,8 @@ func (i *Instance) handleAvailability(id, topic string, payload []byte) {
 }
 
 // applyStateLocked diffs a state object against the last values and returns the events to send
-// after unlocking. topic is empty for replays, which neither count rejections again nor log.
+// after unlocking. A null drops a value, and a value left out stays. topic is empty for replays,
+// which neither count rejections again nor log.
 func (i *Instance) applyStateLocked(id string, state contract.State, at time.Time, topic string) func() {
 	dev := i.declared[id]
 	info, announced := i.announced[id]
@@ -503,10 +504,13 @@ func (i *Instance) applyStateLocked(id string, state contract.State, at time.Tim
 			i.rejectLocked(ReasonUnannouncedCapability, id, topic)
 			continue
 		}
-		v, err := capability.Validate(name, state[name])
-		if err != nil {
-			i.rejectLocked(ReasonInvalidValue, id, topic)
-			continue
+		var v any
+		if state[name] != nil {
+			var err error
+			if v, err = capability.Validate(name, state[name]); err != nil {
+				i.rejectLocked(ReasonInvalidValue, id, topic)
+				continue
+			}
 		}
 		if i.values == nil {
 			i.values = map[string]map[string]any{}
@@ -515,10 +519,14 @@ func (i *Instance) applyStateLocked(id string, state contract.State, at time.Tim
 			i.values[id] = map[string]any{}
 		}
 		prev, had := i.values[id][name]
-		if had && prev == v {
+		if !driver.Differs(prev, had, v) {
 			continue
 		}
-		i.values[id][name] = v
+		if v == nil {
+			delete(i.values[id], name)
+		} else {
+			i.values[id][name] = v
+		}
 		updates = append(updates, driver.Update{Device: dev, Capability: name, Value: v, Previous: prev, Time: at})
 	}
 	return func() {

@@ -114,11 +114,21 @@ type Update struct {
 	Device     ident.ID
 	Capability string
 	// Value is a bool, a float64 or, for a KindName capability such as mode, a string, validated
-	// against the capability registry.
+	// against the capability registry. Nil is a value the device no longer has, which is read as one
+	// it hasn't reported.
 	Value any
 	// Previous is nil the first time a value is seen.
 	Previous any
 	Time     time.Time
+}
+
+// Differs says a report of v changes a value: prev, if known is true, and none otherwise. A nil v is
+// no value.
+func Differs(prev any, known bool, v any) bool {
+	if v == nil {
+		return known
+	}
+	return !known || prev != v
 }
 
 // Sink receives driver events. Calls arrive on the driver's receive goroutine and must not block.

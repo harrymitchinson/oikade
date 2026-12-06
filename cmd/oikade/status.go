@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -866,11 +865,8 @@ func valueText(capabilityName string, v any) string {
 	case bool, string:
 		return fmt.Sprint(v)
 	case float64:
-		s := strconv.FormatFloat(v, 'f', -1, 64)
-		if spec, ok := capability.Lookup(capabilityName); ok {
-			s += spec.Unit
-		}
-		return s
+		spec, _ := capability.Lookup(capabilityName)
+		return spec.Format(v)
 	}
 	return fmt.Sprint(v)
 }

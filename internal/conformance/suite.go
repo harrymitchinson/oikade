@@ -109,6 +109,9 @@ type Suite struct {
 	ranges map[string]map[string]contract.Range
 	// online is when each id last published availability online live, not replayed from retain.
 	online map[string]time.Time
+	// nulls are the capabilities each id's last state has as null, which the decoder takes as no
+	// value.
+	nulls map[string][]string
 	// liveDiscovered is the discovered list of the last devices report published live, not
 	// replayed from retain, and nil if it had none.
 	liveDiscovered map[string]bool
@@ -156,6 +159,9 @@ func New(t T, cfg Config) *Suite {
 		t.Fatal(err)
 	}
 	if _, err := bus.Subscribe(ctx, string(root)+"/+/availability", s.recordAvailability); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bus.Subscribe(ctx, string(root)+"/+/state", s.recordNulls); err != nil {
 		t.Fatal(err)
 	}
 
@@ -255,6 +261,34 @@ func (s *Suite) recordAvailability(m mqtt.Message) {
 	s.online[id] = time.Now()
 }
 
+// recordNulls keeps the capabilities a device's state has as null.
+func (s *Suite) recordNulls(m mqtt.Message) {
+	id, ok := strings.CutSuffix(strings.TrimPrefix(m.Topic, string(root)+"/"), "/state")
+	var state contract.State
+	if !ok || json.Unmarshal(m.Payload, &state) != nil {
+		return
+	}
+	var nulls []string
+	for c, v := range state {
+		if v == nil {
+			nulls = append(nulls, c)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.nulls == nil {
+		s.nulls = map[string][]string{}
+	}
+	s.nulls[id] = nulls
+}
+
+// null is whether a device's last state has a capability as null.
+func (s *Suite) null(id, c string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Contains(s.nulls[id], c)
+}
+
 // reported is true once the plugin's devices report lists every declared device and the decoder
 // has caught up with it.
 func (s *Suite) reported() bool {
@@ -320,7 +354,7 @@ func (s *Suite) announces(t T) {
 		for _, c := range info.Capabilities {
 			s.eventually(t, fmt.Sprintf("a value of %s for %s", c, id), func() bool {
 				_, ok := s.sink.value(dev, c)
-				return ok
+				return ok || s.null(id, c)
 			})
 		}
 	}
@@ -829,7 +863,11 @@ func (r *recorder) Changed(changes ...driver.Update) {
 		if r.values[u.Device] == nil {
 			r.values[u.Device] = map[string]any{}
 		}
-		r.values[u.Device][u.Capability] = u.Value
+		if u.Value == nil {
+			delete(r.values[u.Device], u.Capability)
+		} else {
+			r.values[u.Device][u.Capability] = u.Value
+		}
 	}
 }
 

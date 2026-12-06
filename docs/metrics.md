@@ -29,8 +29,8 @@ Then import [`config/grafana/oikade-home.json`](../config/grafana/oikade-home.js
 
 | Metric | |
 |---|---|
-| `oikade_capability_value{device,room,capability}` | The current value. A bool is 0 or 1, and a name such as a `mode` its [number](capabilities.md) |
-| `oikade_capability_changes_total{device,room,capability}` | Changes, including ones shorter than the scrape interval, such as a door opened and closed within 15 s |
+| `oikade_capability_value{device,room,capability}` | The current value. A bool is 0 or 1, and a name such as a `mode` its [number](capabilities.md). There's no series while the device has no value, such as a light level its sensor says is invalid |
+| `oikade_capability_changes_total{device,room,capability}` | Changes, including ones shorter than the scrape interval, such as a door opened and closed within 15 s, and a value going and coming back |
 | `oikade_device_available{device,room}` | 1 online, 0 offline, once the plugin has said |
 | `oikade_device_last_seen_timestamp_seconds{device,room}` | When the plugin last heard from the device |
 | `oikade_undeclared_devices{instance}` | Devices a plugin lists that aren't on record |

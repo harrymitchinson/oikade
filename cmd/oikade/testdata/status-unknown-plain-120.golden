@@ -1,0 +1,10 @@
+hardware/hue/0x0017880100000002 in garden
+
+CAPABILITY   VALUE  WHY
+illuminance
+occupied     false
+
+Wed 18 Nov, today
+13:00:00  hardware/hue/0x0017880100000002/illuminance  12 lux  was 30 lux
+13:59:00  hardware/hue/0x0017880100000002/illuminance  unknown  was 12 lux
+--- stderr

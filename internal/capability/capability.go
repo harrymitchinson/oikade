@@ -27,8 +27,11 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"oikade.dev/contract/v1"
 )
@@ -65,6 +68,8 @@ const (
 	// Mode is what an air conditioner or heat pump does while it's on: one of ModeNames. It's kept
 	// while the device is off: On turns it on and off.
 	Mode = contract.Mode
+	// Illuminance is the light level in lux.
+	Illuminance = contract.Illuminance
 )
 
 // ModeNames are Mode's names, in the order that gives each its number. The list is append-only.
@@ -115,6 +120,8 @@ type Matter struct {
 	Inverted bool
 }
 
+const measuredValue = "MeasuredValue"
+
 var registry = map[string]Spec{
 	On: {Go: "On", Kind: KindBool, Writable: true, Matter: &Matter{
 		Cluster: "On/Off", ClusterID: 0x0006, Attribute: "OnOff", AttributeID: 0x0000,
@@ -123,10 +130,10 @@ var registry = map[string]Spec{
 		Cluster: "Level Control", ClusterID: 0x0008, Attribute: "CurrentLevel", AttributeID: 0x0000,
 	}},
 	Temperature: {Go: "Temperature", Kind: KindNumber, Min: -273.15, Max: 1000, Unit: "°C", Matter: &Matter{
-		Cluster: "Temperature Measurement", ClusterID: 0x0402, Attribute: "MeasuredValue", AttributeID: 0x0000,
+		Cluster: "Temperature Measurement", ClusterID: 0x0402, Attribute: measuredValue, AttributeID: 0x0000,
 	}},
 	Humidity: {Go: "Humidity", Kind: KindNumber, Min: 0, Max: 100, Unit: "%", Matter: &Matter{
-		Cluster: "Relative Humidity Measurement", ClusterID: 0x0405, Attribute: "MeasuredValue", AttributeID: 0x0000,
+		Cluster: "Relative Humidity Measurement", ClusterID: 0x0405, Attribute: measuredValue, AttributeID: 0x0000,
 	}},
 	Open: {Go: "Open", Kind: KindBool, Matter: &Matter{
 		Cluster: "Boolean State", ClusterID: 0x0045, Attribute: "StateValue", AttributeID: 0x0000, Inverted: true,
@@ -147,9 +154,24 @@ var registry = map[string]Spec{
 	Mode: {Go: "Mode", Kind: KindName, Writable: true, Names: ModeNames, Matter: &Matter{
 		Cluster: "Thermostat", ClusterID: 0x0201, Attribute: "SystemMode", AttributeID: 0x001C,
 	}},
+	Illuminance: {Go: "Illuminance", Kind: KindNumber, Min: 0, Max: 3_576_000, Unit: "lux", Matter: &Matter{
+		Cluster: "Illuminance Measurement", ClusterID: 0x0400, Attribute: measuredValue, AttributeID: 0x0000,
+	}},
 	Locked: {Go: "Locked", Kind: KindBool, Writable: true, NoEndWrite: true, Settle: 30 * time.Second, Matter: &Matter{
 		Cluster: "Door Lock", ClusterID: 0x0101, Attribute: "LockState", AttributeID: 0x0000,
 	}},
+}
+
+// Format is a number as a person reads it, with its unit: 21°C, 40% or 12 lux.
+func (s Spec) Format(v float64) string {
+	out := strconv.FormatFloat(v, 'f', -1, 64)
+	if s.Unit == "" {
+		return out
+	}
+	if r, _ := utf8.DecodeRuneInString(s.Unit); unicode.IsLetter(r) {
+		out += " "
+	}
+	return out + s.Unit
 }
 
 // DefaultSettle is how long a write settles for a capability that doesn't say: a relay or a light

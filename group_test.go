@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"oikade.dev/internal/capability"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/engine"
 	"oikade.dev/internal/host/wire"
@@ -350,5 +351,20 @@ func TestATypedNilMemberIsAMistake(t *testing.T) {
 	_, _, err := decide(func(h *Home) { h.Group("g", none) }).compile()
 	if err == nil || !strings.Contains(err.Error(), "it has a nil member") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// Every capability has a field in Group, under its name in a home.
+func TestEveryCapabilityIsAGroupsField(t *testing.T) {
+	for _, name := range capability.Names() {
+		spec, _ := capability.Lookup(name)
+		field, ok := reflect.TypeFor[Group]().FieldByName(spec.Go)
+		if !ok {
+			t.Errorf("Group has no %s", spec.Go)
+			continue
+		}
+		if got := capabilityNamed(field.Name); got != name {
+			t.Errorf("Group.%s is %s, want %s", field.Name, got, name)
+		}
 	}
 }

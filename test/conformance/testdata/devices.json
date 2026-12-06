@@ -5,6 +5,7 @@
     {"id": "pump-relay", "name": "pool-pump", "displayName": "Pool pump"},
     {"id": "bedroom-unit.air-conditioner", "name": "bedroom-ac", "displayName": "Bedroom air conditioner", "room": "bedroom"},
     {"id": "study-radiator.heater", "name": "study-radiator", "displayName": "Study radiator", "room": "study"},
+    {"id": "porch-relay.light-sensor", "name": "porch-light", "displayName": "Porch light", "room": "porch"},
     {"id": "attic-relay.needs-setup", "name": "attic-fan", "displayName": "Attic fan"},
     {"id": "bad-relay.misconfigured", "name": "mystery", "displayName": "Mystery"},
     {"id": "locked-relay.needs-key", "name": "locked", "displayName": "Locked"},

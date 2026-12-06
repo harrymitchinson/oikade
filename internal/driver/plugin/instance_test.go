@@ -211,6 +211,37 @@ func TestStateChangesAndRejects(t *testing.T) {
 	}
 }
 
+// A null is a value the device doesn't have now: it goes on as nil once, a null for a value never
+// reported is nothing, and a value left out of a state stays.
+func TestANullDropsAValue(t *testing.T) {
+	i, bus, rec := setup(t, online())
+
+	publish(t, bus, root+"/1000aa/state", `{"on":true,"temperature":21.5}`)
+	rec.takeChanges()
+	publish(t, bus, root+"/1000aa/state", `{"on":true,"temperature":null}`)
+	got := rec.takeChanges()
+	if len(got) != 1 || got[0].Capability != capability.Temperature || got[0].Value != nil || got[0].Previous != 21.5 {
+		t.Fatalf("a null = %+v, want temperature nil, previously 21.5", got)
+	}
+	publish(t, bus, root+"/1000aa/state", `{"on":true,"temperature":null}`)
+	publish(t, bus, root+"/1000aa/state", `{"on":true}`)
+	if got := rec.takeChanges(); len(got) != 0 {
+		t.Errorf("a null again, then the value left out, changed %+v", got)
+	}
+	publish(t, bus, root+"/1000aa/state", `{"on":true,"temperature":19}`)
+	if got := rec.takeChanges(); len(got) != 1 || got[0].Value != 19.0 || got[0].Previous != nil {
+		t.Errorf("the value back = %+v, want 19 with no previous", got)
+	}
+
+	publish(t, bus, root+"/1000bb/state", `{"on":null}`)
+	if got := rec.takeChanges(); len(got) != 0 {
+		t.Errorf("a null for a value never reported changed %+v", got)
+	}
+	if n := i.Stats().Rejected[ReasonInvalidValue]; n != 0 {
+		t.Errorf("invalid_value = %d, want 0", n)
+	}
+}
+
 // A mode is a name on the wire, and the host keeps it as one. A name the registry doesn't have is
 // an invalid value, as a number out of range is.
 func TestAModeIsANameAndAnUnknownOneIsRefused(t *testing.T) {

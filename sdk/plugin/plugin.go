@@ -349,8 +349,9 @@ func (p *Plugin) SetDiscovered(ctx context.Context, discovered []contract.Discov
 }
 
 // SetState publishes a device's full current values. The device must be found, and the state
-// must hold a valid value for every capability announced in SetDevices and nothing else.
-// Otherwise SetState returns an error and publishes nothing.
+// must hold a valid value for every capability announced in SetDevices and nothing else, or nil for
+// one the device doesn't have now, such as a light level its sensor says is invalid. Otherwise
+// SetState returns an error and publishes nothing.
 func (p *Plugin) SetState(ctx context.Context, id string, s contract.State) error {
 	return p.writeState(ctx, id, s, false, false)
 }
@@ -389,6 +390,10 @@ func (p *Plugin) writeState(ctx context.Context, id string, s contract.State, me
 		if !slices.Contains(announced, c) {
 			p.mu.Unlock()
 			return fmt.Errorf("device %s has not announced capability %s; add it in SetDevices first", id, c)
+		}
+		if v == nil {
+			next[c] = nil
+			continue
 		}
 		valid, err := capability.Validate(c, v)
 		if err != nil {

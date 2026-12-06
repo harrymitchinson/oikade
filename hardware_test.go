@@ -204,7 +204,7 @@ func TestEveryDeviceTypeIsInGo(t *testing.T) {
 	types := []DeviceType{
 		OnOffLight{}, DimmableLight{}, OnOffPlugInUnit{}, DimmablePlugInUnit{}, MountedOnOffControl{},
 		MountedDimmableLoadControl{}, OccupancySensor{}, ContactSensor{}, TemperatureSensor{}, HumiditySensor{},
-		DoorLock{}, WindowCovering{}, Thermostat{}, RoomAirConditioner{},
+		LightSensor{}, DoorLock{}, WindowCovering{}, Thermostat{}, RoomAirConditioner{},
 	}
 	got := make([]devicetype.Type, 0, len(types))
 	for _, typ := range types {

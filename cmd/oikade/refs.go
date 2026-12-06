@@ -167,7 +167,7 @@ func valueOf(device, name, raw string) (any, error) {
 		case !ok:
 			return nil, cli.Errorf("%s takes a number, such as %g, not %s", ref, math.Round((spec.Min+spec.Max)/2), raw)
 		case math.IsNaN(f) || f < spec.Min || f > spec.Max:
-			return nil, cli.Errorf("%s takes %g%s to %g%s, not %s", ref, spec.Min, spec.Unit, spec.Max, spec.Unit, raw)
+			return nil, cli.Errorf("%s takes %s to %s, not %s", ref, spec.Format(spec.Min), spec.Format(spec.Max), raw)
 		}
 	}
 	return value, nil

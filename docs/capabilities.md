@@ -11,6 +11,7 @@ A `name` capability's value is one of its names. The number in brackets after ea
 | `battery` | `oikade.Battery` | number | 0 to 100% |  | Power Source (0x002F) BatPercentRemaining (0x000C) |
 | `brightness` | `oikade.Brightness` | number | 0 to 100% | yes | Level Control (0x0008) CurrentLevel (0x0000) |
 | `humidity` | `oikade.Humidity` | number | 0 to 100% |  | Relative Humidity Measurement (0x0405) MeasuredValue (0x0000) |
+| `illuminance` | `oikade.Illuminance` | number | 0 to 3576000 lux |  | Illuminance Measurement (0x0400) MeasuredValue (0x0000) |
 | `link-quality` | `oikade.LinkQuality` | number | 0 to 255 |  | none |
 | `locked` | `oikade.Locked` | bool |  | yes | Door Lock (0x0101) LockState (0x0000) |
 | `mode` | `oikade.Mode` | name | `auto` (0), `heat` (1), `cool` (2), `dry` (3), `fan` (4) | yes | Thermostat (0x0201) SystemMode (0x001C) |

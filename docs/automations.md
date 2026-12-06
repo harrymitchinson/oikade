@@ -107,7 +107,7 @@ A date or time that isn't one, such as `Yearly("1 Jun", "31 Jun")`, `Within(25, 
 `Cellar.Humidity.AverageOver(24 * time.Hour)` is a `Number` too: the reading's average over the last day, each value weighted by how long it held. A condition, a [`Follow`](#values-that-follow-a-reading) or a budget's `Bands` reads it like the reading itself.
 
 - **It survives a restart.** Your process keeps it from each report, and the host saves it, so a restart carries on with it rather than starting again.
-- **It starts with what it has.** Until a whole window has gone by, it averages what it has, and while your process is down the last value counts as having held.
+- **It starts with what it has.** Until a whole window has gone by, it averages what it has, and while your process is down the last value counts as having held. While the device has no reading, such as a light level its sensor says is invalid, it takes nothing in.
 - **Make it where the home is built,** not inside a `ConditionFunc`, because only the averages made before the home runs are kept.
 - **It isn't a trigger,** since it never changes as a reading does. A budget's `Bands` take it to be as fresh as the device's last report.
 
@@ -152,6 +152,8 @@ The log says `Left dead Devices out of Signal` at Info, with the signal and the 
 ### A value nobody has reported
 
 A condition reading a value nobody has reported yet stops there: a case keeps its state, and a flow's `If` doesn't let it run. If a `Delay` or `Linger` runs out meanwhile, the case starts or ends once the value is back, if its conditions still say so.
+
+A value a device says it doesn't have now, such as a light level its sensor says is invalid, is read the same way, as if it had never been reported, until the device reports one again. So `GardenSensor.Illuminance.Below(30)` keeps the drive's lanterns as they are while the light level is invalid. A group's `Any`, `All`, `Count` and `Readings` skip the device, and a signal's conditions on it count as false. Its going doesn't fire a trigger, and its coming back does, as a first report would (OIK-22).
 
 The log says `Could not evaluate hold; keeping its state until it can` at Info when that starts, with the rule and why, and `Evaluated hold again` when it ends. Each is logged once, however long it lasts.
 

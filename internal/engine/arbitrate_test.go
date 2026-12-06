@@ -408,6 +408,31 @@ func TestAReportDuringAWriteIsLookedAtAgain(t *testing.T) {
 	}
 }
 
+// A device that reports no value for a decided capability hasn't changed it: that's no override,
+// and its next report counts against what was written.
+func TestNoValueIsNotAnOverride(t *testing.T) {
+	light := holdRule(t, "hall-motion-light", Hold{Device: "hall-light", Capability: capability.On, Value: true, When: isTrue("hall-motion", capability.Occupied)})
+	r := startRigWith(t, rigOptions{
+		now:     local("2026-10-21 20:00 BST"),
+		values:  map[string]map[string]any{"hall-motion": {capability.Occupied: true}, "hall-light": {capability.On: false}},
+		control: map[string][]control.Entry{"hall-light": {entry(capability.On, "false", control.NameOverride, "Next")}},
+	}, light)
+	r.expect(call{"hall-light", capability.On, true})
+	r.at("2026-10-21 20:01 BST")
+	r.change("hall-light", capability.On, true)
+	r.at("2026-10-21 20:05 BST")
+	r.change("hall-light", capability.On, nil)
+	if w := winner(r.status("hall-light", capability.On)); w != "Rule/hall-motion-light Normal" {
+		t.Errorf("after no value, winner %q", w)
+	}
+	r.change("hall-light", capability.On, true)
+	r.change("hall-light", capability.On, false)
+	if w := winner(r.status("hall-light", capability.On)); w != "Device Override" {
+		t.Errorf("after a wall switch, winner %q", w)
+	}
+	r.expect(call{"hall-light", capability.On, true})
+}
+
 func TestAWriteLostWithItsDriverIsNotAnOverride(t *testing.T) {
 	r := railRig(t, holdRule(t, "rail", railHold))
 	r.expect(call{"towel-rail", capability.On, true})

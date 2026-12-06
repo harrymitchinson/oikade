@@ -226,6 +226,54 @@ func TestSensors(t *testing.T) {
 	}
 }
 
+// A device with illuminance is a Light Sensor, whose MeasuredValue is null while the device has no
+// reading, as a thermometer's is. No value on a cluster that can't show none leaves it as it was.
+func TestALightSensorIsNullWhileItHasNoReading(t *testing.T) {
+	m, _ := mapDevice(t, "", capability.Occupied, capability.Illuminance, capability.Temperature)
+	if got := ids(m.Types); !slices.Contains(got, clusters.DeviceLightSensor.ID) {
+		t.Fatalf("device types %#x, want a Light Sensor", got)
+	}
+	light := cluster(t, m, clusters.IDIlluminanceMeasurement)
+	if got := read(t, light, 0); got != nil {
+		t.Errorf("illuminance before any report %v, want null", got)
+	}
+	m.Update(capability.Illuminance, 10.0)
+	m.Update(capability.Temperature, 4.5)
+	m.Update(capability.Occupied, true)
+	if got := read(t, light, 0); got != uint64(10001) {
+		t.Errorf("10 lux is %#v, want 10001", got)
+	}
+	m.Update(capability.Illuminance, nil)
+	m.Update(capability.Temperature, nil)
+	m.Update(capability.Occupied, nil)
+	for name, id := range map[string]uint32{
+		"illuminance": clusters.IDIlluminanceMeasurement, "temperature": clusters.IDTemperatureMeasurement,
+	} {
+		if got := read(t, cluster(t, m, id), 0); got != nil {
+			t.Errorf("%s with no reading %#v, want null", name, got)
+		}
+	}
+	if got := read(t, cluster(t, m, clusters.IDOccupancySensing), 0); got != uint64(1) {
+		t.Errorf("occupancy with no reading %#v, want 1 as it was", got)
+	}
+}
+
+// A heater's or an air conditioner's temperature is null while it has no reading.
+func TestALocalTemperatureIsNullWhileItHasNoReading(t *testing.T) {
+	for name, caps := range map[string][]string{
+		"heater":          {capability.Setpoint, capability.Temperature},
+		"air conditioner": {capability.On, capability.Setpoint, capability.Mode, capability.Temperature},
+	} {
+		m, _ := mapDevice(t, "", caps...)
+		thermostat := cluster(t, m, clusters.IDThermostat)
+		m.Update(capability.Temperature, 19.5)
+		m.Update(capability.Temperature, nil)
+		if got := read(t, thermostat, 0); got != nil {
+			t.Errorf("%s's LocalTemperature with no reading %#v, want null", name, got)
+		}
+	}
+}
+
 func TestLabelAndUniqueID(t *testing.T) {
 	if l := Label("Wohnzimmer Stehlampe beim Fenster links"); len(l) > 32 {
 		t.Errorf("label %q is %d bytes", l, len(l))

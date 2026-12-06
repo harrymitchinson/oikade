@@ -331,6 +331,15 @@ func (m *Measurement) Set(v float64) {
 	}
 }
 
+// Clear records that the measurement isn't known: MeasuredValue is null. Call it inside
+// Node.Update.
+func (m *Measurement) Clear() {
+	if m.value != nil {
+		m.value = nil
+		m.cluster.Changed(0x0000)
+	}
+}
+
 // Illuminance is an Illuminance Measurement cluster. Its MeasuredValue is 10000·log10(lux)+1, from
 // 1 lux to 3.576 million, 0 for less than it can measure, and null while it isn't known.
 type Illuminance struct {

@@ -188,6 +188,10 @@ func foldBaseline(baseline []byte, dropped []store.Record) ([]byte, error) {
 		if values[e.Device] == nil {
 			values[e.Device] = map[string]any{}
 		}
+		if e.Value == nil {
+			delete(values[e.Device], e.Capability)
+			continue
+		}
 		values[e.Device][e.Capability] = e.Value
 	}
 	return json.Marshal(values)

@@ -26,6 +26,7 @@ func TestOf(t *testing.T) {
 		"a type means nothing without on":  {OnOffLight, OnOffLight, []string{capability.Open}, []Type{ContactSensor}},
 		"a switch with a sensor is both":   {"", "", []string{capability.On, capability.Humidity}, []Type{OnOffPlugInUnit, HumiditySensor}},
 		"battery alone is no device type":  {"", "", []string{capability.Battery}, nil},
+		"a light level is a light sensor":  {"", "", []string{capability.Occupied, capability.Illuminance}, []Type{OccupancySensor, LightSensor}},
 		"a dimmable wall control":          {MountedDimmableLoadControl, "", dim, []Type{MountedDimmableLoadControl}},
 		"a light without brightness is on": {"", DimmableLight, on, []Type{OnOffLight}},
 		"a setpoint is a thermostat":       {"", "", []string{capability.On, capability.Setpoint, capability.Temperature}, []Type{Thermostat}},

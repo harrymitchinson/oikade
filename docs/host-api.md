@@ -192,7 +192,7 @@ An `Event` has its `time` and `type`. Every event but `process`, `deploy` and `e
 
 | `type` | What happened | Fields |
 |---|---|---|
-| `change` | A device reported a new value | `device`, `capability`, `value`, and `previous`, the value before, if it had one |
+| `change` | A device reported a new value | `device`, `capability`, `value`, and `previous`, the value before, if it had one. One with no `value` is a device saying it has none now, such as a light level its sensor says is invalid |
 | `write` | The host wrote to a device, whether or not the device took it. `by` is the ref of whose write it is: the rule whose claim won or whose step set it (`case/hue/0x2/on/dusk`, `flow/morning`), `matter` for a Matter controller's, such as a Home app tap, or `command` for `oikade set`'s. It has no `by` when no rule's claim decided it, as when arbitration puts a capability back to its default. A `change` with no write before it was made at the device, by its switch or its maker's app | `device`, `capability`, `value`, `by` |
 | `refused` | A controller's write, such as a Home app tap, that a claim turned away. The device wasn't written | `device`, `capability`, `value`, and `message`: which claim holds it, and at what level |
 | `rule` | A rule's run ended | `rule`, `result` |

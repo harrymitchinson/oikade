@@ -32,6 +32,7 @@ const (
 	ContactSensor     Type = "ContactSensor"
 	TemperatureSensor Type = "TemperatureSensor"
 	HumiditySensor    Type = "HumiditySensor"
+	LightSensor       Type = "LightSensor"
 	DoorLock          Type = "DoorLock"
 	WindowCovering    Type = "WindowCovering"
 )
@@ -52,7 +53,7 @@ var has = map[Type][]string{
 	MountedOnOffControl: {capability.On}, MountedDimmableLoadControl: {capability.On, capability.Brightness},
 	OccupancySensor: {capability.Occupied}, ContactSensor: {capability.Open},
 	TemperatureSensor: {capability.Temperature}, HumiditySensor: {capability.Humidity},
-	DoorLock: {capability.Locked}, WindowCovering: {capability.Position}, Thermostat: {capability.Setpoint},
+	LightSensor: {capability.Illuminance}, DoorLock: {capability.Locked}, WindowCovering: {capability.Position}, Thermostat: {capability.Setpoint},
 	RoomAirConditioner: {capability.On, capability.Setpoint, capability.Mode},
 }
 
@@ -80,6 +81,7 @@ var followed = []struct {
 	{capability.Open, ContactSensor},
 	{capability.Temperature, TemperatureSensor},
 	{capability.Humidity, HumiditySensor},
+	{capability.Illuminance, LightSensor},
 }
 
 // Join lists types, comma-separated.
@@ -98,7 +100,7 @@ func Any(have, want []Type) bool {
 
 // All are every type there is.
 var All = append(slices.Clone(OnOff), DoorLock, WindowCovering, OccupancySensor, ContactSensor, TemperatureSensor,
-	HumiditySensor, Thermostat, RoomAirConditioner)
+	HumiditySensor, LightSensor, Thermostat, RoomAirConditioner)
 
 // Rooms are the types a room rule can be limited to: the on/off types, Thermostat and
 // RoomAirConditioner.

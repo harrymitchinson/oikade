@@ -36,6 +36,7 @@ type Group struct {
 	LinkQuality Number
 	Setpoint    Number
 	Position    Number
+	Illuminance Number
 
 	Mode Choice
 }
@@ -180,7 +181,7 @@ func capabilityNamed(field string) string {
 		"On": string(On), "Open": string(Open), "Occupied": string(Occupied), "Locked": string(Locked),
 		"Brightness": string(Brightness), "Temperature": string(Temperature), "Humidity": string(Humidity),
 		"Battery": string(Battery), "LinkQuality": string(LinkQuality), "Setpoint": string(Setpoint),
-		"Position": string(Position), "Mode": string(Mode),
+		"Position": string(Position), "Illuminance": string(Illuminance), "Mode": string(Mode),
 	}[field]
 	if !ok {
 		panic("no capability for Group." + field)
