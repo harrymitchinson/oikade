@@ -202,6 +202,9 @@ func describe(e api.Event) (what, cause string) {
 		if e.Previous != nil {
 			cause = "was " + value(e.Previous)
 		}
+		if e.Value == nil {
+			return "unknown", cause
+		}
 		return value(e.Value), cause
 	case api.EventRule:
 		return runResult(e.Result), ""

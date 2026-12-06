@@ -139,6 +139,17 @@ func (h *Home) Set[T oikade.Value](c oikade.Ref[T], value T) {
 	}
 }
 
+// Clear has a device report that it no longer has a value, as a sensor does when its reading goes
+// invalid, and waits for your automations to take it in. They read it as a value nobody has
+// reported.
+func (h *Home) Clear[T oikade.Value](c oikade.Ref[T]) {
+	h.t.Helper()
+	device, name := h.names(c)
+	if err := h.sim.Set(device, name, nil); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 // names are the device and capability c names.
 func (h *Home) names[T oikade.Value](c oikade.Ref[T]) (device, name string) {
 	h.t.Helper()

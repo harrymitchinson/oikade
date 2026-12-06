@@ -59,6 +59,8 @@ const (
 	// Mode is what an air conditioner or heat pump does while it's on, such as ModeDry. It's kept
 	// while the unit is off: On turns it on and off.
 	Mode Capability[ClimateMode] = contract.Mode
+	// Illuminance is the light level in lux.
+	Illuminance Capability[float64] = contract.Illuminance
 )
 
 // Bool is one capability of one device that's true or false, such as PorchLight.On. oikade types

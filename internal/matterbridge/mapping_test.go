@@ -226,6 +226,32 @@ func TestSensors(t *testing.T) {
 	}
 }
 
+// A device with illuminance is a Light Sensor, whose MeasuredValue is null while the device has no
+// reading. No value on a cluster that can't show none leaves it as it was.
+func TestALightSensorIsNullWhileItHasNoReading(t *testing.T) {
+	m, _ := mapDevice(t, "", capability.Occupied, capability.Illuminance, capability.Temperature)
+	if got := ids(m.Types); !slices.Contains(got, clusters.DeviceLightSensor.ID) {
+		t.Fatalf("device types %#x, want a Light Sensor", got)
+	}
+	light := cluster(t, m, clusters.IDIlluminanceMeasurement)
+	if got := read(t, light, 0); got != nil {
+		t.Errorf("illuminance before any report %v, want null", got)
+	}
+	m.Update(capability.Illuminance, 10.0)
+	m.Update(capability.Temperature, 4.5)
+	if got := read(t, light, 0); got != uint64(10001) {
+		t.Errorf("10 lux is %#v, want 10001", got)
+	}
+	m.Update(capability.Illuminance, nil)
+	m.Update(capability.Temperature, nil)
+	if got := read(t, light, 0); got != nil {
+		t.Errorf("illuminance with no reading %#v, want null", got)
+	}
+	if got := read(t, cluster(t, m, clusters.IDTemperatureMeasurement), 0); got != int64(450) {
+		t.Errorf("temperature with no reading %#v, want 450 as it was", got)
+	}
+}
+
 func TestLabelAndUniqueID(t *testing.T) {
 	if l := Label("Wohnzimmer Stehlampe beim Fenster links"); len(l) > 32 {
 		t.Errorf("label %q is %d bytes", l, len(l))

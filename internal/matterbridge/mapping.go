@@ -85,13 +85,21 @@ type Mapped struct {
 	Types    []im.DeviceType
 	Clusters []*im.Cluster
 	update   map[string]func(any)
+	// unknown shows that a capability has no value, where its cluster can.
+	unknown map[string]func()
 	// cancel ends what a controller's write started, for one that didn't happen.
 	cancel map[string]func()
 }
 
 // Update pushes a capability value into the clusters. Call it inside Node.Update. Capabilities
-// that aren't mapped are ignored.
+// that aren't mapped are ignored, and so is nil, no value, on a cluster that can't show it.
 func (m *Mapped) Update(name string, v any) {
+	if v == nil {
+		if f := m.unknown[name]; f != nil {
+			f()
+		}
+		return
+	}
 	if f := m.update[name]; f != nil {
 		f(v)
 	}
@@ -112,7 +120,9 @@ func (m *Mapped) Cancel(name string) bool {
 var mapped = append([]string{capability.On, capability.Setpoint, capability.Locked, capability.Position}, sensors...)
 
 // sensors are the read-only capabilities the mapping shows.
-var sensors = []string{capability.Occupied, capability.Open, capability.Temperature, capability.Humidity}
+var sensors = []string{
+	capability.Occupied, capability.Open, capability.Temperature, capability.Humidity, capability.Illuminance,
+}
 
 // Supported reports whether any of a Device's capabilities map to a Matter device type. Battery
 // alone doesn't: it's a power source, not a device.
@@ -132,7 +142,7 @@ func Map(d Device, set SetFunc) *Mapped {
 		return nil
 	}
 	has := func(c string) bool { return slices.Contains(d.Capabilities, c) }
-	m := &Mapped{update: map[string]func(any){}, cancel: map[string]func(){}}
+	m := &Mapped{update: map[string]func(any){}, unknown: map[string]func(){}, cancel: map[string]func(){}}
 
 	// A thermostat's on and temperature are its Thermostat cluster's, not an On/Off or a sensor. An
 	// air conditioner's on is its On/Off cluster too.
@@ -229,6 +239,13 @@ func Map(d Device, set SetFunc) *Mapped {
 		m.Types = append(m.Types, clusters.DeviceHumiditySensor)
 		m.Clusters = append(m.Clusters, c.Cluster())
 		m.update[capability.Humidity] = func(v any) { c.Set(capability.Float(v)) }
+	}
+	if has(capability.Illuminance) {
+		c := clusters.NewIlluminance()
+		m.Types = append(m.Types, clusters.DeviceLightSensor)
+		m.Clusters = append(m.Clusters, c.Cluster())
+		m.update[capability.Illuminance] = func(v any) { c.Set(capability.Float(v)) }
+		m.unknown[capability.Illuminance] = c.Clear
 	}
 	if has(capability.Battery) {
 		c := clusters.NewBattery(d.Endpoint)

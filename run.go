@@ -437,7 +437,7 @@ func changed(mirror *hub.Store, m wire.Message) {
 	snap, _ := mirror.Get(key)
 	changes := make([]driver.Update, 0, len(m.Changes))
 	for _, c := range m.Changes {
-		if v, known := snap.Values[c.Capability]; known && v == c.Value {
+		if v, known := snap.Values[c.Capability]; !driver.Differs(v, known, c.Value) {
 			continue
 		}
 		changes = append(changes, driver.Update{

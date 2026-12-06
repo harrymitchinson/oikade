@@ -70,6 +70,33 @@ oikade_capability_value{capability="speed",device="hardware/zigbee2mqtt/0x00158d
 	}
 }
 
+// A value the device no longer has drops its series until it comes back, and its changes still
+// count.
+func TestAValueGoneDropsItsSeries(t *testing.T) {
+	store := hub.NewStore(logging.Discard())
+	inst := driver.InstanceKey{Driver: "plugin", Name: "hue"}
+	sensor := ident.ID{Name: "hue/0x0017880100000002"}
+	store.SetDevices(inst, map[ident.ID]hub.Meta{sensor: {Instance: inst, Room: "garden"}})
+	store.Changed(driver.Update{Device: sensor, Capability: "illuminance", Value: 12.0})
+	store.Changed(driver.Update{Device: sensor, Capability: "illuminance", Previous: 12.0})
+
+	if got := written(Collector{Store: store}, "oikade_capability_value"); got != "" {
+		t.Errorf("wrote\n%s\nwant no value", got)
+	}
+	want := `oikade_capability_changes_total{capability="illuminance",device="hardware/hue/0x0017880100000002",room="garden"} 2
+`
+	if got := written(Collector{Store: store}, "oikade_capability_changes_total"); got != want {
+		t.Errorf("wrote\n%s\nwant\n%s", got, want)
+	}
+
+	store.Changed(driver.Update{Device: sensor, Capability: "illuminance", Value: 30.0})
+	want = `oikade_capability_value{capability="illuminance",device="hardware/hue/0x0017880100000002",room="garden"} 30
+`
+	if got := written(Collector{Store: store}, "oikade_capability_value"); got != want {
+		t.Errorf("wrote\n%s\nwant\n%s", got, want)
+	}
+}
+
 // written is the lines c writes for the series whose names start with prefix.
 func written(c Collector, prefix string) string {
 	var out bytes.Buffer

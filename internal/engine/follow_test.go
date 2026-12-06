@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"sync/atomic"
 	"testing"
@@ -133,6 +134,29 @@ func TestAnAverageSurvivesARestart(t *testing.T) {
 	r = startRigWith(t, opts, holdRule(t, "blind", blind))
 	// Half an hour at 10 and half at 20, rather than a fresh 20.
 	r.expect(call{"bay-blind", capability.Position, int64(15)})
+}
+
+// While a reading has no value, an average takes nothing in, rather than a zero, and averages what
+// it has.
+func TestAnAverageSkipsWhileTheReadingHasNoValue(t *testing.T) {
+	avg := Average{Device: "water-temp", Capability: capability.Temperature, Over: time.Hour}
+	blind := Hold{Device: "bay-blind", Capability: capability.Position, Follow: followOf("water-temp", avg.Var(), 1)}
+	r := startRigWith(t, rigOptions{
+		now: local("2026-10-21 08:00 BST"), averages: []Average{avg}, averageStates: newMemoryStates[AverageState](),
+		values: map[string]map[string]any{"water-temp": {capability.Temperature: 10.0}},
+	}, holdRule(t, "blind", blind))
+	r.expect(call{"bay-blind", capability.Position, int64(10)})
+	r.at("2026-10-21 08:30 BST")
+	r.change("water-temp", capability.Temperature, nil)
+	r.at("2026-10-21 09:00 BST")
+	// Half an hour at 10, and nothing since, rather than half an hour at 0.
+	r.change("water-temp", capability.Temperature, 20.0)
+	r.expect(call{"bay-blind", capability.Position, int64(10)})
+	// An hour on, the window holds only 20s.
+	r.at("2026-10-21 09:30 BST")
+	if got := r.setter.got(); fmt.Sprint(got[len(got)-1]) != fmt.Sprint(call{"bay-blind", capability.Position, int64(20)}) {
+		t.Errorf("calls = %v, want the last at 20", got)
+	}
 }
 
 // A budget's when that can't be told counts as false, so the budget stops rather than running on

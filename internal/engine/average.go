@@ -65,7 +65,8 @@ func (a Average) bucket() time.Duration {
 // buckets, and the last reading, which holds until the next.
 type AverageState struct {
 	Buckets []AverageBucket `json:"buckets,omitempty"`
-	// Last is the last reading, at LastAt, and nil before the first.
+	// Last is the last reading, at LastAt, and nil before the first or while the device has none,
+	// which adds nothing to the buckets.
 	Last   *float64  `json:"last,omitempty"`
 	LastAt time.Time `json:"lastAt,omitzero"`
 }
@@ -135,9 +136,9 @@ func (s *AverageState) add(a Average, at time.Time) {
 }
 
 // at is the average at now, and false before the first reading. A window not yet full of readings
-// averages what it has.
+// averages what it has, and one with none while the device has no reading has no average.
 func (s AverageState) at(a Average, now time.Time) (float64, bool) {
-	if s.Last == nil {
+	if s.Last == nil && len(s.Buckets) == 0 {
 		return 0, false
 	}
 	s.Buckets = append([]AverageBucket(nil), s.Buckets...)
@@ -149,10 +150,13 @@ func (s AverageState) at(a Average, now time.Time) (float64, bool) {
 			sum, seconds = sum+b.Sum, seconds+b.Seconds
 		}
 	}
-	if seconds == 0 {
+	switch {
+	case seconds > 0:
+		return sum / seconds, true
+	case s.Last != nil:
 		return *s.Last, true
 	}
-	return sum / seconds, true
+	return 0, false
 }
 
 // averageState returns the average's state, loading it the first time: from what was saved, or else
@@ -203,8 +207,11 @@ func (e *Engine) observeAverages(changes []driver.Update, now time.Time) {
 			}
 			s := e.averageState(a, now)
 			s.add(a, now)
-			f := capability.Float(u.Value)
-			s.Last, s.LastAt, s.dirty = &f, now, true
+			s.Last, s.LastAt, s.dirty = nil, now, true
+			if u.Value != nil {
+				f := capability.Float(u.Value)
+				s.Last = &f
+			}
 			if bucket := now.Truncate(a.bucket()); !bucket.Equal(s.savedBucket) {
 				s.savedBucket, s.dirty = bucket, false
 				e.saveAverage(a, s.AverageState)

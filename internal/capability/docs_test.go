@@ -3,6 +3,7 @@ package capability
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func table() string {
 		switch s.Kind {
 		case KindNumber:
 			kind = "number"
-			span = fmt.Sprintf("%g to %g%s", s.Min, s.Max, s.Unit)
+			span = strconv.FormatFloat(s.Min, 'f', -1, 64) + " to " + s.Format(s.Max)
 		case KindName:
 			kind = "name"
 			var names []string

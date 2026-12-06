@@ -34,7 +34,7 @@ func TestASignalsChangeMatchesOnlyItsTriggers(t *testing.T) {
 			t.Errorf("%s: matchesSignal = %v, want %v", name, got, tc.want)
 		}
 	}
-	if c.matches("anyone-home", "", nil, "", nil) {
+	if c.matches("anyone-home", "", nil, "", true) {
 		t.Error("a device's change matched a signal's trigger")
 	}
 }

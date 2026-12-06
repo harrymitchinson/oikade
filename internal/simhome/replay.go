@@ -407,7 +407,9 @@ func startingValues(devices []Device, outside []api.Event, start time.Time) []ap
 		if _, known := values[e.Capability]; known || e.Type != api.EventChange || e.Time.Sub(start) > startingFor {
 			return false
 		}
-		values[e.Capability] = e.Value
+		if e.Value != nil {
+			values[e.Capability] = e.Value
+		}
 		return true
 	})
 }
@@ -430,6 +432,8 @@ func valuesAtStart(devices []Device, outside []api.Event, start time.Time) []api
 		case d == nil:
 		case e.Type == api.EventAvailability:
 			d.Offline = e.Message == api.AvailabilityOffline
+		case e.Value == nil:
+			delete(d.Values, e.Capability)
 		default:
 			d.Values[e.Capability] = e.Value
 		}

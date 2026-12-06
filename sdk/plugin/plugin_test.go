@@ -366,6 +366,12 @@ func TestSetStateValidates(t *testing.T) {
 	if got := p.State("lamp"); !reflect.DeepEqual(got, contract.State{"on": true, "brightness": 40.0}) {
 		t.Fatalf("stored %#v, want float64 values", got)
 	}
+
+	// A nil is a value the lamp doesn't have now, which makes a full state, and goes out as null.
+	if err := p.SetState(ctx, "lamp", contract.State{"on": true, "brightness": nil}); err != nil {
+		t.Fatal(err)
+	}
+	w.expect(root.State("lamp") + `={"brightness":null,"on":true}`)
 }
 
 func TestUpdateStateMerges(t *testing.T) {

@@ -406,7 +406,8 @@ func (s *Sim) Set(device, name string, value any) error {
 }
 
 // Report changes several of a device's values from outside the home, as one message from it would,
-// so the home takes them in together, then waits for the home to catch up.
+// so the home takes them in together, then waits for the home to catch up. A nil value is one the
+// device no longer has.
 func (s *Sim) Report(device string, values map[string]any) error {
 	dev := key(device)
 	snap, ok := s.store.Get(dev)
@@ -419,11 +420,14 @@ func (s *Sim) Report(device string, values map[string]any) error {
 		if !slices.Contains(snap.Info.Capabilities, name) {
 			return fmt.Errorf("device %s has no %s", device, name)
 		}
-		v, err := capability.Validate(name, values[name])
-		if err != nil {
-			return err
+		var v any
+		if values[name] != nil {
+			var err error
+			if v, err = capability.Validate(name, values[name]); err != nil {
+				return err
+			}
 		}
-		if previous, known := snap.Values[name]; !known || previous != v {
+		if previous, known := snap.Values[name]; driver.Differs(previous, known, v) {
 			changes = append(changes, driver.Update{Device: dev, Capability: name, Value: v, Previous: snap.Values[name], Time: now})
 		}
 	}

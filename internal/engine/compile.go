@@ -49,8 +49,11 @@ type action struct {
 }
 
 // matches reports whether a capability change to value on a device, currently in room and of types,
-// triggers the Rule. room is empty when the device has none.
+// triggers the Rule. room is empty when the device has none. A change to no value triggers nothing.
 func (c *Compiled) matches(device, room string, types []devicetype.Type, name string, value any) bool {
+	if value == nil {
+		return false
+	}
 	for _, t := range c.changes {
 		if t.Signal != "" || t.Capability != name || t.To != nil && t.To != value {
 			continue

@@ -324,7 +324,8 @@ func (s *Store) Discovered(dev ident.ID, info driver.Info) {
 	}
 }
 
-// Changed implements driver.Sink. A report's values all land before any listener hears of them.
+// Changed implements driver.Sink. A report's values all land before any listener hears of them, and
+// a nil one leaves Values, as if never reported.
 func (s *Store) Changed(changes ...driver.Update) {
 	known := make([]driver.Update, 0, len(changes))
 	names := make([]string, 0, len(changes))
@@ -334,7 +335,11 @@ func (s *Store) Changed(changes ...driver.Update) {
 		if !ok {
 			continue
 		}
-		e.Values[u.Capability] = u.Value
+		if u.Value == nil {
+			delete(e.Values, u.Capability)
+		} else {
+			e.Values[u.Capability] = u.Value
+		}
 		e.Changes[u.Capability]++
 		known = append(known, u)
 		names = append(names, ref(u.Device))

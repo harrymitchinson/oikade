@@ -69,6 +69,8 @@ const (
 	// Mode is what an air conditioner or heat pump does while it's on: one of the Mode names, as a
 	// string. Off is On false, so there's no off mode.
 	Mode = "mode"
+	// Illuminance is the light level in lux, from 0 to 3,576,000, Matter's most.
+	Illuminance = "illuminance"
 )
 
 // The names Mode takes.
@@ -259,8 +261,9 @@ type Range struct {
 }
 
 // State is a device's current values: bool, float64 within the capability's range, or, for Mode, one
-// of its names as a string. It's full, but for values a device has yet to report and can't be asked
-// for.
+// of its names as a string. A value is nil, null in JSON, while the device doesn't have one, such as a
+// light level its sensor says is invalid. It's full, but for values a device has yet to report and
+// can't be asked for.
 type State map[string]any
 
 // SetCommand is a change to one device, as sent on <root>/<id>/set: one or more of its

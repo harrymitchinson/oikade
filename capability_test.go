@@ -29,7 +29,7 @@ func TestTheConstantsAreTheRegistrys(t *testing.T) {
 		b("Open", Open), b("Occupied", Occupied), n("Battery", Battery), n("LinkQuality", LinkQuality),
 		n("Setpoint", Setpoint),
 		b("Locked", Locked), n("Position", Position),
-		{"Mode", string(Mode), capability.KindName},
+		{"Mode", string(Mode), capability.KindName}, n("Illuminance", Illuminance),
 	}
 	values := make([]string, 0, len(all))
 	for _, c := range all {

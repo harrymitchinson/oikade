@@ -97,6 +97,11 @@ type (
 		Hardware
 		Humidity Number
 	}
+	// LightSensor reads the light level.
+	LightSensor struct {
+		Hardware
+		Illuminance Number
+	}
 	// DoorLock is a lock.
 	DoorLock struct {
 		Hardware
@@ -135,6 +140,7 @@ func (OccupancySensor) deviceType() devicetype.Type    { return devicetype.Occup
 func (ContactSensor) deviceType() devicetype.Type      { return devicetype.ContactSensor }
 func (TemperatureSensor) deviceType() devicetype.Type  { return devicetype.TemperatureSensor }
 func (HumiditySensor) deviceType() devicetype.Type     { return devicetype.HumiditySensor }
+func (LightSensor) deviceType() devicetype.Type        { return devicetype.LightSensor }
 func (DoorLock) deviceType() devicetype.Type           { return devicetype.DoorLock }
 func (WindowCovering) deviceType() devicetype.Type     { return devicetype.WindowCovering }
 func (Thermostat) deviceType() devicetype.Type         { return devicetype.Thermostat }

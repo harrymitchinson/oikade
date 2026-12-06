@@ -1,6 +1,7 @@
 package oikade
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -680,6 +681,31 @@ func TestAChangeReachesTheEngineAsOneReport(t *testing.T) {
 	}})
 	if len(r.got) != 1 || len(r.got[0]) != 2 {
 		t.Fatalf("reports %+v, want one with both values", r.got)
+	}
+}
+
+// A null over the wire is a value the device no longer has: it leaves the mirror, as if never
+// reported, and one for a value never reported is no report at all.
+func TestANullChangeDropsTheValue(t *testing.T) {
+	r := &reports{}
+	mirror := hub.NewStore(logging.Discard(), r)
+	discovered(mirror, map[ident.ID]hub.Meta{}, nil, wire.Device{
+		Key: "garden", Discovered: true, Capabilities: []string{"illuminance", "occupied"},
+		Values: map[string]any{"illuminance": 12.0},
+	})
+	r.got = nil
+	var m wire.Message
+	raw := `{"type":"change","device":"garden","changes":[` +
+		`{"capability":"illuminance","value":null,"previous":12},{"capability":"occupied","value":null}]}`
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatal(err)
+	}
+	changed(mirror, m)
+	if snap, _ := mirror.Get(deviceKey("garden")); len(snap.Values) != 0 {
+		t.Errorf("values %v, want none", snap.Values)
+	}
+	if len(r.got) != 1 || len(r.got[0]) != 1 || r.got[0][0].Capability != "illuminance" || r.got[0][0].Value != nil {
+		t.Errorf("reports %+v, want one of illuminance going", r.got)
 	}
 }
 

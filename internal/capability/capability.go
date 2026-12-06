@@ -27,8 +27,11 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"oikade.dev/contract/v1"
 )
@@ -65,6 +68,8 @@ const (
 	// Mode is what an air conditioner or heat pump does while it's on: one of ModeNames. It's kept
 	// while the device is off: On turns it on and off.
 	Mode = contract.Mode
+	// Illuminance is the light level in lux.
+	Illuminance = contract.Illuminance
 )
 
 // ModeNames are Mode's names, in the order that gives each its number. The list is append-only.
@@ -147,9 +152,24 @@ var registry = map[string]Spec{
 	Mode: {Go: "Mode", Kind: KindName, Writable: true, Names: ModeNames, Matter: &Matter{
 		Cluster: "Thermostat", ClusterID: 0x0201, Attribute: "SystemMode", AttributeID: 0x001C,
 	}},
+	Illuminance: {Go: "Illuminance", Kind: KindNumber, Min: 0, Max: 3_576_000, Unit: "lux", Matter: &Matter{
+		Cluster: "Illuminance Measurement", ClusterID: 0x0400, Attribute: "MeasuredValue", AttributeID: 0x0000,
+	}},
 	Locked: {Go: "Locked", Kind: KindBool, Writable: true, NoEndWrite: true, Settle: 30 * time.Second, Matter: &Matter{
 		Cluster: "Door Lock", ClusterID: 0x0101, Attribute: "LockState", AttributeID: 0x0000,
 	}},
+}
+
+// Format is a number as a person reads it, with its unit: 21°C, 40% or 12 lux.
+func (s Spec) Format(v float64) string {
+	out := strconv.FormatFloat(v, 'f', -1, 64)
+	if s.Unit == "" {
+		return out
+	}
+	if r, _ := utf8.DecodeRuneInString(s.Unit); unicode.IsLetter(r) {
+		out += " "
+	}
+	return out + s.Unit
 }
 
 // DefaultSettle is how long a write settles for a capability that doesn't say: a relay or a light

@@ -371,6 +371,40 @@ func TestOnlyAChangeGetsATick(t *testing.T) {
 	}
 }
 
+// A light level its sensor says is invalid is blank, and its event says it's unknown, beside a
+// light level in lux.
+func TestStatusShowsAValueGoneAsBlank(t *testing.T) {
+	now := time.Date(2026, 11, 18, 14, 0, 0, 0, time.Local)
+	on := true
+	st := &api.Status{
+		Home: api.Home{Version: "f113018fb81c06e4d5fa3500102bfbc4", Process: true},
+		Devices: []api.Device{{
+			Hardware: "hue/0x0017880100000002", Ref: "hardware/hue/0x0017880100000002", Room: "garden", Online: &on,
+			Plugin: "hue", Capabilities: []api.Capability{{Name: "illuminance"}, {Name: "occupied", Value: false}},
+		}},
+	}
+	refs, err := statusRefs([]string{"hardware/hue/0x0017880100000002"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := func(string) ([]api.Event, error) {
+		ref := "hardware/hue/0x0017880100000002/illuminance"
+		return []api.Event{
+			{Time: now.Add(-time.Hour), Type: api.EventChange, Ref: ref, Capability: "illuminance", Value: 12.0, Previous: 30.0},
+			{Time: now.Add(-time.Minute), Type: api.EventChange, Ref: ref, Capability: "illuminance", Previous: 12.0},
+		}, nil
+	}
+	for _, width := range []int{80, 120} {
+		for name, printer := range printers {
+			var out, stderr bytes.Buffer
+			printNamed(printer(&out, width), printer(&stderr, width), st, refs, events, false, now)
+			out.WriteString("--- stderr\n")
+			out.Write(stderr.Bytes())
+			testkit.Golden(t, fmt.Sprintf("status-unknown-%s-%d", name, width), out.Bytes())
+		}
+	}
+}
+
 // A setpoint its unit goes no higher than says so, beside the line that wants more, in a device's
 // view and in its case's.
 func TestStatusSaysWhenADevicesRangeHoldsAValueBack(t *testing.T) {

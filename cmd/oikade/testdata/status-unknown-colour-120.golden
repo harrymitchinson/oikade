@@ -1,0 +1,10 @@
+[1mhardware/hue/0x0017880100000002[0m in garden
+
+[1mCAPABILITY[0m   [1mVALUE[0m  [1mWHY[0m
+illuminance
+occupied     false
+
+[1mWed 18 Nov, today[0m
+13:00:00  hardware/hue/0x0017880100000002/illuminance  12 lux  [2mwas 30 lux[0m
+13:59:00  hardware/hue/0x0017880100000002/illuminance  unknown  [2mwas 12 lux[0m
+--- stderr

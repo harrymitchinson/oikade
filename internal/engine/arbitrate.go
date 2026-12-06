@@ -569,8 +569,12 @@ func ValueOf(name string, v float64) any {
 }
 
 // outside records a reported value on an arbitrated capability, from the report queue numbered
-// seq. A value the engine didn't write is an outside change. Call with e.mu held.
+// seq. A value the engine didn't write is an outside change, and no value isn't one. Call with e.mu
+// held.
 func (e *Engine) outside(u driver.Update, seq uint64) {
+	if u.Value == nil {
+		return
+	}
 	ar := e.arbs[u.Device][u.Capability]
 	if ar == nil {
 		if !e.controlDue[u.Device] {

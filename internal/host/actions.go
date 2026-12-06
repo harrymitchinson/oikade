@@ -437,7 +437,7 @@ func awaitAnswer(ctx context.Context, events <-chan api.Event, dev, name string,
 			if e.Type != api.EventChange || e.Device != dev || e.Capability != name {
 				continue
 			}
-			if answered || capability.Near(name, capability.Float(e.Value), capability.Float(value)) {
+			if answered || e.Value != nil && capability.Near(name, capability.Float(e.Value), capability.Float(value)) {
 				answered = true
 				quiet = time.After(t.quiet)
 			}
