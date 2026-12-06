@@ -22,9 +22,15 @@
       "Bash(gh label delete:*)",
       "Bash(gh run delete:*)",
       "Bash(gh project delete:*)",
-      "Bash(gh gist delete:*)",
-      "Bash(hack/plan approve:*)",
-      "Bash(./hack/plan approve:*)"
+      "Bash(gh gist delete:*)"
+    ],
+    "ask": [
+      "Bash(hack/plan approve*)",
+      "Bash(*/hack/plan approve*)",
+      "Bash(* hack/plan approve*)",
+      "Bash(hack/plan comment*)",
+      "Bash(*/hack/plan comment*)",
+      "Bash(* hack/plan comment*)"
     ]
   }
 }
