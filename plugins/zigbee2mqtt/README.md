@@ -69,7 +69,7 @@ A device's capabilities come from the exposes at the root of its `bridge/devices
 | --- | --- | --- |
 | `light`'s `state` | `on` | Writable. A light without a `brightness` is an on/off light. One with it is a dimmable light, a colour temperature light with a `color_temp` too, and an extended colour light with a `color_temp` and a colour. A colour light with no `color_temp` is a dimmable light with a `hue` and `saturation`. |
 | `light`'s `brightness` | `brightness` | Writable. Scaled from the expose's maximum, or 254 if it has none, to 0–100. |
-| `light`'s `color_temp` | `color-temperature` | Writable. In kelvin, a million over its mireds, and `null` while the light's `color_mode` says it shows a colour, since Zigbee2MQTT then works one out from the colour. Its `value_min` and `value_max` are the light's range, such as 2000 to 6536 K for 153 to 500 mireds, so a white your home asks for past it is written as the nearest it shows, and its report isn't read as somebody changing it. |
+| `light`'s `color_temp` | `color-temperature` | Writable. In kelvin, a million over its mireds, and `null` while the light's `color_mode` says it shows a colour, since Zigbee2MQTT then works one out from the colour. A colour light's `color_temp` with no `color_mode` isn't taken. Its `value_min` and `value_max` are the light's range, such as 2000 to 6536 K for 153 to 500 mireds, so a white your home asks for past it is written as the nearest it shows, and its report isn't read as somebody changing it. |
 | `light`'s `color_xy`, or `color_hs` without it | `hue` and `saturation` | Writable. From the light's `color`: its `x` and `y` where it has them, a white's included, and otherwise its `hue` and `saturation`. |
 | `switch`'s `state` | `on` | Writable. A relay says nothing about what it switches, so it's a plug until your home says what it is with `Is`. |
 | `cover`'s `position` | `position` | Writable. Reversed both ways: Zigbee2MQTT's 100 is open, and Oikade's 100 closed, so its 30 is `position` 70. Leave Zigbee2MQTT's `invert_cover` off, or the position is reversed twice. |
@@ -107,6 +107,7 @@ Writing a brightness never turns a light on, but Zigbee2MQTT turns one on for a 
 - Serve an endpoint's features, such as a second gang's `state_l2`.
 - Serve exposes the table doesn't list, such as a plug's power.
 - Fit a colour to the light. Zigbee2MQTT gives no gamut, so a light that shows a colour short of one your home writes, and reports what it shows, reads as somebody changing it.
+- Keep a white or a colour for a light that's off, as it keeps a brightness. It's sent at once, and Zigbee2MQTT reports it as the light's, but a light that takes none while it's off, which is Zigbee's default, doesn't show it. Where Zigbee2MQTT has the light's `color_options`, turning on its `execute_if_off` has it take one.
 - Read a colour back exactly from a light without xy. Zigbee2MQTT reads its hue in whole degrees from the light's 254 steps, so when it reads the light's colour, the hue can be a degree off what was written, and that reads as somebody changing it.
 - Serve Zigbee2MQTT's groups.
 - Serve a cover with no `position`, which only opens and closes.

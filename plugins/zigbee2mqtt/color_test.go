@@ -99,6 +99,23 @@ func TestALightShowingAColourHasNoWhite(t *testing.T) {
 	}
 }
 
+// A colour light's color_temp with no color_mode may be one Zigbee2MQTT worked out from its colour,
+// so it isn't taken. A light without a colour has only its white, and its color_temp is.
+func TestAWhiteWithNoModeIsTakenOnlyFromAWhiteLight(t *testing.T) {
+	_, bus, rec := colourLight(t, "color_xy")
+	n := rec.count()
+	report(t, bus, `{"color_temp":500,"color":{"x":0.1532,"y":0.0475}}`)
+	if v, ok := rec.changed(n)[capability.ColorTemperature]; ok {
+		t.Errorf("a colour light's color_temp with no mode was taken, as %v", v)
+	}
+	_, bus, rec = colourLight(t)
+	n = rec.count()
+	report(t, bus, `{"color_temp":500}`)
+	if v := rec.changed(n)[capability.ColorTemperature]; v != 2000.0 {
+		t.Errorf("a white light's color_temp with no mode is %v, want 2000", v)
+	}
+}
+
 // A light first heard showing a colour has no white, which isn't a change, nor asked for.
 func TestAWhiteNeverShownIsNotReported(t *testing.T) {
 	i, bus, rec := colourLight(t, "color_xy")

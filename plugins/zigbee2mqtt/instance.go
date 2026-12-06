@@ -490,7 +490,7 @@ func (i *Instance) handleDevices(payload []byte) {
 		byName[d.FriendlyName] = d.IEEEAddress
 		app := driver.AppDevice{
 			ID: d.IEEEAddress, Product: p.info.Product,
-			Capabilities: slices.Clone(p.info.Capabilities), Ranges: p.info.Ranges, DeviceType: p.info.DeviceType,
+			Capabilities: slices.Clone(p.info.Capabilities), Ranges: maps.Clone(p.info.Ranges), DeviceType: p.info.DeviceType,
 		}
 		// Zigbee2MQTT names a device by its IEEE address until you rename it.
 		if d.FriendlyName != d.IEEEAddress {
@@ -706,12 +706,18 @@ func (i *Instance) takeState(name string, payload []byte, now time.Time) (dev id
 	ieee := i.byName[name]
 	kept := i.kept[ieee]
 	mode, hasMode := state["color_mode"].(string)
+	_, colour := i.paired[ieee].binding(capability.Hue)
 	var on any
 	for _, b := range i.paired[ieee].bindings {
-		if b.mode != "" && hasMode && mode != b.mode {
+		switch {
+		case b.mode == "" || mode == b.mode:
+		case hasMode:
 			if u, changed := i.storeLocked(dev, ieee, b.capability, nil, now); changed {
 				updates = append(updates, u)
 			}
+			continue
+		case colour:
+			// With no mode, a colour light's color_temp may be one it isn't showing.
 			continue
 		}
 		raw, ok := state[b.property]
