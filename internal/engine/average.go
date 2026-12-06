@@ -103,13 +103,13 @@ type averageState struct {
 	dirty       bool
 }
 
-// add takes the reading from LastAt to at into the buckets.
+// add takes the reading from LastAt to at into the buckets, and drops those before the window.
 func (s *AverageState) add(a Average, at time.Time) {
-	if s.Last == nil || !at.After(s.LastAt) {
+	if !at.After(s.LastAt) {
 		return
 	}
 	size := a.bucket()
-	for from := s.LastAt; from.Before(at); {
+	for from := s.LastAt; s.Last != nil && from.Before(at); {
 		start := from.Truncate(size)
 		to := start.Add(size)
 		if at.Before(to) {

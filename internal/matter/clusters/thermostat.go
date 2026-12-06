@@ -135,6 +135,15 @@ func (h *Heater) SetLocal(celsius float64) {
 	}
 }
 
+// ClearLocal records that the temperature isn't known: LocalTemperature is null. Call it inside
+// Node.Update.
+func (h *Heater) ClearLocal() {
+	if h.local != nil {
+		h.local = nil
+		h.cluster.Changed(attrLocalTemperature)
+	}
+}
+
 // SetSetpoint records the heater's setpoint, in degrees Celsius, as the device reports it. A
 // setpoint outside the limits shows as the nearest limit, which is all a controller may be told.
 // Call it inside Node.Update.

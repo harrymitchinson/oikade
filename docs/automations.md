@@ -153,7 +153,7 @@ The log says `Left dead Devices out of Signal` at Info, with the signal and the 
 
 A condition reading a value nobody has reported yet stops there: a case keeps its state, and a flow's `If` doesn't let it run. If a `Delay` or `Linger` runs out meanwhile, the case starts or ends once the value is back, if its conditions still say so.
 
-A value a device says it doesn't have now, such as a light level its sensor says is invalid, is read the same way, as if it had never been reported, until the device reports one again. So `GardenSensor.Illuminance.Below(30)` keeps the drive's lanterns as they are while the light level is invalid. A group's `Any`, `All`, `Count` and `Readings` skip the device, a signal's conditions on it count as false, and its going doesn't fire a trigger (OIK-22).
+A value a device says it doesn't have now, such as a light level its sensor says is invalid, is read the same way, as if it had never been reported, until the device reports one again. So `GardenSensor.Illuminance.Below(30)` keeps the drive's lanterns as they are while the light level is invalid. A group's `Any`, `All`, `Count` and `Readings` skip the device, and a signal's conditions on it count as false. Its going doesn't fire a trigger, and its coming back does, as a first report would (OIK-22).
 
 The log says `Could not evaluate hold; keeping its state until it can` at Info when that starts, with the rule and why, and `Evaluated hold again` when it ends. Each is logged once, however long it lasts.
 

@@ -183,6 +183,15 @@ func (a *AirConditioner) SetLocal(celsius float64) {
 	}
 }
 
+// ClearLocal records that the temperature isn't known: LocalTemperature is null. Call it inside
+// Node.Update.
+func (a *AirConditioner) ClearLocal() {
+	if a.local != nil {
+		a.local = nil
+		a.cluster.Changed(attrLocalTemperature)
+	}
+}
+
 // SetSetpoint records the unit's setpoint, in degrees Celsius, as the device reports it: both
 // occupied setpoints. One outside the limits shows as the nearest limit. Call it inside
 // Node.Update.

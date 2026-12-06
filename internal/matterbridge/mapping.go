@@ -233,12 +233,14 @@ func Map(d Device, set SetFunc) *Mapped {
 		m.Types = append(m.Types, clusters.DeviceTemperatureSensor)
 		m.Clusters = append(m.Clusters, c.Cluster())
 		m.update[capability.Temperature] = func(v any) { c.Set(capability.Float(v)) }
+		m.unknown[capability.Temperature] = c.Clear
 	}
 	if has(capability.Humidity) {
 		c := clusters.NewHumidity()
 		m.Types = append(m.Types, clusters.DeviceHumiditySensor)
 		m.Clusters = append(m.Clusters, c.Cluster())
 		m.update[capability.Humidity] = func(v any) { c.Set(capability.Float(v)) }
+		m.unknown[capability.Humidity] = c.Clear
 	}
 	if has(capability.Illuminance) {
 		c := clusters.NewIlluminance()
@@ -294,6 +296,7 @@ func mapHeater(m *Mapped, switchable bool, set SetFunc) {
 	m.Clusters = append(m.Clusters, h.Cluster())
 	m.update[capability.Setpoint] = func(v any) { h.SetSetpoint(capability.Float(v)) }
 	m.update[capability.Temperature] = func(v any) { h.SetLocal(capability.Float(v)) }
+	m.unknown[capability.Temperature] = h.ClearLocal
 	if switchable {
 		m.update[capability.On] = func(v any) {
 			if b, ok := v.(bool); ok {
@@ -347,6 +350,7 @@ func mapAirConditioner(m *Mapped, set SetFunc) {
 	m.Clusters = append(m.Clusters, onoff.Cluster(), a.Cluster())
 	m.update[capability.Setpoint] = func(v any) { a.SetSetpoint(capability.Float(v)) }
 	m.update[capability.Temperature] = func(v any) { a.SetLocal(capability.Float(v)) }
+	m.unknown[capability.Temperature] = a.ClearLocal
 	m.update[capability.On] = func(v any) {
 		if b, ok := v.(bool); ok {
 			onoff.Set(b)

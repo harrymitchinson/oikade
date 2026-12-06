@@ -159,6 +159,26 @@ func TestAnAverageSkipsWhileTheReadingHasNoValue(t *testing.T) {
 	}
 }
 
+// An average with no reading lets its buckets go as the window passes them, and then has none.
+func TestAnAverageWithNoReadingLetsItsBucketsGo(t *testing.T) {
+	a := Average{Device: "water-temp", Capability: capability.Temperature, Over: time.Hour}
+	at := local("2026-10-21 08:00 BST")
+	ten := 10.0
+	s := AverageState{Last: &ten, LastAt: at}
+	s.add(a, at.Add(30*time.Minute))
+	s.Last = nil
+	if v, ok := s.at(a, at.Add(time.Hour)); !ok || v != 10 {
+		t.Errorf("average at 09:00 = %v, %v, want 10 from what it has", v, ok)
+	}
+	s.add(a, at.Add(2*time.Hour))
+	if len(s.Buckets) != 0 {
+		t.Errorf("buckets %v at 10:00, want none", s.Buckets)
+	}
+	if _, ok := s.at(a, at.Add(2*time.Hour)); ok {
+		t.Error("an average with no reading in its window has a value")
+	}
+}
+
 // A budget's when that can't be told counts as false, so the budget stops rather than running on
 // past its slot.
 func TestABudgetsUnknownWhenStopsIt(t *testing.T) {
