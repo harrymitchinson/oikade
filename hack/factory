@@ -2,8 +2,8 @@
 # factory: keep agents working on the plan while the user is away. launchd runs
 # tick every few minutes, and each tick starts jobs: a fresh claude -p session
 # per feature, which builds one step, fixes what's red or moves a design along
-# and exits, so no session builds up context. How it works is in docs/planning.md's Factory
-# section.
+# and exits, so no session builds up context. How it works is in
+# docs/planning.md's Factory section.
 #
 # Usage: hack/factory <command>   (hack/factory help lists the commands)
 # shellcheck disable=SC2016 # $s and the like are jq's variables
@@ -16,6 +16,9 @@ INTERVAL="${FACTORY_INTERVAL:-300}"
 FAILURES="${FACTORY_FAILURES:-2}"
 FIX_TRIES="${FACTORY_FIX_TRIES:-3}"
 DESIGNS="${FACTORY_DESIGNS:-5}"
+# A session the user commented through answers the comment itself, so the
+# factory waits this long before it does.
+REVISE_AFTER="${FACTORY_REVISE_AFTER:-900}"
 LIMIT_PAUSE="${FACTORY_LIMIT_PAUSE:-1800}"
 POLL="${FACTORY_POLL:-1}"
 LABEL="${FACTORY_LABEL:-dev.oikade.factory}"
@@ -630,8 +633,13 @@ last_said() {
 	done
 	echo "$at"
 }
-# commented ISSUE: the user has commented on ISSUE since an agent last did.
-commented() { (($(last_said "$1" user) > $(last_said "$1" agent))); }
+# commented ISSUE [AGE]: the user has commented on ISSUE since an agent last
+# did, at least AGE seconds ago.
+commented() {
+	local t
+	t=$(last_said "$1" user)
+	(($(last_said "$1" agent) < t && t <= $(jq -rn --argjson a "${2:-0}" 'now - $a | strftime("%Y%m%d%H%M%S")')))
+}
 
 # needs_steps ISSUE: ISSUE is in Todo or In Progress and has been in Design
 # Review, so ready listing it means the user approved its design, and it has
@@ -696,12 +704,12 @@ undone() {
 }
 
 # revise_designs: a job on each design in Design Review the user has commented
-# on since an agent last did, if a slot is free.
+# on since an agent last did, REVISE_AFTER ago or more, if a slot is free.
 revise_designs() {
 	local issue
 	for issue in $(designs | cut -f1); do
 		((SLOTS > 0)) || return 0
-		if ! commented "$issue" || busy "$issue"; then continue; fi
+		if ! commented "$issue" "$REVISE_AFTER" || busy "$issue"; then continue; fi
 		start_design "$issue" revise "revise its design, as the user commented on it"
 		SLOTS=$((SLOTS - 1))
 	done

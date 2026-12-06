@@ -1091,11 +1091,21 @@ gone OIK-75
 tick
 [[ "$(started OIK-75)" == 1 ]] || fail "a design the job replied on shouldn't be revised again, got $(started OIK-75)"
 grep -q "Decided: Kept it small" <<<"$(factory report)" || fail "report should list what a design job decided"
+# A comment waits 15 min, for a session the user commented through to answer it.
+comment OIK-77 "the user" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+tick
+[[ "$(started OIK-77)" == 0 ]] || fail "a comment made just now should wait for the session it was made in to answer it"
+FACTORY_REVISE_AFTER=0 tick
+logged "/design OIK-77 --factory revise" || fail "a comment old enough should get a revision"
 # A comment added by hand, with no time, counts from when it was written.
+fresh
+issue design-review OIK-77
+comment OIK-77 "Oikade Agent" 2026-12-01T00:00:00Z
 printf 'Shorter, please.\n' >"$PLAN_DIR/design-review/OIK-77-an-issue/comments/reply.md"
+touch -t 202612030000 "$PLAN_DIR/design-review/OIK-77-an-issue/comments/reply.md"
 mode OIK-77 planned
 tick
-logged "/design OIK-77 --factory revise" || fail "a comment with no time, newer than the agent's, should get a revision"
+logged "/design OIK-77 --factory revise" || fail "a comment with no time, written after the agent's, should get a revision"
 # A revision that doesn't reply failed.
 gone OIK-77
 tick
