@@ -203,8 +203,8 @@ func (r *rig) expect(want ...call) {
 func (r *rig) expectEach(want ...call) {
 	r.t.Helper()
 	got := r.setter.got()
-	if fmt.Sprint(byDevice(got)) != fmt.Sprint(byDevice(want)) {
-		r.t.Fatalf("calls = %v, want %v, in any order between devices", got, want)
+	if g, w := fmt.Sprint(byDevice(got)), fmt.Sprint(byDevice(want)); g != w {
+		r.t.Fatalf("calls by device = %v, want %v", g, w)
 	}
 }
 
