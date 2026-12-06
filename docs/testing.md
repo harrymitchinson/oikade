@@ -52,6 +52,7 @@ func TestPorchLightFollowsThePorchSensor(t *testing.T) {
 |---|---|
 | `h.Set(c, v)` | Changes a device from outside your automations, as its sensor or a tap in an app would |
 | `h.Report(sets…)` | Changes several values of one device at once, as one message from it would |
+| `h.Clear(c)` | Has a device report that it no longer has a value, as a sensor whose reading goes invalid does |
 | `h.Advance(d)` | Moves the clock on |
 | `h.Restart()` | Crashes your automations and starts them again |
 | `h.ExpectValue(c, v)` | Fails the test unless a device has this value |

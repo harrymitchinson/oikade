@@ -199,7 +199,7 @@ Every other type follows from the capabilities, so in an `oikade.Device` line it
 - **A sensor** is a type for each thing it senses, so a motion sensor with a thermometer is an `OccupancySensor` and a `TemperatureSensor`.
 - **A device with `locked`** is a `DoorLock`, and one with `position` a `WindowCovering`.
 - **A device with a `setpoint`** is a `Thermostat`, whatever its type, and one with a `mode` and an `on` as well is a `RoomAirConditioner`. Its `on` and `temperature` are the heater's or the air conditioner's own, so it isn't also a plug or a `TemperatureSensor`.
-- **`ContactSensor`, `HumiditySensor` and `TemperatureSensor`** are the sensors' types, with `open`, `humidity` and `temperature`.
+- **`ContactSensor`, `HumiditySensor`, `LightSensor` and `TemperatureSensor`** are the sensors' types, with `open`, `humidity`, `illuminance` and `temperature`.
 
 ## Capabilities
 
@@ -211,6 +211,7 @@ Plugins translate to and from a set of capabilities named as a person would say 
 | `brightness` | A light's brightness, 0–100% | Level Control, on a dimmable device type |
 | `temperature` | °C | Temperature Sensor |
 | `humidity` | Relative humidity, % | Humidity Sensor |
+| `illuminance` | The light level, lux | Light Sensor, whose MeasuredValue is `10000·log10(lux)+1`, and null while the sensor has no reading |
 | `open` | True while a door or window is open | Contact Sensor, whose Boolean State is the other way round: true while it's shut |
 | `occupied` | True while motion or presence is detected | Occupancy Sensor (passive infrared) |
 | `battery` | Charge, % | Power Source, with a warning below 20% |
