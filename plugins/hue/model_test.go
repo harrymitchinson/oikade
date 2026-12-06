@@ -168,13 +168,24 @@ func TestAWhiteRangeIsTheLightsMiredsInKelvin(t *testing.T) {
 	}
 }
 
-func TestAGamutTheSDKWouldRefuseIsLeftOut(t *testing.T) {
-	r := &resource{}
-	if err := json.Unmarshal([]byte(`{"color":{"xy":{"x":0.3,"y":0.3},"gamut":{"red":{"x":0.7,"y":0.3},"green":{"x":0.7,"y":0.3},"blue":{"x":0.7,"y":0.3}}}}`), r); err != nil {
-		t.Fatal(err)
-	}
-	if g := lightGamut(r); g != nil {
-		t.Errorf("gamut %+v, want none: its points make no triangle", g)
+func TestALightsGamutIsItsOwnOrItsTypes(t *testing.T) {
+	gamutC := &contract.Gamut{Red: contract.XY{X: 0.6915, Y: 0.3083}, Green: contract.XY{X: 0.17, Y: 0.7}, Blue: contract.XY{X: 0.1532, Y: 0.0475}}
+	for _, c := range []struct {
+		name, color string
+		want        *contract.Gamut
+	}{
+		{"its own", `{"xy":{"x":0.3,"y":0.3},"gamut":{"red":{"x":0.6915,"y":0.3083},"green":{"x":0.17,"y":0.7},"blue":{"x":0.1532,"y":0.0475}},"gamut_type":"A"}`, gamutC},
+		{"its type's, when the bulb doesn't give its own", `{"xy":{"x":0.3,"y":0.3},"gamut_type":"C"}`, gamutC},
+		{"neither", `{"xy":{"x":0.3,"y":0.3},"gamut_type":"other"}`, nil},
+		{"one the SDK would refuse, whose points make no triangle", `{"xy":{"x":0.3,"y":0.3},"gamut":{"red":{"x":0.7,"y":0.3},"green":{"x":0.7,"y":0.3},"blue":{"x":0.7,"y":0.3}}}`, nil},
+	} {
+		r := &resource{}
+		if err := json.Unmarshal([]byte(`{"color":`+c.color+`}`), r); err != nil {
+			t.Fatal(err)
+		}
+		if got := lightGamut(r); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: gamut %+v, want %+v", c.name, got, c.want)
+		}
 	}
 }
 

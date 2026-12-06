@@ -267,10 +267,13 @@ func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetComm
 // sendable refuses a value the plugin can't send to a light with these capabilities.
 func sendable(id string, capabilities []string, v contract.SetValue) error {
 	refused := fmt.Sprintf("can't set %s to %v on %s", v.Capability, v.Value, id)
-	if !slices.Contains(capabilities, v.Capability) {
-		return fmt.Errorf("%s: it has no %s", refused, v.Capability)
-	}
 	spec, _ := capability.Lookup(v.Capability)
+	switch {
+	case !slices.Contains(capabilities, v.Capability):
+		return fmt.Errorf("%s: it has no %s", refused, v.Capability)
+	case !spec.Writable:
+		return fmt.Errorf("%s: it's read only", refused)
+	}
 	switch value := v.Value.(type) {
 	case bool:
 		if spec.Kind == capability.KindBool {

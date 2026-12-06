@@ -382,3 +382,11 @@ func TestANewerColourTakesTheWaitingWhitesPlace(t *testing.T) {
 		t.Errorf("%d writes waiting, want one", len(w.waiting))
 	}
 }
+
+// A device with a light and a sensor, as a light that senses motion may be, sends only the light's.
+func TestAReadOnlyCapabilityIsntSent(t *testing.T) {
+	err := sendable("0x1", []string{contract.Illuminance, contract.On}, contract.SetValue{Capability: contract.Illuminance, Value: 10.0})
+	if want := "can't set illuminance to 10 on 0x1: it's read only"; err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+}

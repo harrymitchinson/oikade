@@ -77,8 +77,9 @@ type resource struct {
 	} `json:"color_temperature,omitempty"`
 	// XY is the colour the light shows, a white included.
 	Color *struct {
-		XY    color.XY     `json:"xy"`
-		Gamut *color.Gamut `json:"gamut,omitempty"`
+		XY        color.XY     `json:"xy"`
+		Gamut     *color.Gamut `json:"gamut,omitempty"`
+		GamutType string       `json:"gamut_type,omitempty"`
 	} `json:"color,omitempty"`
 	// A zigbee_connectivity's.
 	Status string `json:"status,omitempty"`
@@ -315,10 +316,22 @@ func whiteRange(l *resource) (contract.Range, bool) {
 	return contract.Range(r), true
 }
 
-// lightGamut is a colour light's gamut, nil if the bridge gives none the SDK would take.
+// gamuts are the gamuts Philips Hue publishes for each gamut_type, for a bulb that gives its type
+// and not its gamut.
+var gamuts = map[string]color.Gamut{
+	"A": {Red: color.XY{X: 0.704, Y: 0.296}, Green: color.XY{X: 0.2151, Y: 0.7106}, Blue: color.XY{X: 0.138, Y: 0.08}},
+	"B": {Red: color.XY{X: 0.675, Y: 0.322}, Green: color.XY{X: 0.409, Y: 0.518}, Blue: color.XY{X: 0.167, Y: 0.04}},
+	"C": {Red: color.XY{X: 0.6915, Y: 0.3083}, Green: color.XY{X: 0.17, Y: 0.7}, Blue: color.XY{X: 0.1532, Y: 0.0475}},
+}
+
+// lightGamut is a colour light's gamut, or its gamut_type's, nil if the bridge gives neither or
+// one the SDK would refuse.
 func lightGamut(l *resource) *contract.Gamut {
-	g := l.Color.Gamut
-	if g == nil || capability.CheckGamut(*g) != nil {
+	g, ok := gamuts[l.Color.GamutType]
+	if l.Color.Gamut != nil {
+		g, ok = *l.Color.Gamut, true
+	}
+	if !ok || capability.CheckGamut(g) != nil {
 		return nil
 	}
 	return &contract.Gamut{Red: contract.XY(g.Red), Green: contract.XY(g.Green), Blue: contract.XY(g.Blue)}
