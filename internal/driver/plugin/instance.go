@@ -174,7 +174,7 @@ func (i *Instance) inventoryLocked() []driver.AppDevice {
 	for _, d := range i.discovered {
 		out = append(out, driver.AppDevice{
 			ID: d.ID, Product: DiscoveredProduct(d), Capabilities: slices.Clone(d.Capabilities),
-			DeviceType: devicetype.Type(d.DeviceType), Name: d.Name, Room: d.Room,
+			Ranges: Ranges(d.Ranges), DeviceType: devicetype.Type(d.DeviceType), Name: d.Name, Room: d.Room,
 		})
 	}
 	slices.SortFunc(out, func(a, b driver.AppDevice) int { return strings.Compare(a.ID, b.ID) })
@@ -191,7 +191,7 @@ func (i *Instance) Discovered() ([]contract.DiscoveredDevice, bool) {
 	}
 	out := make([]contract.DiscoveredDevice, len(i.discovered))
 	for n, d := range i.discovered {
-		d.Capabilities = slices.Clone(d.Capabilities)
+		d.Capabilities, d.Ranges = slices.Clone(d.Capabilities), maps.Clone(d.Ranges)
 		out[n] = d
 	}
 	return out, true
@@ -416,6 +416,7 @@ func (i *Instance) handleDevices(topic string, payload []byte) {
 					info.Capabilities = append(info.Capabilities, c)
 				}
 			}
+			info.Ranges = i.rangesLocked(d.ID, info.Capabilities, d.Ranges, topic)
 			info.DeviceType = i.deviceTypeLocked(d.ID, d.DeviceType, topic)
 		}
 		i.announced[d.ID] = info
@@ -604,10 +605,67 @@ func (i *Instance) validDiscoveredLocked(discovered []contract.DiscoveredDevice,
 			}
 		}
 		d.Capabilities = caps
+		d.Ranges = contractRanges(i.rangesLocked(d.ID, caps, d.Ranges, topic))
 		d.DeviceType = string(i.deviceTypeLocked(d.ID, d.DeviceType, topic))
 		valid = append(valid, d)
 	}
 	return valid
+}
+
+// rangesLocked are the ranges a device may have, counting each other as rejected and dropping it, so
+// the device covers that capability's whole range.
+func (i *Instance) rangesLocked(id string, capabilities []string, ranges map[string]contract.Range, topic string) map[string]capability.Range {
+	var out map[string]capability.Range
+	for _, name := range slices.Sorted(maps.Keys(ranges)) {
+		if reason, err := CheckRange(capabilities, name, ranges[name]); err != nil {
+			i.rejectLocked(reason, id, topic)
+			continue
+		}
+		if out == nil {
+			out = map[string]capability.Range{}
+		}
+		out[name] = capability.Range(ranges[name])
+	}
+	return out
+}
+
+// CheckRange says why a device with these capabilities can't report r as its range of one, and the
+// reason Oikade counts it under: a capability Oikade doesn't know or the device lacks, one that isn't
+// a number, or a range that's empty or reaches past the capability's own.
+func CheckRange(capabilities []string, name string, r contract.Range) (reason string, err error) {
+	switch _, known := capability.Lookup(name); {
+	case !known:
+		return ReasonUnknownCapability, fmt.Errorf("a range of %s, which Oikade doesn't know", name)
+	case !slices.Contains(capabilities, name):
+		return ReasonUnannouncedCapability, fmt.Errorf("a range of %s, which it doesn't announce", name)
+	}
+	if err := capability.CheckRange(name, capability.Range(r)); err != nil {
+		return ReasonInvalidValue, err
+	}
+	return "", nil
+}
+
+// Ranges are a device's ranges as Oikade keeps them.
+func Ranges(ranges map[string]contract.Range) map[string]capability.Range {
+	if ranges == nil {
+		return nil
+	}
+	out := make(map[string]capability.Range, len(ranges))
+	for name, r := range ranges {
+		out[name] = capability.Range(r)
+	}
+	return out
+}
+
+func contractRanges(ranges map[string]capability.Range) map[string]contract.Range {
+	if ranges == nil {
+		return nil
+	}
+	out := make(map[string]contract.Range, len(ranges))
+	for name, r := range ranges {
+		out[name] = contract.Range(r)
+	}
+	return out
 }
 
 // deviceTypeLocked is a device type the contract allows, or empty, counting any other as rejected.

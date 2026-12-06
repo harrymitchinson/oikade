@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -54,6 +55,10 @@ type Device struct {
 	// declare, its app's.
 	Room         string   `json:"room,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
+	// Ranges are the part of a number capability's range it covers, as its driver last said, for
+	// those it can't cover in full. They're on record so the Matter bridge has them from the moment
+	// the host starts.
+	Ranges map[string]capability.Range `json:"ranges,omitempty"`
 	// DeviceType is what your home declares it is, which wins over its driver.
 	DeviceType devicetype.Type `json:"deviceType,omitempty"`
 	// DriverDeviceType is what its driver says it is, if the driver knows.
@@ -101,6 +106,9 @@ type Report struct {
 	ID           string
 	Driver       string
 	Capabilities []string
+	// Ranges are the ranges it covers of capabilities it can't cover in full, which replace what's
+	// on record.
+	Ranges map[string]capability.Range
 	// DeviceType is what the driver says it is, empty if it doesn't know.
 	DeviceType devicetype.Type
 	// Control is how it's arbitrated. Nil leaves what's on record.
@@ -235,7 +243,7 @@ func (r *Registry) Report(report Report) (device Device, changed bool, err error
 	r.mu.RLock()
 	i := hardware(r.state, report.Driver, report.ID)
 	same := i >= 0 && !r.state.Devices[i].Removed && slices.Equal(r.state.Devices[i].Capabilities, report.Capabilities) &&
-		r.state.Devices[i].DriverDeviceType == report.DeviceType && !newAppName(r.state.Devices[i], report) &&
+		maps.Equal(r.state.Devices[i].Ranges, report.Ranges) && r.state.Devices[i].DriverDeviceType == report.DeviceType && !newAppName(r.state.Devices[i], report) &&
 		!newAppRoom(r.state.Devices[i], report) &&
 		!newProduct(r.state.Devices[i], report) &&
 		(report.Control == nil || bytes.Equal(r.state.Devices[i].Control, report.Control))
@@ -263,7 +271,7 @@ func (r *Registry) Report(report Report) (device Device, changed bool, err error
 		}
 		d := &s.Devices[i]
 		d.Removed = false
-		d.Capabilities, d.DriverDeviceType = slices.Clone(report.Capabilities), report.DeviceType
+		d.Capabilities, d.Ranges, d.DriverDeviceType = slices.Clone(report.Capabilities), maps.Clone(report.Ranges), report.DeviceType
 		switch {
 		case newAppName(*d, report):
 			d.AppName, d.AppRoom = clean(report.Name), clean(report.Room)
@@ -359,7 +367,7 @@ func clone(s Snapshot) Snapshot {
 }
 
 func cloneDevice(d Device) Device {
-	d.Capabilities = slices.Clone(d.Capabilities)
+	d.Capabilities, d.Ranges = slices.Clone(d.Capabilities), maps.Clone(d.Ranges)
 	d.Control = bytes.Clone(d.Control)
 	return d
 }

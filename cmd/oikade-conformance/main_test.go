@@ -211,6 +211,26 @@ func TestFailsAPluginThatNamesAnOldCapability(t *testing.T) {
 	}
 }
 
+func TestFailsAPluginThatReportsARangePastItsCapabilitys(t *testing.T) {
+	bin := fixturePlugin(t)
+	devices := filepath.Join(t.TempDir(), "devices.json")
+	past := `{"contract":1,"devices":[{"id":"study-heater.past-range","name":"study-heater",` +
+		`"displayName":"Study heater"}]}`
+	if err := os.WriteFile(devices, []byte(past), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	// 5 s for a loaded machine, as TestFailsAPluginWhoseDiscoveredIDsChange explains.
+	code := run([]string{"--devices", devices, "--timeout", "5s", "--", bin}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("exit %d, want 1\nstdout:\n%s\nstderr:\n%s", code, &stdout, &stderr)
+	}
+	// The SDK refuses it before it reaches the wire.
+	if out := stdout.String(); !strings.Contains(out, "setpoint's range of 16 to 60 reaches past its 0 to 50") {
+		t.Errorf("output doesn't say the range reaches past setpoint's:\n%s", out)
+	}
+}
+
 func TestFailsAPluginThatAppliesPartOfASet(t *testing.T) {
 	bin := fixturePlugin(t)
 	devices := filepath.Join(t.TempDir(), "devices.json")

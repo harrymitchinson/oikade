@@ -370,3 +370,41 @@ func TestOnlyAChangeGetsATick(t *testing.T) {
 		t.Error("stuck")
 	}
 }
+
+// A setpoint its unit goes no higher than says so, beside the line that wants more, in a device's
+// view and in its case's.
+func TestStatusSaysWhenADevicesRangeHoldsAValueBack(t *testing.T) {
+	now := time.Date(2026, 11, 18, 14, 0, 0, 0, time.Local)
+	on := true
+	hot := "case/toshiba/7a2e9b40/setpoint/hot-day"
+	st := &api.Status{
+		Home: api.Home{Version: "f113018fb81c06e4d5fa3500102bfbc4", Process: true},
+		Devices: []api.Device{{
+			Hardware: "toshiba/7a2e9b40", Ref: "hardware/toshiba/7a2e9b40", Room: "bedroom", Online: &on, Plugin: "toshiba",
+			Capabilities: []api.Capability{
+				{Name: "on", Value: true},
+				{
+					Name: "setpoint", Value: 28.0, Level: "Normal", Wanted: 28.0, Case: "hot-day", Limit: "RangeMax",
+					Claims: []api.Claim{{Source: hot, Case: "hot-day", Level: "Normal", Value: 30.0, Winner: true}},
+				},
+			},
+		}},
+		Rules: []api.Rule{{
+			Name: "toshiba/7a2e9b40 setpoint hot-day", Ref: hot, Kind: "case",
+			Device: "toshiba/7a2e9b40", Capability: "setpoint", Case: "hot-day",
+		}},
+	}
+	refs, err := statusRefs([]string{"hardware/toshiba/7a2e9b40", hot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, width := range []int{80, 120} {
+		for name, printer := range printers {
+			var out, stderr bytes.Buffer
+			printNamed(printer(&out, width), printer(&stderr, width), st, refs, noEvents, false, now)
+			out.WriteString("--- stderr\n")
+			out.Write(stderr.Bytes())
+			testkit.Golden(t, fmt.Sprintf("status-range-%s-%d", name, width), out.Bytes())
+		}
+	}
+}

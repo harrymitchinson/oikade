@@ -214,6 +214,8 @@ type DiscoveredDevice struct {
 	FirmwareVersion string   `json:"firmwareVersion,omitempty"`
 	HardwareVersion string   `json:"hardwareVersion,omitempty"`
 	Capabilities    []string `json:"capabilities,omitempty"`
+	// Ranges are as in DeviceReport.
+	Ranges map[string]Range `json:"ranges,omitempty"`
 	// DeviceType is what the device is, one of DeviceTypes, empty if the plugin doesn't know.
 	DeviceType string `json:"deviceType,omitempty"`
 	// Name and Room are as the user named them in the device's app, empty if it has none.
@@ -228,20 +230,32 @@ type DeviceReport struct {
 	ID string `json:"id"`
 	// Found is true once the plugin can reach the device.
 	Found bool `json:"found"`
-	// Manufacturer, Model, SerialNumber, FirmwareVersion, HardwareVersion, Capabilities and DeviceType
-	// matter only when Found is true. The first five are as the device's app or hub gives them,
-	// empty if it doesn't.
+	// Manufacturer, Model, SerialNumber, FirmwareVersion, HardwareVersion, Capabilities, Ranges and
+	// DeviceType matter only when Found is true. The first five are as the device's app or hub gives
+	// them, empty if it doesn't.
 	Manufacturer    string   `json:"manufacturer,omitempty"`
 	Model           string   `json:"model,omitempty"`
 	SerialNumber    string   `json:"serialNumber,omitempty"`
 	FirmwareVersion string   `json:"firmwareVersion,omitempty"`
 	HardwareVersion string   `json:"hardwareVersion,omitempty"`
 	Capabilities    []string `json:"capabilities,omitempty"`
+	// Ranges are the part of each number capability's range the device covers, by capability, for
+	// those it can't cover in full, such as a heater that goes no lower than 16 °C. Each lies within
+	// its capability's range, on a capability in Capabilities. One the device covers in full needs
+	// none.
+	Ranges map[string]Range `json:"ranges,omitempty"`
 	// DeviceType is what the device is, one of DeviceTypes, empty if the plugin doesn't know.
 	DeviceType string `json:"deviceType,omitempty"`
 	// Error is a problem with the device's configuration, empty otherwise. A device can be found and
 	// still have one, if the plugin can see it and can't use it.
 	Error string `json:"error,omitempty"`
+}
+
+// Range is the part of a number capability's range that a device covers, from Min to Max, both
+// included.
+type Range struct {
+	Min float64 `json:"min"`
+	Max float64 `json:"max"`
 }
 
 // State is a device's current values: bool, float64 within the capability's range, or, for Mode, one

@@ -422,6 +422,9 @@ func (e *Engine) decide(dev ident.ID, name string, ar *arb) {
 		}
 	}
 	d := ar.a.Decide()
+	if r, ranged := snap.Info.Ranges[name]; ranged {
+		d = fit(d, r, ar.a.State())
+	}
 	ar.d, ar.next = d, d.Next
 	if ar.dropped {
 		ar.next = earliestOf(ar.next, e.settles(dev, name, ar))
@@ -447,6 +450,28 @@ func (e *Engine) decide(dev ident.ID, name string, ar *arb) {
 	e.writesDue[dev] = true
 	// Run sends it, should whatever decided not.
 	e.signal()
+}
+
+// fit holds a decision within the range its device covers, as the last thing before it's written.
+// The arbiter takes what's sent as what it wrote, so the device's report of it isn't an outside
+// change, and it doesn't write again. A limit holding the winner back has already chosen what the
+// device is, so it's left alone.
+func fit(d control.Decision, r capability.Range, st control.State) control.Decision {
+	if d.None || d.Limit != control.NoLimit {
+		return d
+	}
+	v := r.Fit(d.Value)
+	switch {
+	case v < d.Value:
+		d.Limit = control.RangeMax
+	case v > d.Value:
+		d.Limit = control.RangeMin
+	default:
+		return d
+	}
+	d.Value = v
+	d.Write = !st.Known || st.Value != v
+	return d
 }
 
 // writer is whose write a decision is: a rule's, when its claim won. A decision no rule's claim
@@ -1320,7 +1345,11 @@ func controlStatus(name string, d control.Decision) control.Status {
 			s.Value = nil
 		}
 	}
-	if d.Limit != control.NoLimit {
+	switch d.Limit {
+	case control.NoLimit:
+	case control.RangeMin, control.RangeMax:
+		s.Limit = d.Limit.String()
+	default:
 		s.Limit, s.LimitUntil = d.Limit.String(), d.Next.Truncate(time.Second)
 	}
 	for _, c := range d.Claims {

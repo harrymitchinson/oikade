@@ -197,7 +197,7 @@ func (p *plugins) pair(h *hosted) {
 	for id, info := range h.driver.Announced() {
 		if info.Found {
 			apps[id] = driver.AppDevice{
-				ID: id, Name: id, Product: info.Product, Capabilities: info.Capabilities,
+				ID: id, Name: id, Product: info.Product, Capabilities: info.Capabilities, Ranges: info.Ranges,
 				DeviceType: info.DeviceType,
 			}
 		}
@@ -206,11 +206,11 @@ func (p *plugins) pair(h *hosted) {
 	for _, d := range listed {
 		app := driver.AppDevice{
 			ID: d.ID, Name: d.Name, Room: d.Room, Product: pluginDriver.DiscoveredProduct(d), Capabilities: d.Capabilities,
-			DeviceType: devicetype.Type(d.DeviceType),
+			Ranges: pluginDriver.Ranges(d.Ranges), DeviceType: devicetype.Type(d.DeviceType),
 		}
 		// What the plugin reports for a device it serves wins over its discovered list.
 		if known, ok := apps[d.ID]; ok {
-			app.Capabilities, app.DeviceType = known.Capabilities, known.DeviceType
+			app.Capabilities, app.Ranges, app.DeviceType = known.Capabilities, known.Ranges, known.DeviceType
 			app.Product = known.Or(app.Product)
 		}
 		apps[d.ID] = app

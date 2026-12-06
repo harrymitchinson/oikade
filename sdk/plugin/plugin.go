@@ -217,8 +217,9 @@ func newClientID() string {
 
 // SetDevices publishes the devices this plugin serves: each one its Factory was given, once, and
 // any other it finds. Values a device no longer announces are dropped from its state, and that
-// state is republished. It refuses an invalid or repeated ID, and a capability or a device type
-// Oikade doesn't know, and publishes nothing.
+// state is republished. It refuses an invalid or repeated ID, a capability or a device type Oikade
+// doesn't know, and a range that isn't a number's the device announces, within its capability's
+// range, and publishes nothing.
 func (p *Plugin) SetDevices(ctx context.Context, devices []contract.DeviceReport, undeclared int) error {
 	seen := map[string]bool{}
 	for _, d := range devices {
@@ -234,6 +235,9 @@ func (p *Plugin) SetDevices(ctx context.Context, devices []contract.DeviceReport
 				return fmt.Errorf("device %s: unknown capability %s", d.ID, c)
 			}
 		}
+		if err := checkRanges(d.Capabilities, d.Ranges); err != nil {
+			return fmt.Errorf("device %s: %w", d.ID, err)
+		}
 		if !contract.ValidDeviceType(d.DeviceType) {
 			return fmt.Errorf("device %s: unknown device type %s", d.ID, d.DeviceType)
 		}
@@ -246,7 +250,7 @@ func (p *Plugin) SetDevices(ctx context.Context, devices []contract.DeviceReport
 	p.mu.Lock()
 	p.devices = make([]contract.DeviceReport, len(devices))
 	for i, d := range devices {
-		d.Capabilities = slices.Clone(d.Capabilities)
+		d.Capabilities, d.Ranges = slices.Clone(d.Capabilities), maps.Clone(d.Ranges)
 		p.devices[i] = d
 	}
 	p.undeclared = undeclared
@@ -276,6 +280,20 @@ func (p *Plugin) SetDevices(ctx context.Context, devices []contract.DeviceReport
 	return nil
 }
 
+// checkRanges refuses a range of a capability the device doesn't announce or that isn't a number, and
+// one that's empty or reaches past its capability's own.
+func checkRanges(capabilities []string, ranges map[string]contract.Range) error {
+	for _, name := range slices.Sorted(maps.Keys(ranges)) {
+		if !slices.Contains(capabilities, name) {
+			return fmt.Errorf("a range of %s, which it doesn't announce", name)
+		}
+		if err := capability.CheckRange(name, capability.Range(ranges[name])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // SetDiscovered publishes every device the plugin sees in its app, declared or not, so Oikade
 // can adopt the undeclared ones. Once it's called, Oikade counts undeclared devices from this list
 // and ignores SetDevices' count. A device leaving the list means it was removed from its app, so
@@ -284,9 +302,9 @@ func (p *Plugin) SetDevices(ctx context.Context, devices []contract.DeviceReport
 // such as a MAC address or serial number, if the app's own ID doesn't.
 //
 // Pass nil to stop reporting the list, if the plugin can no longer see its app: an empty list
-// means the app has no devices. It refuses an invalid or repeated ID, and a capability or device
-// type Oikade doesn't know, and publishes nothing. The list is published with the devices from
-// SetDevices, and waits for the first SetDevices if that hasn't been called yet.
+// means the app has no devices. It refuses what SetDevices refuses, and publishes nothing. The
+// list is published with the devices from SetDevices, and waits for the first SetDevices if that
+// hasn't been called yet.
 func (p *Plugin) SetDiscovered(ctx context.Context, discovered []contract.DiscoveredDevice) error {
 	var next []contract.DiscoveredDevice
 	if discovered != nil {
@@ -306,10 +324,13 @@ func (p *Plugin) SetDiscovered(ctx context.Context, discovered []contract.Discov
 				return fmt.Errorf("discovered device %s: unknown capability %s", d.ID, c)
 			}
 		}
+		if err := checkRanges(d.Capabilities, d.Ranges); err != nil {
+			return fmt.Errorf("discovered device %s: %w", d.ID, err)
+		}
 		if !contract.ValidDeviceType(d.DeviceType) {
 			return fmt.Errorf("discovered device %s: unknown device type %s", d.ID, d.DeviceType)
 		}
-		d.Capabilities = slices.Clone(d.Capabilities)
+		d.Capabilities, d.Ranges = slices.Clone(d.Capabilities), maps.Clone(d.Ranges)
 		next[i] = d
 	}
 

@@ -357,7 +357,8 @@ func heldHint(ref string, c api.Capability) string {
 			return fmt.Sprintf("oikade pause %s lets go of it until you resume it", claim.Source)
 		}
 	}
-	if c.Limit != "" {
+	// A device's range doesn't let go.
+	if c.Limit != "" && c.Limit != control.RangeMin.String() && c.Limit != control.RangeMax.String() {
 		return fmt.Sprintf("its limits let go when they're done: oikade status %s says when", ref)
 	}
 	return fmt.Sprintf("oikade status %s says why", ref)

@@ -19,10 +19,12 @@ import (
 )
 
 // relay is a simulated relay. It starts off and follows /set, as a real relay follows its wall
-// switch. One that simulates an air conditioner has a mode too, which starts at auto.
+// switch. One that simulates an air conditioner has a mode too, which starts at auto, and one that
+// simulates a heater a setpoint, which it holds within its range.
 type relay struct {
 	id     string
 	values contract.State
+	ranges map[string]contract.Range
 }
 
 func (r *relay) state() contract.State { return maps.Clone(r.values) }
@@ -101,12 +103,14 @@ func discoveredAs(d contract.DeclaredDevice, id string, capabilities ...string) 
 // login, as a cloud plugin would. One with .needs-setup makes the plugin say it needs its
 // setup run, until it is. All four keep to the contract.
 //
-// One with .air-conditioner has a mode as well as an on, so the suite writes a name.
+// One with .air-conditioner has a mode as well as an on, so the suite writes a name. One with
+// .heater has a setpoint it covers from 16 to 28 °C, so the suite writes within a device's range.
 //
-// Four break it, so the conformance suite's own tests can see it fail: one with .unstable-id
+// Five break it, so the conformance suite's own tests can see it fail: one with .unstable-id
 // is discovered under a new ID each start, one with .old-name reports a capability by a name
-// Oikade no longer knows, one with .refused-setup makes every setup fail, and one with .part-set
-// has a mode as well as an on, and applies only the first value of a set.
+// Oikade no longer knows, one with .refused-setup makes every setup fail, one with .part-set
+// has a mode as well as an on, and applies only the first value of a set, and one with .past-range
+// says its setpoint goes to 60 °C, past setpoint's own range.
 func newSwitches(declared []contract.DeclaredDevice) *switches {
 	s := &switches{relays: map[string]*relay{}}
 	for _, d := range declared {
@@ -140,13 +144,19 @@ func newSwitches(declared []contract.DeclaredDevice) *switches {
 			r.values = contract.State{"switch.on": false}
 		case "air-conditioner", "part-set":
 			r.values[contract.Mode] = contract.ModeAuto
+		case "heater":
+			r.values[contract.Setpoint] = 20.0
+			r.ranges = map[string]contract.Range{contract.Setpoint: {Min: 16, Max: 28}}
+		case "past-range":
+			r.values[contract.Setpoint] = 20.0
+			r.ranges = map[string]contract.Range{contract.Setpoint: {Min: 16, Max: 60}}
 		}
 		s.order = append(s.order, r)
 		s.relays[d.ID] = r
 		// No DeviceType: a relay can't tell what it switches.
 		s.reports = append(s.reports, contract.DeviceReport{
 			ID: d.ID, Found: true, Manufacturer: manufacturer, Model: model, SerialNumber: serial(d.ID),
-			FirmwareVersion: firmware, Capabilities: r.capabilities(),
+			FirmwareVersion: firmware, Capabilities: r.capabilities(), Ranges: r.ranges,
 		})
 		id := d.ID
 		if simulate == "unstable-id" {
@@ -232,6 +242,10 @@ func (s *switches) apply(cmd contract.SetCommand) (contract.State, error) {
 		values = values[:1]
 	}
 	for _, v := range values {
+		if rg, ok := r.ranges[v.Capability]; ok {
+			r.values[v.Capability] = min(max(v.Value.(float64), rg.Min), rg.Max)
+			continue
+		}
 		r.values[v.Capability] = v.Value
 	}
 	return r.state(), nil

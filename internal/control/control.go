@@ -72,6 +72,10 @@ const (
 	MaximumOn
 	MinimumOff
 	MaximumStartsPerDay
+	// RangeMin and RangeMax are the ends of the range the device covers, which the engine holds a
+	// winner within. They don't end at a time.
+	RangeMin
+	RangeMax
 )
 
 func (l Limit) String() string {
@@ -86,6 +90,10 @@ func (l Limit) String() string {
 		return "MinimumOff"
 	case MaximumStartsPerDay:
 		return "MaximumStartsPerDay"
+	case RangeMin:
+		return "RangeMin"
+	case RangeMax:
+		return "RangeMax"
 	}
 	return fmt.Sprintf("Limit(%d)", int(l))
 }

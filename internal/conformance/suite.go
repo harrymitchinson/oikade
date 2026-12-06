@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"slices"
@@ -103,6 +104,9 @@ type Suite struct {
 
 	mu     sync.Mutex
 	report map[string]bool // id -> found, from the raw devices topic
+	// ranges are each device's ranges in the raw devices topic, which the decoder drops if they're
+	// wrong.
+	ranges map[string]map[string]contract.Range
 	// online is when each id last published availability online live, not replayed from retain.
 	online map[string]time.Time
 	// liveDiscovered is the discovered list of the last devices report published live, not
@@ -215,8 +219,12 @@ func (s *Suite) recordReport(m mqtt.Message) {
 		return
 	}
 	r := map[string]bool{}
+	ranges := map[string]map[string]contract.Range{}
 	for _, d := range msg.Devices {
 		r[d.ID] = d.Found
+		if d.Found && len(d.Ranges) > 0 {
+			ranges[d.ID] = d.Ranges
+		}
 	}
 	var discovered map[string]bool
 	if msg.Discovered != nil {
@@ -227,7 +235,7 @@ func (s *Suite) recordReport(m mqtt.Message) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.report = r
+	s.report, s.ranges = r, ranges
 	s.needsSetup = msg.NeedsSetup
 	if !m.Retained {
 		s.liveDiscovered, s.liveReportAt = discovered, time.Now()
@@ -294,6 +302,14 @@ func (s *Suite) announces(t T) {
 		if devicetype.Dimmable(info.DeviceType) && !slices.Contains(info.Capabilities, capability.Brightness) {
 			t.Errorf("device %s says it's %s, but has no %s to dim", id, info.DeviceType, capability.Brightness)
 		}
+		s.mu.Lock()
+		ranges := s.ranges[id]
+		s.mu.Unlock()
+		for _, c := range slices.Sorted(maps.Keys(ranges)) {
+			if _, err := plugin.CheckRange(info.Capabilities, c, ranges[c]); err != nil {
+				t.Errorf("device %s reports %v", id, err)
+			}
+		}
 		if info.Error != "" {
 			// Found and can't be used, such as one waiting for its key: it may have no state yet.
 			t.Logf("device %s is found with a problem: %s", id, info.Error)
@@ -351,7 +367,7 @@ func (s *Suite) appliesSet(t T) {
 				continue
 			}
 			current, _ := s.sink.value(dev, c)
-			next := toggled(spec, current)
+			next := toggled(within(spec, s.sink.info(dev), c), current)
 			if err := s.inst.Set(s.ctx, dev, map[string]any{c: next}); err != nil {
 				t.Errorf("set %s on %s: %v", c, id, err)
 				continue
@@ -405,7 +421,7 @@ func (s *Suite) appliesSetsWhole(t T) {
 			continue
 		}
 		// One more set behind it shows the plugin has had the bad one.
-		after := map[string]any{invalid: toggled(writable[invalid], before[invalid])}
+		after := map[string]any{invalid: toggled(within(writable[invalid], s.sink.info(dev), invalid), before[invalid])}
 		if err := s.inst.Set(s.ctx, dev, after); err != nil {
 			t.Errorf("set %v on %s: %v", after, id, err)
 			continue
@@ -423,14 +439,24 @@ func (s *Suite) appliesSetsWhole(t T) {
 	s.noRejections(t)
 }
 
-// toggledAll is a different valid value for each writable capability.
+// toggledAll is a different valid value for each writable capability, within the device's range.
 func (s *Suite) toggledAll(dev ident.ID, writable map[string]capability.Spec) map[string]any {
 	next := map[string]any{}
+	info := s.sink.info(dev)
 	for c, spec := range writable {
 		current, _ := s.sink.value(dev, c)
-		next[c] = toggled(spec, current)
+		next[c] = toggled(within(spec, info, c), current)
 	}
 	return next
+}
+
+// within is a capability's spec, with the range the device covers of it, so the suite sets only
+// what the device can show.
+func within(spec capability.Spec, info driver.Info, c string) capability.Spec {
+	if r, ok := info.Ranges[c]; ok {
+		spec.Min, spec.Max = r.Min, r.Max
+	}
+	return spec
 }
 
 // withInvalid is a set of every writable capability, one of them, invalid, out of its range or a
@@ -657,11 +683,15 @@ func toggled(spec capability.Spec, current any) any {
 		i := slices.Index(spec.Names, fmt.Sprint(current))
 		return spec.Names[(i+1)%len(spec.Names)]
 	}
-	mid := float64(int((spec.Min + spec.Max) / 2))
-	if current == mid {
-		return spec.Min
+	// A whole number, unless a device's range is too narrow to hold one.
+	mid := max(spec.Min, math.Trunc((spec.Min+spec.Max)/2))
+	switch {
+	case current != mid:
+		return mid
+	case mid == spec.Min:
+		return spec.Max
 	}
-	return mid
+	return spec.Min
 }
 
 func (s *Suite) eventually(t T, what string, cond func() bool) {
