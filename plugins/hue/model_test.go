@@ -53,7 +53,7 @@ func TestASensorLeavesOutWhatItHasntGot(t *testing.T) {
 		}
 	}
 	// Turned off, it detects nothing.
-	if got, want := h.values(sensor), (contract.State{contract.Battery: 100.0, contract.Occupied: false}); !reflect.DeepEqual(got, want) {
+	if got, want := h.values(sensor), (contract.State{contract.Battery: 100.0, contract.Illuminance: 100.0, contract.Occupied: false}); !reflect.DeepEqual(got, want) {
 		t.Errorf("values %v, want %v", got, want)
 	}
 }
@@ -138,5 +138,50 @@ func TestAChangeThatCantBeReadLeavesTheResourceAsItWas(t *testing.T) {
 	}
 	if got := h.resources["027ae662-aaac-4595-acc6-03bb15e293cf"].Dimming.Brightness; got != 100 {
 		t.Errorf("brightness %v, want 100 still", got)
+	}
+}
+
+func TestAWhiteRangeIsTheLightsMiredsInKelvin(t *testing.T) {
+	light := func(schema string) *resource {
+		r := &resource{}
+		if err := json.Unmarshal([]byte(`{"color_temperature":{"mirek":300,"mirek_valid":true`+schema+`}}`), r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	for _, c := range []struct {
+		name, schema string
+		want         contract.Range
+		ok           bool
+	}{
+		{"most Hue colour lights", `,"mirek_schema":{"mirek_minimum":153,"mirek_maximum":500}`, contract.Range{Min: 2000, Max: 6536}, true},
+		{"every white Oikade takes", `,"mirek_schema":{"mirek_minimum":50,"mirek_maximum":1000}`, contract.Range{}, false},
+		{"past Oikade's", `,"mirek_schema":{"mirek_minimum":40,"mirek_maximum":454}`, contract.Range{Min: 2203, Max: 20000}, true},
+		{"no schema", ``, contract.Range{}, false},
+		{"backwards", `,"mirek_schema":{"mirek_minimum":500,"mirek_maximum":153}`, contract.Range{}, false},
+		{"zero", `,"mirek_schema":{"mirek_minimum":0,"mirek_maximum":500}`, contract.Range{}, false},
+	} {
+		got, ok := whiteRange(light(c.schema))
+		if got != c.want || ok != c.ok {
+			t.Errorf("%s: whiteRange = %v, %v, want %v, %v", c.name, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestAGamutTheSDKWouldRefuseIsLeftOut(t *testing.T) {
+	r := &resource{}
+	if err := json.Unmarshal([]byte(`{"color":{"xy":{"x":0.3,"y":0.3},"gamut":{"red":{"x":0.7,"y":0.3},"green":{"x":0.7,"y":0.3},"blue":{"x":0.7,"y":0.3}}}}`), r); err != nil {
+		t.Fatal(err)
+	}
+	if g := lightGamut(r); g != nil {
+		t.Errorf("gamut %+v, want none: its points make no triangle", g)
+	}
+}
+
+func TestLux(t *testing.T) {
+	for level, want := range map[float64]float64{0: 0, 1: 1, 10001: 10, 20001: 100, 65534: 3_575_197.19} {
+		if got := lux(level); got != want {
+			t.Errorf("lux(%v) = %v, want %v", level, got, want)
+		}
 	}
 }

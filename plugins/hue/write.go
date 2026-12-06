@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"slices"
 	"sync"
 	"time"
 
 	"oikade.dev/contract/v1"
+	"oikade.dev/internal/capability"
+	"oikade.dev/internal/color"
 	"oikade.dev/sdk/plugin"
 )
 
@@ -29,7 +33,8 @@ type write struct {
 }
 
 // body is the light command. A brightness without an on leaves the light as it is: one that's off
-// takes it, and comes on at it.
+// takes it, and comes on at it. A white goes as whole mireds, which the bridge takes, and a colour
+// as the xy of its hue and saturation, to the four decimals the bridge keeps.
 func (w write) body() map[string]any {
 	body := map[string]any{}
 	if v, ok := w.values[contract.On]; ok {
@@ -38,7 +43,32 @@ func (w write) body() map[string]any {
 	if v, ok := w.values[contract.Brightness]; ok {
 		body["dimming"] = map[string]any{"brightness": v}
 	}
+	if k, ok := w.values[contract.ColorTemperature].(float64); ok {
+		body["color_temperature"] = map[string]any{"mirek": math.Round(color.Mireds(k))}
+	}
+	h, ok := w.values[contract.Hue].(float64)
+	s, ok2 := w.values[contract.Saturation].(float64)
+	if ok && ok2 {
+		xy := color.HS{Hue: h, Saturation: s}.XY()
+		body["color"] = map[string]any{"xy": map[string]any{"x": decimals4(xy.X), "y": decimals4(xy.Y)}}
+	}
 	return body
+}
+
+func decimals4(v float64) float64 { return math.Round(v*1e4) / 1e4 }
+
+// otherView says values set a light's colour the other way from capability c: as a white, over an
+// older hue or saturation, or as a colour, over an older colour temperature.
+func otherView(values map[string]any, c string) bool {
+	_, white := values[contract.ColorTemperature]
+	_, colour := values[contract.Hue]
+	switch c {
+	case contract.ColorTemperature:
+		return colour
+	case contract.Hue, contract.Saturation:
+		return white
+	}
+	return false
 }
 
 // writer sends a session's writes to the bridge in the order they came, one every pace at most, as
@@ -76,7 +106,7 @@ func (w *writer) add(next *write) error {
 		}
 		w.finishLocked(q, nil)
 		for c, v := range q.values {
-			if _, newer := next.values[c]; !newer {
+			if _, newer := next.values[c]; !newer && !otherView(next.values, c) {
 				next.values[c] = v
 			}
 		}
@@ -198,10 +228,19 @@ func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetComm
 	}
 	values := make(map[string]any, len(cmd.Values))
 	for _, v := range cmd.Values {
-		if err := sendable(cmd.ID, v); err != nil {
+		if err := sendable(cmd.ID, d.info.Capabilities, v); err != nil {
 			return err
 		}
 		values[v.Capability] = v.Value
+	}
+	_, white := values[contract.ColorTemperature]
+	_, hue := values[contract.Hue]
+	_, saturation := values[contract.Saturation]
+	switch {
+	case hue != saturation:
+		return fmt.Errorf("can't set a hue or a saturation alone on %s: a colour is both", cmd.ID)
+	case white && hue:
+		return fmt.Errorf("can't set a white and a colour at once on %s", cmd.ID)
 	}
 	next := &write{device: cmd.ID, light: d.light, values: values, done: make(chan error, 1)}
 	if err := w.add(next); err != nil {
@@ -225,21 +264,26 @@ func (b *bridge) Set(ctx context.Context, _ *plugin.Plugin, cmd contract.SetComm
 	return <-next.done
 }
 
-// sendable refuses a value the plugin can't send to a light.
-func sendable(id string, v contract.SetValue) error {
+// sendable refuses a value the plugin can't send to a light with these capabilities.
+func sendable(id string, capabilities []string, v contract.SetValue) error {
+	refused := fmt.Sprintf("can't set %s to %v on %s", v.Capability, v.Value, id)
+	if !slices.Contains(capabilities, v.Capability) {
+		return fmt.Errorf("%s: it has no %s", refused, v.Capability)
+	}
+	spec, _ := capability.Lookup(v.Capability)
 	switch value := v.Value.(type) {
 	case bool:
-		if v.Capability == contract.On {
+		if spec.Kind == capability.KindBool {
 			return nil
 		}
 	case float64:
-		if v.Capability != contract.Brightness {
+		if spec.Kind != capability.KindNumber {
 			break
 		}
-		if value < 0 || value > 100 {
-			return fmt.Errorf("can't set brightness to %v on %s: it's from 0 to 100", value, id)
+		if !(value >= spec.Min && value <= spec.Max) {
+			return fmt.Errorf("%s: it's from %g to %g", refused, spec.Min, spec.Max)
 		}
 		return nil
 	}
-	return fmt.Errorf("can't set %s to %v on %s", v.Capability, v.Value, id)
+	return errors.New(refused)
 }

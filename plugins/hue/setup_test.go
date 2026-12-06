@@ -110,7 +110,7 @@ func TestSetupWaitsForTheButtonKeepsTheKeyAndThePluginComesOnline(t *testing.T) 
 	if got, want := said(steps), "Looking for Hue bridges over mDNS\nFound Hue Bridge Pro "+bridgeOne+"\nPress the link button on the bridge"; got != want {
 		t.Errorf("said %q, want %q", got, want)
 	}
-	if d := done(t, steps); d.Result != "hue is set up: 4 devices" || d.Error != "" {
+	if d := done(t, steps); d.Result != "hue is set up: 6 devices" || d.Error != "" {
 		t.Errorf("done %+v", d)
 	}
 	if got := f.asked(); len(got) != 4 || got[3] != "oikade#hue" {
@@ -131,7 +131,7 @@ func TestSetupAgainWithAKeyThatWorksKeepsNothing(t *testing.T) {
 	if got := keptNames(steps); len(got) != 0 {
 		t.Errorf("kept %q, want nothing", got)
 	}
-	if d := done(t, steps); d.Result != "hue was set up already, and its key still works: 4 devices" {
+	if d := done(t, steps); d.Result != "hue was set up already, and its key still works: 6 devices" {
 		t.Errorf("done %+v", d)
 	}
 	if got := f.asked(); len(got) != 0 {
@@ -148,7 +148,7 @@ func TestSetupAfterTheKeyIsRefusedAsksForAnother(t *testing.T) {
 	if !strings.Contains(said(steps), "The bridge refused the key setup kept before") {
 		t.Errorf("said %q", said(steps))
 	}
-	if d := done(t, steps); d.Result != "hue is set up: 4 devices" {
+	if d := done(t, steps); d.Result != "hue is set up: 6 devices" {
 		t.Errorf("done %+v", d)
 	}
 	b.waitOnline()

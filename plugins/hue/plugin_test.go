@@ -33,6 +33,9 @@ const (
 	deskLamp   = "0x001788010b2c3d4e"
 	heaterPlug = "0x001788010aaabbcc"
 	hallSensor = "0x001788010c112233"
+	// lightBar is a colour light showing a colour, and landingSpot a white one.
+	lightBar    = "0x001788010d445566"
+	landingSpot = "0x001788010e778899"
 )
 
 var root = contract.NewRoot("hue")
@@ -274,7 +277,9 @@ func (b *bench) waitOnline() {
 	b.waitState(hallLight, `{"on":false}`)
 	b.waitState(deskLamp, `{"brightness":100,"on":true}`)
 	b.waitState(heaterPlug, `{"on":true}`)
-	b.waitState(hallSensor, `{"battery":100,"occupied":false,"temperature":8.68}`)
+	b.waitState(lightBar, `{"brightness":50.2,"color-temperature":null,"hue":252.82,"on":true,"saturation":70.67}`)
+	b.waitState(landingSpot, `{"brightness":80,"color-temperature":2500,"on":false}`)
+	b.waitState(hallSensor, `{"battery":100,"illuminance":100,"occupied":false,"temperature":8.68}`)
 }
 
 func TestTheBridgesDevicesAreReportedByTheirZigbeeMAC(t *testing.T) {
@@ -291,10 +296,21 @@ func TestTheBridgesDevicesAreReportedByTheirZigbeeMAC(t *testing.T) {
 	want := []contract.DeviceReport{
 		{ID: heaterPlug, Found: true, Manufacturer: signify, Model: "LOM008", FirmwareVersion: "1.122.2",
 			Capabilities: []string{"on"}, DeviceType: contract.OnOffPlugInUnit},
-		{ID: deskLamp, Found: true, Manufacturer: signify, Model: "LCA006", FirmwareVersion: "1.163.1",
+		{ID: deskLamp, Found: true, Manufacturer: signify, Model: "LWA001", FirmwareVersion: "1.163.1",
 			Capabilities: []string{"brightness", "on"}, DeviceType: contract.DimmableLight},
 		{ID: hallSensor, Found: true, Manufacturer: signify, Model: "SML004", FirmwareVersion: "3.2.1",
-			Capabilities: []string{"battery", "occupied", "temperature"}},
+			Capabilities: []string{"battery", "illuminance", "occupied", "temperature"}},
+		// 153 to 500 mireds, and gamut C.
+		{ID: lightBar, Found: true, Manufacturer: signify, Model: "LCT024", FirmwareVersion: "1.122.8",
+			Capabilities: []string{"brightness", "color-temperature", "hue", "on", "saturation"},
+			Ranges:       map[string]contract.Range{contract.ColorTemperature: {Min: 2000, Max: 6536}},
+			Gamut:        &contract.Gamut{Red: contract.XY{X: 0.6915, Y: 0.3083}, Green: contract.XY{X: 0.17, Y: 0.7}, Blue: contract.XY{X: 0.1532, Y: 0.0475}},
+			DeviceType:   contract.ExtendedColorLight},
+		// 153 to 454 mireds.
+		{ID: landingSpot, Found: true, Manufacturer: signify, Model: "LTG002", FirmwareVersion: "1.122.8",
+			Capabilities: []string{"brightness", "color-temperature", "on"},
+			Ranges:       map[string]contract.Range{contract.ColorTemperature: {Min: 2203, Max: 6536}},
+			DeviceType:   contract.ColorTemperatureLight},
 		{ID: hallLight, Found: true, Manufacturer: "SONOFF", Model: "ZBMINIR2", FirmwareVersion: "1.0.4",
 			Capabilities: []string{"on"}, DeviceType: contract.OnOffLight},
 		// On record and not on the bridge: not found, and kept.
@@ -310,6 +326,7 @@ func TestTheBridgesDevicesAreReportedByTheirZigbeeMAC(t *testing.T) {
 	}
 	wantNames := map[string][2]string{
 		deskLamp: {"Desk lamp", ""}, heaterPlug: {"Heater plug", ""}, hallSensor: {"Hall sensor", "Hall"}, hallLight: {"Hall light", "Hall"},
+		lightBar: {"Bureau light bar", ""}, landingSpot: {"Landing spot", ""},
 	}
 	if !reflect.DeepEqual(names, wantNames) {
 		t.Errorf("discovered names and rooms %v, want %v", names, wantNames)
@@ -329,10 +346,10 @@ func TestAMotionEventLandsAsOccupied(t *testing.T) {
 	b.waitOnline()
 	f.send("update", `{"id":"bf215aa3-7c36-46c6-bbd9-7e3eda524b86","id_v1":"/sensors/13","owner":{"rid":"05ccb499-ef88-470e-8800-6daef2c4deea","rtype":"device"},`+
 		`"motion":{"motion":true,"motion_report":{"changed":"2026-11-24T10:07:52.447Z","motion":true},"motion_valid":true},"type":"motion"}`)
-	b.waitState(hallSensor, `{"battery":100,"occupied":true,"temperature":8.68}`)
+	b.waitState(hallSensor, `{"battery":100,"illuminance":100,"occupied":true,"temperature":8.68}`)
 	f.send("update", `{"id":"863f199f-2725-4c4b-b0ab-ee59eedcdfe2","owner":{"rid":"05ccb499-ef88-470e-8800-6daef2c4deea","rtype":"device"},`+
 		`"temperature":{"temperature":23.85,"temperature_report":{"changed":"2026-11-24T10:07:52.447Z","temperature":23.85},"temperature_valid":true},"type":"temperature"}`)
-	b.waitState(hallSensor, `{"battery":100,"occupied":true,"temperature":23.85}`)
+	b.waitState(hallSensor, `{"battery":100,"illuminance":100,"occupied":true,"temperature":23.85}`)
 }
 
 func TestAnEventChangesOnlyWhatItCarries(t *testing.T) {
@@ -344,7 +361,7 @@ func TestAnEventChangesOnlyWhatItCarries(t *testing.T) {
 	f.send("update", `{"id":"027ae662-aaac-4595-acc6-03bb15e293cf","type":"light","on":{"on":false}}`)
 	b.waitState(deskLamp, `{"brightness":49.8,"on":false}`)
 	// A change to a resource it doesn't read, and one it can't, change nothing.
-	f.send("update", `{"id":"cc4a9369-511a-4ba5-b895-0d2d9465fe62","type":"light_level","light":{"light_level":1}}`,
+	f.send("update", `{"id":"9a9a9a9a-5555-4e4e-8f8f-010101010101","type":"scene","metadata":{"name":"Night"}}`,
 		`{"id":"027ae662-aaac-4595-acc6-03bb15e293cf","type":"light","on":{"on":"yes"}}`)
 	f.send("update", `{"id":"d3afe652-b85c-4d64-ad5d-f8fd5469b415","type":"light","on":{"on":true}}`)
 	b.waitState(hallLight, `{"on":true}`)
@@ -504,9 +521,9 @@ func TestAMotionSensorTurnedOffIsntOccupied(t *testing.T) {
 	b := start(t, f, options{})
 	b.waitOnline()
 	f.send("update", `{"id":"bf215aa3-7c36-46c6-bbd9-7e3eda524b86","type":"motion","motion":{"motion":true,"motion_valid":true,"motion_report":{"motion":true}}}`)
-	b.waitState(hallSensor, `{"battery":100,"occupied":true,"temperature":8.68}`)
+	b.waitState(hallSensor, `{"battery":100,"illuminance":100,"occupied":true,"temperature":8.68}`)
 	f.send("update", `{"id":"bf215aa3-7c36-46c6-bbd9-7e3eda524b86","type":"motion","enabled":false}`)
-	b.waitState(hallSensor, `{"battery":100,"occupied":false,"temperature":8.68}`)
+	b.waitState(hallSensor, `{"battery":100,"illuminance":100,"occupied":false,"temperature":8.68}`)
 }
 
 func TestAValueTheCapabilityDoesntTakeIsLeftOut(t *testing.T) {
@@ -518,11 +535,56 @@ func TestAValueTheCapabilityDoesntTakeIsLeftOut(t *testing.T) {
 	}
 	f.send("update", `{"id":"863f199f-2725-4c4b-b0ab-ee59eedcdfe2","type":"temperature","temperature":{"temperature":19.5,"temperature_valid":true,"temperature_report":{"temperature":19.5}}}`)
 	// The last battery level stands, and the session goes on.
-	b.waitState(hallSensor, `{"battery":100,"occupied":false,"temperature":19.5}`)
+	b.waitState(hallSensor, `{"battery":100,"illuminance":100,"occupied":false,"temperature":19.5}`)
 	if n := b.logs.count("Ignored Hue value"); n != 1 {
 		t.Errorf("logged %d ignored values, want 1: %s", n, b.logs)
 	}
 	if reads, streams := f.counts(); reads != 1 || streams != 1 {
 		t.Errorf("read %d times on %d streams, want once on one", reads, streams)
 	}
+}
+
+// stateOf is a device's last state.
+func (b *bench) stateOf(id string) contract.State {
+	b.t.Helper()
+	var s contract.State
+	if raw := b.topic(root.State(id)); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &s); err != nil {
+			b.t.Fatal(err)
+		}
+	}
+	return s
+}
+
+func TestALightReportsTheWhiteOrTheColourItShows(t *testing.T) {
+	f := newFakeBridge(t, bridgeOne)
+	b := start(t, f, options{})
+	b.waitOnline()
+	// Turned to a white in the Hue app: 250 mireds, whose xy is 4000 K's.
+	f.send("update", `{"id":"e5e5e5e5-6666-4a4a-9b9b-111111111103","type":"light",`+
+		`"color_temperature":{"mirek":250,"mirek_valid":true},"color":{"xy":{"x":0.3805,"y":0.3768}}}`)
+	b.eventually("the light bar at 4000 K", func() bool { return b.stateOf(lightBar)[contract.ColorTemperature] == 4000.0 })
+	if s := b.stateOf(lightBar); s[contract.Saturation].(float64) > 30 {
+		t.Errorf("state %v, want a white's low saturation", s)
+	}
+	// And back to a colour: the bridge says mirek isn't valid.
+	f.send("update", `{"id":"e5e5e5e5-6666-4a4a-9b9b-111111111103","type":"light",`+
+		`"color_temperature":{"mirek":null,"mirek_valid":false},"color":{"xy":{"x":0.2,"y":0.1}}}`)
+	b.waitState(lightBar, `{"brightness":50.2,"color-temperature":null,"hue":252.82,"on":true,"saturation":70.67}`)
+}
+
+func TestALightLevelIsInLuxAndNullWhileItIsntValid(t *testing.T) {
+	f := newFakeBridge(t, bridgeOne)
+	b := start(t, f, options{})
+	b.waitOnline()
+	f.send("update", `{"id":"cc4a9369-511a-4ba5-b895-0d2d9465fe62","type":"light_level",`+
+		`"light":{"light_level":10001,"light_level_valid":true,"light_level_report":{"changed":"2026-12-06T16:02:11.312Z","light_level":10001}}}`)
+	b.waitState(hallSensor, `{"battery":100,"illuminance":10,"occupied":false,"temperature":8.68}`)
+	f.send("update", `{"id":"cc4a9369-511a-4ba5-b895-0d2d9465fe62","type":"light_level","light":{"light_level_valid":false}}`)
+	b.waitState(hallSensor, `{"battery":100,"illuminance":null,"occupied":false,"temperature":8.68}`)
+	f.send("update", `{"id":"cc4a9369-511a-4ba5-b895-0d2d9465fe62","type":"light_level","light":{"light_level_valid":true}}`)
+	b.waitState(hallSensor, `{"battery":100,"illuminance":10,"occupied":false,"temperature":8.68}`)
+	// Turned off in the Hue app, it has no light level.
+	f.send("update", `{"id":"cc4a9369-511a-4ba5-b895-0d2d9465fe62","type":"light_level","enabled":false}`)
+	b.waitState(hallSensor, `{"battery":100,"illuminance":null,"occupied":false,"temperature":8.68}`)
 }

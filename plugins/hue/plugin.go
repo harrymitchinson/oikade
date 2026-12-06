@@ -487,6 +487,9 @@ func (b *bridge) publish(ctx context.Context, d *device) error {
 // held.
 func (b *bridge) validLocked(d *device, values contract.State) contract.State {
 	for c, v := range values {
+		if v == nil {
+			continue
+		}
 		if _, err := capability.Validate(c, v); err != nil {
 			delete(values, c)
 			if key := [2]string{d.id, c}; !b.ignored[key] && len(b.ignored) < maxSkipped {
@@ -515,7 +518,7 @@ func (b *bridge) reportsLocked() []contract.DeviceReport {
 		i := devices[id].info
 		reports = append(reports, contract.DeviceReport{
 			ID: id, Found: true, Manufacturer: i.Manufacturer, Model: i.Model, FirmwareVersion: i.FirmwareVersion,
-			Capabilities: i.Capabilities, DeviceType: i.DeviceType,
+			Capabilities: i.Capabilities, Ranges: i.Ranges, Gamut: i.Gamut, DeviceType: i.DeviceType,
 		})
 	}
 	for _, id := range b.declared {

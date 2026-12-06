@@ -248,6 +248,14 @@ func (f *fakeBridge) put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	change["id"], change["type"] = id, "light"
+	// A light shows a white or a colour: the bridge reports a colour temperature for one, and none
+	// for the other.
+	if ct, ok := change["color_temperature"].(map[string]any); ok {
+		ct["mirek_valid"] = true
+	}
+	if _, ok := change["color"]; ok {
+		change["color_temperature"] = map[string]any{"mirek": nil, "mirek_valid": false}
+	}
 	event, _ := json.Marshal(change)
 	// Not send, which can fail the test: this isn't the test's goroutine.
 	select {

@@ -12,6 +12,8 @@ func FuzzEventStream(f *testing.F) {
 	f.Add([]byte(": hi\n\nid: 1:0\ndata: [{\"type\":\"update\",\"data\":[{\"id\":\"027ae662-aaac-4595-acc6-03bb15e293cf\",\"type\":\"light\",\"dimming\":{\"brightness\":49.8}}]}]\n\n"))
 	f.Add([]byte("data: [{\"type\":\"update\",\"data\":[{\"id\":\"bf215aa3-7c36-46c6-bbd9-7e3eda524b86\",\"type\":\"motion\",\"motion\":null}]}]\r\n\r\n"))
 	f.Add([]byte("data: [{\"type\":\"update\",\"data\":[{\"id\":\"7e7e98d0-283d-4208-bbb4-c748367bce1e\",\"type\":\"device_power\",\"power_state\":{\"battery_level\":null}}]}]\n\n"))
+	f.Add([]byte("data: [{\"type\":\"update\",\"data\":[{\"id\":\"e5e5e5e5-6666-4a4a-9b9b-111111111103\",\"type\":\"light\",\"color_temperature\":{\"mirek\":0,\"mirek_valid\":true},\"color\":{\"xy\":{\"x\":0,\"y\":0}}}]}]\n\n"))
+	f.Add([]byte("data: [{\"type\":\"update\",\"data\":[{\"id\":\"cc4a9369-511a-4ba5-b895-0d2d9465fe62\",\"type\":\"light_level\",\"light\":{\"light_level\":1e300,\"light_level_valid\":true}}]}]\n\n"))
 	f.Add([]byte("data: [{\"type\":\"add\",\"data\":[{\"id\":\"x\",\"type\":\"device\"}]}]\n\ndata: [\n"))
 	raw := fixture(f)
 	f.Fuzz(func(t *testing.T, stream []byte) {
