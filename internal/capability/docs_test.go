@@ -85,7 +85,7 @@ func TestTheDocsTableIsTheRegistrys(t *testing.T) {
 // but link-quality, which Matter has no attribute for, and color, which shows as its parts. Some
 // need another with them: a mode shows on an air conditioner, with a setpoint and an on, and a
 // brightness on a light.
-func TestEveryCapabilityButLinkQualityHasAMatterAttribute(t *testing.T) {
+func TestEveryCapabilityButLinkQualityAndColorHasAMatterAttribute(t *testing.T) {
 	for _, name := range Names() {
 		m := registry[name].Matter
 		none := name == LinkQuality || name == Color

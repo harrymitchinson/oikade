@@ -921,20 +921,28 @@ func TestALightsPhysicalMiredsAreItsRange(t *testing.T) {
 // inside, which the controller then reads.
 func TestAControllersColourIsWhatTheLightShows(t *testing.T) {
 	var calls []setCall
+	// The range's ends aren't whole mireds: 2195 K is 455.6, and 6535 K 153.02.
 	m := Map(Device{
 		Key: ident.ID{Name: "d"}, Capabilities: extendedColor, Type: devicetype.ExtendedColorLight,
-		Ranges: map[string]capability.Range{capability.ColorTemperature: {Min: 2000, Max: 6536}}, Gamut: gamutC,
+		Ranges: map[string]capability.Range{capability.ColorTemperature: {Min: 2195, Max: 6535}}, Gamut: gamutC,
 	}, func(name string, value any) { calls = append(calls, setCall{name, value}) })
 	c := cluster(t, m, clusters.IDColorControl)
+	toMireds := func(mireds uint64) {
+		invoke(t, c, clusters.CommandMoveToColorTemperature, func(w *tlv.Writer) {
+			w.PutUint(tlv.Context(0), mireds)
+			w.PutUint(tlv.Context(1), 0)
+			w.PutUint(tlv.Context(2), 0)
+			w.PutUint(tlv.Context(3), 0)
+		})
+	}
 
-	invoke(t, c, clusters.CommandMoveToColorTemperature, func(w *tlv.Writer) {
-		w.PutUint(tlv.Context(0), 600)
-		w.PutUint(tlv.Context(1), 0)
-		w.PutUint(tlv.Context(2), 0)
-		w.PutUint(tlv.Context(3), 0)
-	})
-	if got := read(t, c, attrMireds); got != uint64(500) {
-		t.Errorf("ColorTemperatureMireds %v after 600, past the light's warmest, want 500", got)
+	toMireds(100)
+	if got := read(t, c, attrMireds); got != uint64(153) {
+		t.Errorf("ColorTemperatureMireds %v after 100, past the light's coolest, want 153", got)
+	}
+	toMireds(600)
+	if got := read(t, c, attrMireds); got != uint64(456) {
+		t.Errorf("ColorTemperatureMireds %v after 600, past the light's warmest, want 456", got)
 	}
 
 	// A green past gamut C's green corner.
@@ -950,7 +958,7 @@ func TestAControllersColourIsWhatTheLightShows(t *testing.T) {
 	if !outside {
 		t.Fatalf("%v is inside gamut C", asked)
 	}
-	want := []setCall{{capability.Color, capability.White(2000)}, {capability.Color, fitted}}
+	want := []setCall{{capability.Color, capability.White(6535)}, {capability.Color, capability.White(2195)}, {capability.Color, fitted}}
 	if !reflect.DeepEqual(calls, want) {
 		t.Errorf("writes %v, want %v", calls, want)
 	}

@@ -410,8 +410,16 @@ func TestALightWhoseTypeChangesKeepsItsEndpoint(t *testing.T) {
 		t.Errorf("unique ID %v became %v", was, got)
 	}
 
-	// A new range is a new physical range, so the light is rebuilt with it.
-	lamp.Ranges = map[string]capability.Range{capability.ColorTemperature: {Min: 2000, Max: 6536}}
+	// A light without Color Control isn't rebuilt for a new range or gamut, and a colour light is,
+	// as its physical range is the new one.
+	dimmable := lamp
+	dimmable.Type = devicetype.DimmableLight
+	before := dimmable.Signature()
+	lamp.Ranges, lamp.Gamut = map[string]capability.Range{capability.ColorTemperature: {Min: 2000, Max: 6536}}, gamutC
+	dimmable.Ranges, dimmable.Gamut = lamp.Ranges, lamp.Gamut
+	if dimmable.Signature() != before {
+		t.Error("a DimmableLight's signature changed with its range and gamut")
+	}
 	apply(t, b, lamp)
 	b.Matter.Node.View(func() {
 		if got := readAttr(t, b.Matter.Node.Endpoint(2), clusters.IDColorControl, attrPhysicalMax); got != uint64(500) {

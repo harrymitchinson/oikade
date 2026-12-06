@@ -13,6 +13,7 @@ import (
 
 	"oikade.dev/internal/capability"
 	"oikade.dev/internal/clock"
+	"oikade.dev/internal/color"
 	"oikade.dev/internal/control"
 	"oikade.dev/internal/driver"
 	"oikade.dev/internal/ident"
@@ -70,6 +71,19 @@ func burstEnds(c *Coalescer, clk *clock.Fake) {
 
 func reports(v any) func(ident.ID, string) (any, bool) {
 	return func(ident.ID, string) (any, bool) { return v, true }
+}
+
+// A colour the light already shows, as near as it reports it, isn't written again.
+func TestCoalescerSkipsAColourTheLightShows(t *testing.T) {
+	c, rec, clk := coalescer(t, reports(capability.HS(30, 50)))
+	asked := color.FromMatter(21, 127) // HS(29.76, 50)
+	c.Add(deskLamp, capability.Color, capability.HS(asked.Hue, asked.Saturation))
+	burstEnds(c, clk)
+	c.Add(deskLamp, capability.Color, capability.HS(200, 50))
+	burstEnds(c, clk)
+	if got, want := rec.list(), []string{"desk-lamp color=HS(200, 50)"}; !slices.Equal(got, want) {
+		t.Errorf("writes %v, want %v", got, want)
+	}
 }
 
 // A swipe sends a burst of On/Off commands: only the last is written, once.

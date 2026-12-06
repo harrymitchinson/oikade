@@ -274,10 +274,12 @@ func Map(d Device, set SetFunc) *Mapped {
 }
 
 // mapColor gives a colour light Color Control with features. Its physical range of colour
-// temperature is the light's, or else colour-temperature's whole range. A controller's colour is
-// fitted to the light's gamut, and shown so, and written as one Color, so it's one change of the
-// light's colour, at what the light shows. A report of any of the colour's parts shows the colour
-// they make together: a white while the light has a colour temperature, else its hue and saturation.
+// temperature is the light's, or else colour-temperature's whole range. A controller's white is
+// fitted to that range, and its colour to the light's gamut, and shown so, and written as one Color,
+// so it's one change of the light's colour, at what the light shows. A report of any of the colour's
+// parts shows the colour they make together: a white while the light has a colour temperature, else
+// its hue and saturation, which a light with only colour temperature can't show, so it keeps its
+// last white.
 func mapColor(m *Mapped, d Device, features uint32, set SetFunc) {
 	spec, _ := capability.Lookup(capability.ColorTemperature)
 	r, ok := d.Ranges[capability.ColorTemperature]
@@ -285,7 +287,8 @@ func mapColor(m *Mapped, d Device, features uint32, set SetFunc) {
 		r = capability.Range{Min: spec.Min, Max: spec.Max}
 	}
 	c := clusters.NewColor(features, r.Min, r.Max)
-	c.OnWhite = func(kelvin float64) { set(capability.Color, capability.White(kelvin)) }
+	// The cluster keeps to whole mireds, which can fall just past the range.
+	c.OnWhite = func(kelvin float64) { set(capability.Color, capability.White(r.Fit(kelvin))) }
 	c.OnColor = func(hs color.HS) {
 		want := capability.HS(hs.Hue, hs.Saturation)
 		if fitted, outside := capability.InGamut(d.Gamut, want); outside {
@@ -462,6 +465,10 @@ func UniqueID(name string) string {
 // rebuilt. The name isn't part of it: a new name is set in place, as the NodeLabel. A colour
 // light's range and gamut are, since its Color Control is built with them.
 func (d Device) Signature() string {
-	return fmt.Sprintf("%d|%s|%s|%v|%v", d.Endpoint, d.Type, strings.Join(slices.Sorted(slices.Values(d.Capabilities)), ","),
-		d.Ranges[capability.ColorTemperature], d.Gamut)
+	s := fmt.Sprintf("%d|%s|%s", d.Endpoint, d.Type, strings.Join(slices.Sorted(slices.Values(d.Capabilities)), ","))
+	switch devicetype.OnOffOf(d.Type, "", d.Capabilities) {
+	case devicetype.ColorTemperatureLight, devicetype.ExtendedColorLight:
+		s += fmt.Sprintf("|%v|%v", d.Ranges[capability.ColorTemperature], d.Gamut)
+	}
+	return s
 }
