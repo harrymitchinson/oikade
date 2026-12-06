@@ -152,15 +152,15 @@ result() {
 
 # finish JOB_FILE [WHY]: record a job that has ended, and act on how it went.
 # WHY says the user ended it, which is no failure of the feature's. A design
-# job that left its task undone failed, whatever it says, or the next tick
-# would start it again.
+# job that left its task undone without asking failed, whatever it says, or
+# the next tick would start it again.
 finish() {
 	local job run left
 	job=$(jq -r .job "$1")
 	run=$(jq -c --arg ended "$(now)" --arg why "${2:-}" --argjson r "$(result "$STATE/logs/$job.out")" \
 		'. + {ended: $ended} + $r + (if $why != "" then {outcome: "stopped", error: $why} else {} end)' "$1")
-	if jq -e '.kind == "design" and (.outcome | IN("planned", "nothing"))' <<<"$run" >/dev/null; then
-		left=$(undone "$(jq -r .issue <<<"$run")" "$(jq -r .design <<<"$run")")
+	if jq -e '.kind == "design" and (.outcome | IN("asked", "failed", "stopped") | not)' <<<"$run" >/dev/null; then
+		left=$(undone "$(jq -r .issue <<<"$run")" "$(jq -r .design <<<"$run")" "$(jq -r .started <<<"$run")")
 		if [[ -n "$left" ]]; then run=$(jq -c --arg e "$left" '.outcome = "failed" | .error = $e' <<<"$run"); fi
 	fi
 	echo "$run" >>"$STATE/runs.jsonl"
@@ -212,12 +212,17 @@ release_ours() {
 	fi
 }
 
-# created FILE: a comment's time as digits, from its front matter, its name,
-# or else when it was last written, as for one the user added by hand.
+# created FILE: a comment's time as digits, from its front matter or its
+# name, or else for one the user added by hand, when the plan's history first
+# has it, which an edit doesn't change, or when it was written.
 created() {
-	local t
+	local t s
 	t=$(digits "$(sed -n 's/^created: //p' "$1" | head -1)")
 	[[ ${#t} == 14 ]] || t=$(digits "$(basename "$1" | cut -c1-20)")
+	if [[ ${#t} != 14 ]]; then
+		s=$(git -C "$(dirname "$1")" log --follow --diff-filter=A --format=%ct -1 -- "$1" 2>/dev/null || true)
+		[[ -z "$s" ]] || t=$(jq -rn --argjson s "$s" '$s | strftime("%Y%m%d%H%M%S")')
+	fi
 	[[ ${#t} == 14 ]] || t=$(date -u -r "$1" +%Y%m%d%H%M%S)
 	echo "$t"
 }
@@ -299,12 +304,17 @@ closed() {
 	return 1
 }
 
-# prune: forget the questions and stops of issues that have since closed.
+# prune: forget the questions and stops of issues that have since closed, and
+# the questions the user has answered.
 prune() {
 	local f
 	for f in "$STATE"/waiting/* "$STATE"/stopped/*; do
 		[[ -e "$f" ]] || continue
-		if closed "${f##*/}"; then rm -f "$f" "$STATE/failures/${f##*/}"; fi
+		if closed "${f##*/}"; then
+			rm -f "$f" "$STATE/failures/${f##*/}"
+		elif [[ "$f" == */waiting/* ]] && answered "${f##*/}"; then
+			rm -f "$f"
+		fi
 	done
 }
 
@@ -314,11 +324,7 @@ busy() {
 	for f in $(job_files); do
 		[[ "$(jq -r .issue "$f")" != "$1" ]] || return 0
 	done
-	[[ ! -e "$STATE/stopped/$1" ]] || return 0
-	if [[ -e "$STATE/waiting/$1" ]]; then
-		answered "$1" || return 0
-		rm -f "$STATE/waiting/$1"
-	fi
+	[[ ! -e "$STATE/stopped/$1" && ! -e "$STATE/waiting/$1" ]] || return 0
 	return 1
 }
 
@@ -633,12 +639,27 @@ last_said() {
 	done
 	echo "$at"
 }
-# commented ISSUE [AGE]: the user has commented on ISSUE since an agent last
-# did, at least AGE seconds ago.
+# entered_review ISSUE: when ISSUE last moved into Design Review, as digits,
+# or 0.
+entered_review() {
+	local f t=""
+	if f=$(issue_md "$1"); then
+		t=$(sed -n 's/^status-history: //p' "$f" | head -1 |
+			jq -r '[.[] | select(test(" -> Design Review by ")) | split(" ")[0]] | last // ""' 2>/dev/null | tr -cd 0-9 | cut -c1-14)
+	fi
+	echo "${t:-0}"
+}
+
+# commented ISSUE AGE: the user has commented on ISSUE's design, AGE seconds
+# ago or more, since an agent last did. A comment from before it last went
+# into Design Review was on something else, which the design has taken in.
 commented() {
-	local t
+	local t a r
 	t=$(last_said "$1" user)
-	(($(last_said "$1" agent) < t && t <= $(jq -rn --argjson a "${2:-0}" 'now - $a | strftime("%Y%m%d%H%M%S")')))
+	a=$(last_said "$1" agent)
+	r=$(entered_review "$1")
+	if ((r > a)); then a=$r; fi
+	((a < t && t <= $(jq -rn --argjson a "$2" 'now - $a | strftime("%Y%m%d%H%M%S")')))
 }
 
 # needs_steps ISSUE: ISSUE is in Todo or In Progress and has been in Design
@@ -694,11 +715,16 @@ reviews() {
 	} | sort -u | grep -c . || true
 }
 
-# undone ISSUE TASK: what the design job TASK on ISSUE left undone, if it did.
+# undone ISSUE TASK STARTED: what the design job TASK on ISSUE, started at
+# STARTED, left undone, if it did.
 undone() {
 	case "$2" in
 	steps) if needs_steps "$1"; then echo "the job left $1's approved design with no steps"; fi ;;
-	revise) if [[ "$(status_of "$1")" == design-review ]] && commented "$1"; then echo "the job didn't reply to the user's comment on $1"; fi ;;
+	revise)
+		if [[ "$(status_of "$1")" == design-review ]] && (($(last_said "$1" agent) < $(digits "$3"))); then
+			echo "the job didn't reply to the user's comment on $1"
+		fi
+		;;
 	draft) if [[ "$(status_of "$1")" == backlog ]]; then echo "the job left $1 in Backlog, neither in Design Review nor in Todo"; fi ;;
 	esac
 }

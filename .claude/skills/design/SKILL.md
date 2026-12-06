@@ -88,11 +88,11 @@ Don't assign a release unless the user asks: that's the plan skill's job.
 
 `hack/factory` starts you with `/design OIK-N --factory TASK`, in a fresh session nobody is watching (`docs/planning.md`, The factory). Do that one task, as the sections above say, and change only the plan: no code, branch, PR or claim. Never approve a design or move one out of Design Review.
 
-- `steps`: the user approved OIK-N's design, and it has no steps. Write them (section 5) with `hack/plan edit`, which keeps the design above `## Steps` as it is. Don't build them: the factory starts a build job next.
+- `steps`: the user approved OIK-N's design, and it has no steps. Write them (section 5) with `hack/plan edit`, which keeps the design above `## Steps` as it is. If the user commented after an agent last did, as just before approving, take their comments into the steps and reply to say how, or ask if one would change the design itself. Don't build the steps: the factory starts a build job next.
 - `revise`: the user has commented on OIK-N's design, in Design Review, since an agent last did. Revise the design from all their comments (section 4) with `hack/plan edit`, and reply with `hack/plan note`, saying what changed, or why nothing did. It stays in Design Review.
 - `draft`: OIK-N is a feature in Backlog. Decide whether it needs a design (section 2). If it does, write it into the issue (section 4) and move it to Design Review (`hack/plan state OIK-N "Design Review"`). If not, note why, write its steps (section 5) and move it to Todo.
 
-The factory checks the task is done once you end: steps written, a reply newer than the user's comment, or OIK-N out of Backlog. If it isn't, the job counts as failed, and after two in a row the factory stops starting jobs on OIK-N. So do it, or ask.
+The factory checks the task is done once you end: steps written, a reply since you started, or OIK-N out of Backlog. If it isn't, the job counts as failed, and after two in a row the factory stops starting jobs on OIK-N. So do it, or ask.
 
 - **Nobody answers in the session.** A choice only the user can make, such as whether to build the feature at all, is a question on the issue: `hack/plan note OIK-N "Question: …"`, with the options and the one you'd pick, and end with `asked`. The factory starts nothing more on OIK-N until the user answers. Every other choice is yours: list it in `decisions`. A design's open questions are part of the design, not a question to end on.
 - **End with the summary** the work skill's Factory mode describes, with `outcome` `planned` once the task is done, or `asked`, `nothing` or `failed`. `summary` says what the user will find: the steps, what the revision changed, or the draft and why it needs a design, or why it didn't.

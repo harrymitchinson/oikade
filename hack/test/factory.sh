@@ -35,7 +35,8 @@ fail() { echo "FAIL: $*" >&2; failed=1; }
 # after the summary, as a background review can make a session do, that
 # succeeds or runs out of budget. A design job's modes are planned, which
 # changes nothing, steps, which adds a step line, reply, which comments as the
-# agent, and draft, which moves the issue to Design Review.
+# agent, reply-more, after which the user comments again, and draft, which
+# moves the issue to Design Review.
 cat >"$tmp/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 for last; do :; done
@@ -85,11 +86,16 @@ steps)
 	printf '\n## Steps\n\n- [ ] Build it: all of it. Acceptance: it works (unit)\n' >>"$(compgen -G "$PLAN_DIR/*/$issue-*/issue.md" | head -1)"
 	ok 1 '{"outcome":"planned","summary":"Wrote its steps.","decisions":[],"questions":[]}'
 	;;
-reply)
+reply | reply-more)
 	c="$(compgen -G "$PLAN_DIR/*/$issue-*" | head -1)/comments"
 	mkdir -p "$c"
 	t=$(date -u +%FT%TZ)
 	printf -- '---\nauthor: "Oikade Agent"\ncreated: "%s"\n---\n\nRevised it.\n' "$t" >"$c/${t//:/-}-oikade-agent.md"
+	if [[ "$mode" == reply-more ]]; then
+		sleep 1.1
+		t=$(date -u +%FT%TZ)
+		printf -- '---\nauthor: "the user"\ncreated: "%s"\n---\n\nOne more thing.\n' "$t" >"$c/${t//:/-}-the-user.md"
+	fi
 	ok 1 '{"outcome":"planned","summary":"Revised the design.","decisions":["Kept it small"],"questions":[]}'
 	;;
 draft)
@@ -1091,6 +1097,20 @@ gone OIK-75
 tick
 [[ "$(started OIK-75)" == 1 ]] || fail "a design the job replied on shouldn't be revised again, got $(started OIK-75)"
 grep -q "Decided: Kept it small" <<<"$(factory report)" || fail "report should list what a design job decided"
+# A comment from before the design went into Design Review isn't on it.
+issue design-review OIK-79 'status-history: ["2026-12-03T00:00:00Z Backlog -> Design Review by Oikade Agent"]'
+comment OIK-79 "the user" 2026-12-02T00:00:00Z
+tick
+[[ "$(started OIK-79)" == 0 ]] || fail "a comment from before the design went into Design Review shouldn't get a revision"
+comment OIK-79 "the user" 2026-12-04T00:00:00Z
+mode OIK-79 reply-more
+tick
+logged "/design OIK-79 --factory revise" || fail "a comment since the design went into Design Review should get a revision"
+# The user commenting again while the job runs, after its reply, isn't its failure.
+gone OIK-79
+FACTORY_JOBS=0 tick
+[[ "$(tail -1 "$FACTORY_STATE/runs.jsonl" | jq -r '"\(.issue) \(.outcome)"')" == "OIK-79 planned" ]] ||
+	fail "a revision that replied should count, though the user commented again after it, got: $(tail -1 "$FACTORY_STATE/runs.jsonl")"
 # A comment waits 15 min, for a session the user commented through to answer it.
 comment OIK-77 "the user" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 tick
@@ -1111,6 +1131,18 @@ gone OIK-77
 tick
 grep -q "didn't reply to the user's comment on OIK-77" "$FACTORY_STATE/runs.jsonl" || fail "a revision that doesn't reply should fail, saying why"
 [[ "$(cat "$FACTORY_STATE/failures/OIK-77" 2>/dev/null)" == 1 ]] || fail "a revision that doesn't reply should count as the feature failing"
+# One the plan's history has keeps the time it was added there, though it's edited since.
+fresh
+issue design-review OIK-78
+comment OIK-78 "Oikade Agent" 2026-12-04T00:00:00Z
+printf 'Shorter, please.\n' >"$PLAN_DIR/design-review/OIK-78-an-issue/comments/reply.md"
+git -C "$PLAN_DIR" init -q
+git -C "$PLAN_DIR" add -A
+GIT_COMMITTER_DATE=2026-12-03T00:00:00Z git -C "$PLAN_DIR" commit -q -m plan
+echo "Edited." >>"$PLAN_DIR/design-review/OIK-78-an-issue/comments/reply.md"
+mode OIK-78 planned
+FACTORY_REVISE_AFTER=0 tick
+[[ "$(started OIK-78)" == 0 ]] || fail "a comment with no time, added before the agent's reply and edited since, shouldn't get a revision"
 
 # --- Backlog features get drafts while fewer than 5 designs wait
 fresh
@@ -1154,6 +1186,18 @@ tick
 gone OIK-83
 tick
 grep -q "left OIK-83 in Backlog" "$FACTORY_STATE/runs.jsonl" || fail "a draft that leaves the feature in Backlog should fail, saying why"
+# A draft's question the user has answered leaves the inbox, though 5 designs wait.
+fresh
+for i in 80 81 82 84; do issue design-review "OIK-$i"; done
+issue backlog OIK-89
+mode OIK-89 asked
+tick
+gone OIK-89
+issue design-review OIK-85
+tick
+grep -q "OIK-89  Which name?" <<<"$(factory inbox)" || fail "inbox should list the draft's question"
+comment OIK-89 "the user" 2099-01-01T00:00:00Z
+grep -q "OIK-89" <<<"$(factory inbox)" && fail "a question the user has answered should leave the inbox, though no draft may start"
 
 # --- design jobs run while main is red, and take no claim
 fresh
@@ -1172,6 +1216,7 @@ FACTORY_WORKTREE="$tmp/wtgit" tick
 gone OIK-75
 FACTORY_WORKTREE="$tmp/wtgit" tick
 logged "plan|release OIK-75" && fail "a design job takes no claim, so its end shouldn't release one"
+grep -q '"issue":"OIK-75".*"outcome":"failed".*didn.t reply' "$FACTORY_STATE/runs.jsonl" || fail "a design job that says it merged, but didn't reply, should fail"
 
 # --- one tick at a time
 fresh
