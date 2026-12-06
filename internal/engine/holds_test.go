@@ -198,6 +198,24 @@ func (r *rig) expect(want ...call) {
 	}
 }
 
+// expectEach is expect for writes whose order between devices isn't fixed: it checks each device's
+// writes, in order.
+func (r *rig) expectEach(want ...call) {
+	r.t.Helper()
+	got := r.setter.got()
+	if fmt.Sprint(byDevice(got)) != fmt.Sprint(byDevice(want)) {
+		r.t.Fatalf("calls = %v, want %v, in any order between devices", got, want)
+	}
+}
+
+func byDevice(calls []call) map[string][]call {
+	m := map[string][]call{}
+	for _, c := range calls {
+		m[c.device] = append(m[c.device], c)
+	}
+	return m
+}
+
 func (r *rig) active(name string) float64 {
 	return r.e.metrics.active.Gauge(r.e.ruleRef(ident.ID{Name: name})).Get()
 }
