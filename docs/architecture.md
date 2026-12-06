@@ -272,7 +272,7 @@ Primitives, certificates and setup payloads are checked against published vector
 `internal/matter/clusters` serves the clusters a bridged device can have: On/Off, Level Control, Color Control, Boolean State, Occupancy Sensing, Temperature, Relative Humidity and Illuminance Measurement, Thermostat, Door Lock, Window Covering and Power Source.
 
 - **Color Control** has colour temperature, xy, and hue and saturation, as the light has them. A command to one view sets the others to the same colour, and ColorMode to the one it set, so a controller that writes hue and saturation reads xy back. A colour temperature lands within the light's physical range (OIK-22).
-- **`internal/color`** converts a light's colour between kelvin and mireds, xy, and hue and saturation, over a wide-gamut RGB, and fits a colour to a light's gamut, for the clusters, the engine and the plugins.
+- **`internal/color`** is the one place a light's colour is converted: between kelvin and mireds, xy, and hue and saturation, over a wide-gamut RGB, and to the nearest a light's gamut holds.
 - **A move or step goes at once to where it ends,** since the bridge can't run a transition on the device, and one with no end, such as MoveHue, does nothing.
 
 ### The bridge in the host

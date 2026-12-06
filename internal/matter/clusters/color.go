@@ -176,25 +176,37 @@ func (c *Color) Cluster() *im.Cluster { return c.cluster }
 // range, which is all a controller may be told. Call it inside Node.Update.
 func (c *Color) SetWhite(kelvin float64) { c.toWhite(toMireds(kelvin)) }
 
-// SetColor records that the light shows a colour, as it reports. A light with neither ColorHS nor
-// ColorXY has no colour to show it in. Call it inside Node.Update.
+// SetColor records that the light shows a colour, as it reports. A colour mode a controller chose
+// stays, and a report of the colour it set, as near as hue and saturation say, leaves its xy as it
+// wrote them. A light with neither ColorHS nor ColorXY has no colour to show it in. Call it inside
+// Node.Update.
 func (c *Color) SetColor(hs color.HS) {
 	if c.features&(ColorHS|ColorXY) == 0 {
 		return
 	}
 	h, s := hs.Matter()
-	xy := hs.XY()
-	c.set(c.colorMode(), h, s, toXY(xy.X), toXY(xy.Y), c.mireds)
-}
-
-func (c *Color) toWhite(mireds uint16) {
-	mireds = min(max(mireds, c.minMireds), c.maxMireds)
-	xy := color.White(color.Mireds(float64(mireds)))
-	h, s := xy.HS().Matter()
-	mode := uint8(ColorModeCT)
-	if c.features&ColorCT == 0 {
+	mode := c.mode
+	if mode == ColorModeCT {
 		mode = c.colorMode()
 	}
+	if mode == c.mode && h == c.hue && s == c.saturation {
+		return
+	}
+	xy := hs.XY()
+	c.set(mode, h, s, toXY(xy.X), toXY(xy.Y), c.mireds)
+}
+
+// toWhite shows a white, within the physical range of a light with ColorCT, and as its colour on
+// a light without.
+func (c *Color) toWhite(mireds uint16) {
+	mode := uint8(ColorModeCT)
+	if c.features&ColorCT != 0 {
+		mireds = min(max(mireds, c.minMireds), c.maxMireds)
+	} else {
+		mode = c.colorMode()
+	}
+	xy := color.White(color.Mireds(float64(mireds)))
+	h, s := xy.HS().Matter()
 	c.set(mode, h, s, toXY(xy.X), toXY(xy.Y), mireds)
 }
 
@@ -267,12 +279,14 @@ func (c *Color) heardWhite(mireds uint16) {
 	c.white()
 }
 
+// moveToHue is MoveToHue. It goes at once, so its Direction doesn't matter, as long as it's one of
+// the four.
 func (c *Color) moveToHue(_ *im.Request, fields *tlv.Reader) (*im.Response, error) {
 	f, err := numbers(fields, 0)
 	if err != nil {
 		return nil, err
 	}
-	if f[0] < 0 || f[0] > maxColorValue {
+	if f[0] < 0 || f[0] > maxColorValue || f[1] < 0 || f[1] > 3 {
 		return nil, im.StatusConstraintError
 	}
 	c.heardHS(uint8(f[0]), c.saturation)

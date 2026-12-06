@@ -30,9 +30,7 @@ var (
 	DeviceHumiditySensor      = im.DeviceType{ID: 0x0307, Revision: 2}
 	DevicePowerSource         = im.DeviceType{ID: 0x0011, Revision: 1}
 	DeviceLightSensor         = im.DeviceType{ID: 0x0106, Revision: 3}
-	// A Color Temperature Light needs Color Control with CT, and an Extended Color Light with CT
-	// and XY, both with RemainingTime. Groups is only for a device that starts things itself, and
-	// Scenes Management is provisional in 1.3.
+	// Without Groups, as for a dimmable light, and without Scenes Management, provisional in 1.3.
 	DeviceColorTemperatureLight = im.DeviceType{ID: 0x010C, Revision: 4}
 	DeviceExtendedColorLight    = im.DeviceType{ID: 0x010D, Revision: 4}
 )

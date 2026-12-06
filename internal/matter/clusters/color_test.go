@@ -251,6 +251,7 @@ func TestBadColorCommands(t *testing.T) {
 		want   im.Status
 	}{
 		{"hue past 254", CommandMoveToHue, []any{255, 0, 0, 0, 0}, im.StatusConstraintError},
+		{"a reserved direction", CommandMoveToHue, []any{10, 4, 0, 0, 0}, im.StatusConstraintError},
 		{"saturation past 254", CommandMoveToHueAndSaturation, []any{0, 255, 0, 0, 0}, im.StatusConstraintError},
 		{"x past what it holds", CommandMoveToColor, []any{0xFF00, 0, 0, 0, 0}, im.StatusConstraintError},
 		{"no saturation", CommandMoveToHueAndSaturation, []any{10}, im.StatusInvalidCommand},
@@ -289,6 +290,42 @@ func TestColorReports(t *testing.T) {
 	}
 	if len(h.whites)+len(h.colors) != 0 {
 		t.Errorf("a report told of %v and %v", h.whites, h.colors)
+	}
+}
+
+// TestAReportKeepsTheControllersXY: once a controller sets xy, the light's report of that colour,
+// as a hue and saturation, leaves ColorMode and xy as it wrote them, and a report of another colour
+// keeps ColorMode.
+func TestAReportKeepsTheControllersXY(t *testing.T) {
+	h := newHeardColor(allColor)
+	x, y := toXY(0.2), toXY(0.6)
+	if err := send(t, h.cluster, CommandMoveToColor, x, y, 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	h.SetColor(color.XY{X: 0.2, Y: 0.6}.HS())
+	if h.mode(t) != ColorModeXY || attr(t, h.cluster, attrCurrentX) != uint64(x) || attr(t, h.cluster, attrCurrentY) != uint64(y) {
+		t.Errorf("after the report: mode %d, xy %v, %v, want xy and %d, %d", h.mode(t), attr(t, h.cluster, attrCurrentX), attr(t, h.cluster, attrCurrentY), x, y)
+	}
+	other := color.HS{Hue: 300, Saturation: 80}
+	h.SetColor(other)
+	want := other.XY()
+	if h.mode(t) != ColorModeXY || attr(t, h.cluster, attrCurrentX) != uint64(toXY(want.X)) {
+		t.Errorf("after another colour: mode %d, x %v, want xy and %d", h.mode(t), attr(t, h.cluster, attrCurrentX), toXY(want.X))
+	}
+}
+
+// TestALightWithNoWhiteShowsOneAsItsColour: a light without ColorCT has no physical range, so it
+// starts at the spec's 4000 K, and a white it's told of is that white's colour.
+func TestALightWithNoWhiteShowsOneAsItsColour(t *testing.T) {
+	c := NewColor(ColorHS|ColorXY, 0, 0)
+	want := color.White(4000)
+	if x := attr(t, c.cluster, attrCurrentX); x != uint64(toXY(want.X)) {
+		t.Errorf("starts at x %v, want 4000 K's %d", x, toXY(want.X))
+	}
+	c.SetWhite(2700)
+	want = color.White(1e6 / 370)
+	if mode, x := attr(t, c.cluster, attrColorMode), attr(t, c.cluster, attrCurrentX); mode != uint64(ColorModeHS) || x != uint64(toXY(want.X)) {
+		t.Errorf("a white of 2700 K is mode %v, x %v, want hue and saturation and %d", mode, x, toXY(want.X))
 	}
 }
 
