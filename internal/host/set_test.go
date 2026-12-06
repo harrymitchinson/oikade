@@ -3,7 +3,9 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -218,5 +220,121 @@ func (f *fitting) Set(_ context.Context, dev ident.ID, writes ...driver.Write) e
 			Device: dev, Capability: w.Capability, Value: f.covers.Fit(capability.Float(w.Value)), Previous: 20.0, Time: f.now(),
 		})
 	}
+	return nil
+}
+
+// An oikade set of a lamp's colour writes its hue and saturation as one set, the lamp's report of
+// them is the command's override of its colour rather than a change on the lamp, and the outcome
+// names the colour. A white warmer than the lamp goes is written as the warmest it goes, and says
+// so. A part on its own is refused, naming the colour.
+func TestASetOfALampsColourIsOneSetOfItsParts(t *testing.T) {
+	data := openStore(t, t.TempDir())
+	t.Cleanup(func() { _ = data.Close() })
+	now := clock.NewFake(time.Date(2026, 12, 6, 20, 0, 0, 0, time.UTC))
+	eng := &engine.Engine{
+		Log: logging.Discard(), Clock: now,
+		Controls: &engine.Stored[engine.ControlState]{Values: data.Namespace(engine.ControlStatesNamespace), Log: logging.Discard()},
+	}
+	devices := hub.NewStore(logging.Discard(), eng)
+	arbiter := &writes{}
+	eng.Store, eng.Setter = devices, arbiter
+	eng.Init()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { eng.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	dev := key("lounge-lamp")
+	entry := control.Entry{
+		Capability: capability.Color, Default: []byte(`"White(4000)"`), External: control.NameOverride, OverrideHold: "1h",
+	}
+	devices.SetDevices(simInstance, map[ident.ID]hub.Meta{dev: {Instance: simInstance, Control: []control.Entry{entry}}})
+	// Its values before it's discovered, so the engine never writes its default to a lamp it can't read.
+	devices.Changed(
+		driver.Update{Device: dev, Capability: capability.ColorTemperature, Value: 4000.0, Time: now.Now()},
+		driver.Update{Device: dev, Capability: capability.Hue, Value: 40.0, Time: now.Now()},
+		driver.Update{Device: dev, Capability: capability.Saturation, Value: 20.0, Time: now.Now()},
+	)
+	devices.Discovered(dev, driver.Info{
+		Found: true, Capabilities: lampParts,
+		Ranges: map[string]capability.Range{capability.ColorTemperature: {Min: 2237, Max: 6536}},
+	})
+	idle(t, eng)
+	byCommand := func() {
+		t.Helper()
+		idle(t, eng)
+		var by string
+		for _, c := range eng.ControlOf(dev) {
+			for _, claim := range c.Claims {
+				if claim.Winner {
+					by = claim.Source
+				}
+			}
+		}
+		if by != engine.SourceCommand {
+			t.Errorf("the lamp's colour is %q's, want the command's: %+v", by, eng.ControlOf(dev))
+		}
+		if arbiter.calls != 0 {
+			t.Errorf("the arbiter wrote %d times after the set", arbiter.calls)
+		}
+	}
+
+	lamp := &lighting{devices: devices, now: now.Now}
+	s := &apiServer{srv: &server{engine: eng, devices: devices, setter: lamp, feed: newFeed()}}
+	resp := s.set(ctx, api.Request{Type: api.TypeSet, Device: "lounge-lamp", Capability: capability.Color, Value: "HS(230, 70)"})
+	if resp.Error != "" || resp.Outcome == nil {
+		t.Fatalf("the set failed: %+v", resp)
+	}
+	if got, want := fmt.Sprint(lamp.sets), "[[{hue 230 Command} {saturation 70 Command}]]"; got != want {
+		t.Errorf("the set wrote %s, want %s", got, want)
+	}
+	if o := resp.Outcome; o.Value != capability.HS(230, 70) || o.Limit != "" {
+		t.Errorf("the outcome is %v held by %q, want HS(230, 70)", o.Value, o.Limit)
+	}
+	byCommand()
+
+	resp = s.set(ctx, api.Request{Type: api.TypeSet, Device: "lounge-lamp", Capability: capability.Color, Value: "White(2000)"})
+	if got, want := fmt.Sprint(lamp.sets[1:]), "[[{color-temperature 2237 Command}]]"; got != want {
+		t.Errorf("the set of White(2000) wrote %s, want %s", got, want)
+	}
+	if o := resp.Outcome; resp.Error != "" || o == nil || o.Value != capability.White(2237) || o.Limit != control.RangeMin.String() {
+		t.Errorf("the set of White(2000) answered %+v, %q, want White(2237) held by RangeMin", resp.Outcome, resp.Error)
+	}
+	byCommand()
+
+	resp = s.set(ctx, api.Request{Type: api.TypeSet, Device: "lounge-lamp", Capability: capability.Hue, Value: 200.0})
+	if want := "oikade set device/lounge-lamp/color 'HS(200, saturation)'"; !strings.Contains(resp.Error, want) {
+		t.Errorf("a set of hue answered %q, want a refusal naming %s", resp.Error, want)
+	}
+	if len(lamp.sets) != 2 {
+		t.Errorf("the refused set wrote %v", lamp.sets[2:])
+	}
+}
+
+var lampParts = []string{capability.ColorTemperature, capability.Hue, capability.Saturation}
+
+// lighting is a lamp that takes a set as one change and reports it as one, with no colour
+// temperature while it shows a colour, as a real one does.
+type lighting struct {
+	devices *hub.Store
+	now     func() time.Time
+	sets    [][]driver.Write
+}
+
+func (l *lighting) Set(_ context.Context, dev ident.ID, writes ...driver.Write) error {
+	l.sets = append(l.sets, writes)
+	values := map[string]any{}
+	for _, w := range writes {
+		values[w.Capability] = w.Value
+	}
+	report, err := capability.LightReport(lampParts, values)
+	if err != nil {
+		return err
+	}
+	changes := make([]driver.Update, 0, len(report))
+	for c, v := range report {
+		changes = append(changes, driver.Update{Device: dev, Capability: c, Value: v, Time: l.now()})
+	}
+	l.devices.Changed(changes...)
 	return nil
 }

@@ -102,10 +102,8 @@ func (s *apiServer) status() api.Response {
 		slices.Sort(capNames)
 		for _, capName := range slices.Compact(capNames) {
 			c := api.Capability{Name: capName, Ref: ident.CapabilityRef(dev.Name, capName).String()}
-			if v, ok := snap.Values[capName]; ok {
+			if v, ok := snap.Value(capName); ok {
 				c.Value = v
-			} else if shown, ok := capability.Shown(snap.Values); ok && capName == capability.Color {
-				c.Value = shown
 			}
 			if i := slices.IndexFunc(held, func(o control.Status) bool { return o.Capability == capName }); i >= 0 {
 				withControl(dev.Name, &c, held[i])
@@ -323,16 +321,22 @@ func rawValue(raw []byte) any {
 // its settings decide how long that lasts. A Safety claim would only write it back, so that's
 // refused here, where the command can say so. A value past the range the device covers is written as
 // the range's end, as the device would bring it there anyway, so its report is the command's; the
-// outcome's Limit then names that end.
+// outcome's Limit then names that end. A light's colour is written as one set of its parts, and a
+// part alone is refused: it would leave the colour half changed.
 func (s *apiServer) set(ctx context.Context, req api.Request) api.Response {
 	dev, ok := s.deviceOf(req.Device)
 	snap, live := s.srv.devices.Get(dev)
 	if !ok || !live {
 		return api.Response{Error: noDevice(req.Device).Error()}
 	}
-	if !slices.Contains(snap.Info.Capabilities, req.Capability) {
+	what := ident.CapabilityRef(req.Device, req.Capability)
+	if !capability.Takes(snap.Info.Capabilities, req.Capability, nil) {
 		return api.Response{Error: fmt.Sprintf("%s has no %s: oikade status %s lists what it has",
 			ident.DeviceRef(req.Device), req.Capability, req.Device)}
+	}
+	if whole := capability.PartOf(req.Capability); whole != "" {
+		return api.Response{Error: fmt.Sprintf("%s is part of its %s, which is set as one: oikade set %s '%s'",
+			what, whole, ident.CapabilityRef(req.Device, whole), capability.ColorOfPart(req.Capability, req.Value))}
 	}
 	if spec, ok := capability.Lookup(req.Capability); !ok || !spec.Writable {
 		return api.Response{Error: fmt.Sprintf("%s is read-only", req.Capability)}
@@ -342,16 +346,23 @@ func (s *apiServer) set(ctx context.Context, req api.Request) api.Response {
 		return api.Response{Error: err.Error()}
 	}
 	end := control.NoLimit
+	var fit control.Fit
 	if r, ok := snap.Info.Ranges[req.Capability]; ok {
-		switch asked, fitted := capability.Float(value), r.Fit(capability.Float(value)); {
-		case fitted < asked:
-			value, end = fitted, control.RangeMax
-		case fitted > asked:
-			value, end = fitted, control.RangeMin
-		}
+		fit = control.Within(r)
+	} else if req.Capability == capability.Color {
+		fit = engine.ColorFit(snap.Info)
+	}
+	if fit != nil {
+		var f float64
+		f, end = fit(capability.Float(value))
+		value = engine.ValueOf(req.Capability, f)
+	}
+	set, err := engine.Expand(dev, snap.Info.Capabilities,
+		[]driver.Write{{Capability: req.Capability, Value: value, By: control.SourceCommand}})
+	if err != nil {
+		return api.Response{Error: err.Error()}
 	}
 	if holder, _ := heldAtSafety(s.srv.engine, s.srv.devices, dev, req.Capability, value); holder != "" {
-		what := ident.CapabilityRef(req.Device, req.Capability)
 		now := s.capabilityNow(dev, req.Capability)
 		if _, ok := control.CaseOf(holder, dev.Name, req.Capability); ok {
 			return api.Response{
@@ -365,7 +376,7 @@ func (s *apiServer) set(ctx context.Context, req api.Request) api.Response {
 	events, stop := s.srv.feed.subscribe()
 	defer stop()
 	s.srv.engine.CommandWrote(dev, req.Capability, value)
-	if err := s.srv.setter.Set(ctx, dev, driver.Write{Capability: req.Capability, Value: value, By: control.SourceCommand}); err != nil {
+	if err := s.srv.setter.Set(ctx, dev, set...); err != nil {
 		s.srv.engine.ForgetCommandWrite(dev, req.Capability)
 		return api.Response{Error: err.Error()}
 	}
@@ -390,7 +401,7 @@ var setSettle = settleTimes{wait: 3 * time.Second, quiet: 500 * time.Millisecond
 func (s *apiServer) settled(ctx context.Context, dev ident.ID, name string, value any, events <-chan api.Event) *api.Capability {
 	has := func() bool {
 		snap, ok := s.srv.devices.Get(dev)
-		v, known := snap.Values[name]
+		v, known := snap.Value(name)
 		return ok && known && capability.Near(name, capability.Float(v), capability.Float(value))
 	}
 	if !awaitAnswer(ctx, events, dev.Name, name, value, has, setSettle) {
@@ -405,7 +416,8 @@ func (s *apiServer) capabilityNow(dev ident.ID, name string) *api.Capability {
 	if !ok {
 		return nil
 	}
-	c := &api.Capability{Name: name, Ref: ident.CapabilityRef(dev.Name, name).String(), Value: snap.Values[name]}
+	v, _ := snap.Value(name)
+	c := &api.Capability{Name: name, Ref: ident.CapabilityRef(dev.Name, name).String(), Value: v}
 	for _, held := range s.srv.engine.ControlOf(dev) {
 		if held.Capability == name {
 			withControl(dev.Name, c, held)
@@ -436,10 +448,13 @@ func awaitAnswer(ctx context.Context, events <-chan api.Event, dev, name string,
 				events = nil // Fell behind: the timers end it.
 				continue
 			}
-			if e.Type != api.EventChange || e.Device != dev || e.Capability != name {
+			// A report of a colour's part is one of the colour, which only the device's values show.
+			part := capability.PartOf(e.Capability) == name
+			if e.Type != api.EventChange || e.Device != dev || e.Capability != name && !part {
 				continue
 			}
-			if answered || e.Value != nil && capability.Near(name, capability.Float(e.Value), capability.Float(value)) {
+			if answered || part && has() ||
+				!part && e.Value != nil && capability.Near(name, capability.Float(e.Value), capability.Float(value)) {
 				answered = true
 				quiet = time.After(t.quiet)
 			}
@@ -536,7 +551,12 @@ func sameValue(c control.Status, value any) bool {
 	if c.Value == nil {
 		return false
 	}
-	return capability.Float(rawValue(c.Value)) == capability.Float(value)
+	held := rawValue(c.Value)
+	// A colour's status is as a home writes it, White(2700), not its number.
+	if v, err := capability.Validate(c.Capability, held); err == nil {
+		held = v
+	}
+	return capability.Float(held) == capability.Float(value)
 }
 
 // pause stops a rule until it's resumed. It's on disk before this answers, and in force at once.

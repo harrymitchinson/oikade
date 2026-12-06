@@ -337,6 +337,50 @@ func TestSetPastTheDevicesRangeSaysItGoesNoFurther(t *testing.T) {
 	}
 }
 
+// A light's colour is one value: the answer names it, a rounding of it is it, a white the light goes
+// no warmer than says so and exits 0, and a part on its own is refused before the host is asked, with
+// the colour to set instead.
+func TestSetOfALightsColourNamesIt(t *testing.T) {
+	command := []api.Claim{{Source: "command", Level: "Override", Value: "HS(230, 70)", Winner: true}}
+	const part = " is part of its color, which is set as one\nHint: oikade set hardware/hue/0x2/color "
+	for _, tc := range []struct {
+		name, capability, value string
+		outcome                 *api.Capability
+		code                    int
+		says                    string
+	}{
+		{
+			"colour", "color", "HS(230,70)",
+			&api.Capability{Name: "color", Value: "HS(230, 70)", Level: "Override", Claims: command},
+			0, "hardware/hue/0x2/color is HS(230, 70): oikade set holds it\n",
+		},
+		{
+			"rounded", "color", "HS(230, 70)", &api.Capability{Name: "color", Value: "HS(229.98, 70.02)"},
+			0, "hardware/hue/0x2/color is HS(229.98, 70.02)\n",
+		},
+		{
+			"warmest", "color", "White(2000)", &api.Capability{Name: "color", Value: "White(2237)", Limit: "RangeMin"},
+			0, "hardware/hue/0x2/color is White(2237), not White(2000): the device goes no warmer\n",
+		},
+		{
+			"not a colour", "color", "red", nil, 1,
+			"Error: hardware/hue/0x2/color: color is White(kelvin) or HS(hue, saturation), not \"red\"\n" +
+				"Hint: oikade set hardware/hue/0x2/color 'White(2700)' or 'HS(230, 70)'\n",
+		},
+		{"hue", "hue", "200", nil, 1, "Error: hardware/hue/0x2/hue" + part + "'HS(200, saturation)'\n"},
+		{
+			"colour temperature", "color-temperature", "2700", nil,
+			1, "Error: hardware/hue/0x2/color-temperature" + part + "'White(2700)'\n",
+		},
+	} {
+		dir := aSetHost(t, api.Response{Outcome: tc.outcome})
+		out, errs, code := runOikade(t, cli.Plain, "set", "hardware/hue/0x2/"+tc.capability, tc.value, "--data-dir", dir)
+		if code != tc.code || errs+out != tc.says {
+			t.Errorf("%s: exit %d:\n%s%s\nwant exit %d:\n%s", tc.name, code, errs, out, tc.code, tc.says)
+		}
+	}
+}
+
 // aSetHost is a host that answers every set with resp.
 func aSetHost(t *testing.T, resp api.Response) (dir string) {
 	t.Helper()

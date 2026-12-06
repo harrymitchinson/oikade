@@ -149,9 +149,19 @@ func valueOf(device, name, raw string) (any, error) {
 		return parseValue(raw), nil // A newer host's, perhaps, which says what it takes.
 	case !spec.Writable:
 		return nil, cli.Errorf("%s is read-only: %s reports it, and nothing sets it", ref, ident.DeviceRef(device))
+	case capability.PartOf(name) != "":
+		whole := capability.PartOf(name)
+		return nil, cli.Errorf("%s is part of its %s, which is set as one", ref, whole).
+			WithHint("oikade set %s '%s'", ident.CapabilityRef(device, whole), capability.ColorOfPart(name, parseValue(raw)))
 	}
 	value := parseValue(raw)
 	switch spec.Kind {
+	case capability.KindColor:
+		c, err := capability.Validate(name, raw)
+		if err != nil {
+			return nil, cli.Errorf("%s: %v", ref, err).WithHint("oikade set %s 'White(2700)' or 'HS(230, 70)'", ref)
+		}
+		return c.(capability.LightColor).String(), nil
 	case capability.KindBool:
 		if _, ok := value.(bool); !ok {
 			return nil, cli.Errorf("%s takes true or false, not %s", ref, raw)
