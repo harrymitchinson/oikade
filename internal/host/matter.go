@@ -295,8 +295,7 @@ func (m *matterBridge) connect(devices *hub.Store, known *inventory, options *ho
 			if !ok {
 				return nil, false
 			}
-			v, ok := snap.Values[name]
-			return v, ok
+			return snap.Value(name)
 		},
 		Timeout: matterWriteTimeout,
 	}
@@ -346,6 +345,8 @@ func (m *matterBridge) want() map[uint16]matterbridge.Device {
 			Unique:  matterbridge.UniqueID(m.id.UniqueID + "/" + strconv.Itoa(int(d.Endpoint))),
 			Absent:  !live || !snap.Discovered,
 			Product: d.Product,
+			Ranges:  d.Ranges,
+			Gamut:   d.Gamut,
 		}
 	}
 	return out
@@ -420,7 +421,8 @@ type matterWrites struct {
 }
 
 // Set implements driver.Setter. A write a Safety claim refuses is left out, and the rest go as one
-// set. It returns a Refused for each one left out, joined with the set's error.
+// set, with a light's colour as its parts. It returns a Refused for each one left out, joined with
+// the set's error.
 func (w *matterWrites) Set(ctx context.Context, dev ident.ID, writes ...driver.Write) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -447,12 +449,17 @@ func (w *matterWrites) Set(ctx context.Context, dev ident.ID, writes ...driver.W
 	if len(set) == 0 {
 		return errors.Join(refusals...)
 	}
-	if snap, ok := w.devices.Get(dev); ok && (snap.Online == nil || *snap.Online) {
+	snap, ok := w.devices.Get(dev)
+	if ok && (snap.Online == nil || *snap.Online) {
 		for _, wr := range set {
 			w.engine.MatterWrote(dev, wr.Capability, wr.Value)
 		}
 	}
-	if err := w.setter.Set(ctx, dev, set...); err != nil {
+	parts, err := engine.Expand(dev, snap.Info.Capabilities, set)
+	if err == nil {
+		err = w.setter.Set(ctx, dev, parts...)
+	}
+	if err != nil {
 		for _, wr := range set {
 			w.engine.ForgetMatterWrite(dev, wr.Capability)
 			w.restore(dev, wr.Capability, nil)

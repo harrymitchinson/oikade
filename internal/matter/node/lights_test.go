@@ -1,16 +1,26 @@
 package node
 
 import (
+	"context"
+	"fmt"
 	"math"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
+	"oikade.dev/internal/capability"
 	"oikade.dev/internal/color"
+	"oikade.dev/internal/devicetype"
+	"oikade.dev/internal/driver"
+	"oikade.dev/internal/hub"
+	"oikade.dev/internal/ident"
+	"oikade.dev/internal/logging"
 	"oikade.dev/internal/matter/clusters"
 	"oikade.dev/internal/matter/im"
 	"oikade.dev/internal/matter/nodetest"
 	"oikade.dev/internal/matter/tlv"
+	"oikade.dev/internal/matterbridge"
 	"oikade.dev/internal/testkit"
 )
 
@@ -127,4 +137,75 @@ func TestAControllerSetsAColourLight(t *testing.T) {
 	if len(whites) != 3 || len(colors) != 2 {
 		t.Errorf("heard whites %v and colours %v, want three and two", whites, colors)
 	}
+}
+
+// TestAControllersColourReachesTheBridgeAsOneWrite commissions a node whose bridge maps an extended
+// colour light, as the host's does, and sends it MoveToHueAndSaturation over the network: the bridge
+// writes the light's colour once, fitted to its gamut, and the controller reads back what it wrote.
+func TestAControllersColourReachesTheBridgeAsOneWrite(t *testing.T) {
+	n, fake, _ := start(t, Config{DataDir: t.TempDir()})
+	testkit.Eventually(t, "the initial window", func() bool { return fake.commissionable() != nil })
+	sets := &colourSets{}
+	b := &matterbridge.Bridge{Matter: n.Bridge(), Writes: &matterbridge.Coalescer{
+		Setter: sets, Current: func(ident.ID, string) (any, bool) { return nil, false }, Timeout: time.Second,
+	}}
+	b.Store = hub.NewStore(logging.Discard(), b)
+	b.Writes.Start(t.Context())
+	gamutC := color.Gamut{Red: color.XY{X: 0.6915, Y: 0.3083}, Green: color.XY{X: 0.17, Y: 0.7}, Blue: color.XY{X: 0.1532, Y: 0.0475}}
+	lamp := matterbridge.Device{
+		Key: ident.ID{Name: "lounge-lamp"}, Endpoint: 2, Name: "Lounge lamp", Type: devicetype.ExtendedColorLight,
+		Capabilities: []string{capability.On, capability.Brightness, capability.ColorTemperature, capability.Hue, capability.Saturation},
+		Gamut:        gamutC,
+	}
+	if err := b.Apply(logging.Test(t), map[uint16]matterbridge.Device{2: lamp}); err != nil {
+		t.Fatal(err)
+	}
+
+	admin := nodetest.New(t).Commission(addr(n), testSetup.Passcode)
+	path := im.CommandPath{Endpoint: 2, Cluster: clusters.IDColorControl, Command: clusters.CommandMoveToHueAndSaturation}
+	res, err := admin.Invoke(nodetest.Context(t), path, func(w *tlv.Writer) {
+		for tag, v := range []uint64{85, 254, 0, 0, 0} { // a green past gamut C's corner
+			w.PutUint(tlv.Context(uint8(tag)), v)
+		}
+	}, false, 0)
+	if err != nil || res.Status != im.StatusSuccess {
+		t.Fatalf("MoveToHueAndSaturation: %+v, %v", res, err)
+	}
+	testkit.Eventually(t, "the bridge's write", func() bool { return len(sets.list()) > 0 })
+	asked := color.FromMatter(85, 254)
+	fitted, _ := capability.InGamut(gamutC, capability.HS(asked.Hue, asked.Saturation))
+	if got, want := sets.list(), []string{"lounge-lamp color=" + fitted.String()}; !slices.Equal(got, want) {
+		t.Errorf("the bridge wrote %v, want %v", got, want)
+	}
+	reports, err := admin.Read(nodetest.Context(t), im.AttributePath{Endpoint: 2, Cluster: clusters.IDColorControl, Attribute: 0x0000})
+	if err != nil || len(reports) != 1 {
+		t.Fatalf("reading CurrentHue: %+v, %v", reports, err)
+	}
+	hue, err := im.DecodeValue(reports[0].Data)
+	if h, _ := (color.HS{Hue: fitted.Hue, Saturation: fitted.Saturation}).Matter(); err != nil || hue != uint64(h) {
+		t.Errorf("CurrentHue reads %v, want the fitted %d", hue, h)
+	}
+}
+
+// colourSets is a driver.Setter that records each set.
+type colourSets struct {
+	mu   sync.Mutex
+	sets []string
+}
+
+func (s *colourSets) Set(_ context.Context, dev ident.ID, writes ...driver.Write) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	set := dev.Name
+	for _, w := range writes {
+		set += fmt.Sprint(" ", w.Capability, "=", w.Value)
+	}
+	s.sets = append(s.sets, set)
+	return nil
+}
+
+func (s *colourSets) list() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.sets)
 }

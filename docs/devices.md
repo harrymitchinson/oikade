@@ -194,7 +194,7 @@ Which one a device is comes from the first of these that says:
 2. **Its plugin, if the plugin knows.** A Zigbee2MQTT light is an `OnOffLight`, or a `DimmableLight` with a brightness, and any plugin may report one. A Zigbee2MQTT switch doesn't say, because a relay can't tell what it switches.
 3. **Its capabilities.** A device with `brightness` is a `DimmableLight`, and one without an `OnOffPlugInUnit`, because a bare relay could be driving anything.
 
-A dimmable type needs `brightness`, a `ColorTemperatureLight` `color-temperature` too, and an `ExtendedColorLight` `hue` and `saturation` as well. A type your code gives the hardware that it can't be fails the deploy. One its plugin gives it falls back to the light it can be, and a dimmable type to its on/off sibling. An on/off type on a device that dims leaves dimming out of Matter, and a line that says `DimmableLight` for a colour bulb stays one, with no `Color`, until your code says otherwise. Hardware that hasn't reported takes any of the eight.
+A dimmable type needs `brightness`, a `ColorTemperatureLight` `color-temperature` too, and an `ExtendedColorLight` `hue` and `saturation` as well. A type your code gives the hardware that it can't be fails the deploy. One its plugin gives it falls back to the light it can be, and a dimmable type to its on/off sibling. An on/off type on a device that dims leaves dimming out of Matter, and a line that says `DimmableLight` for a colour bulb stays one, with no `Color` and no Color Control on the bridge, until your code says otherwise. Hardware that hasn't reported takes any of the eight.
 
 Every other type follows from the capabilities, so in an `oikade.Device` line it says which capabilities the hardware must have:
 
@@ -221,14 +221,15 @@ Plugins translate to and from a set of capabilities named as a person would say 
 | `setpoint` | The temperature a heater aims for, °C | Thermostat, heating only. The setpoint is OccupiedHeatingSetpoint, from 5 to 35 °C, `on` is SystemMode Off or Heat, and `temperature` is LocalTemperature. With a `mode`, a Room Air Conditioner instead |
 | `mode` | What an air conditioner does while it's on: `auto`, `heat`, `cool`, `dry` or `fan` | With a `setpoint` and an `on`, a Room Air Conditioner: a Thermostat with heating, cooling and auto, and an On/Off with DeadFrontBehavior. Without them, not shown |
 | `position` | How far closed a blind is: 0% open, 100% closed | Window Covering, lift only |
-| `color-temperature` | The white a light shows, in kelvin, and `null` while it shows a colour | Not yet: a colour light is a Dimmable Light on the bridge |
-| `hue`, `saturation` | A light's colour, in degrees and percent | Not yet, as for `color-temperature` |
+| `color-temperature` | The white a light shows, in kelvin, and `null` while it shows a colour | Color Control's ColorTemperatureMireds, on a Color Temperature Light or an Extended Color Light |
+| `hue`, `saturation` | A light's colour, in degrees and percent | Color Control's CurrentHue and CurrentSaturation, and its xy, on an Extended Color Light |
 | `locked` | True while a lock's bolt is fully thrown | Door Lock, with no PINs or users |
 
 Some of them behave in ways worth knowing:
 
 - **An air conditioner's SystemMode** is `on` and `mode` together. Off is `on` false, which keeps the mode. Auto, Heat, Cool, FanOnly and Dry are `on` true in that mode, sent mode first so the unit doesn't start in its old one. Both setpoints are the one `setpoint`, from 5 to 35 °C, and in Heat or Cool a write to the other side's is taken and not sent.
 - **A blind's position** is Matter's hundredths divided by 100. The Home app's slider writes it, and the tile shows where the blind is only once it reports. It shows the blind moving until it reports getting there, or for 2 minutes. StopMotion writes the last reported position, and fails if there's been none since the move.
+- **A colour light's** Color Control shows a white within the light's range of colour temperature, as its physical minimum and maximum, or 1000 to 20000 K when its plugin gives none, and a colour as hue and saturation and as xy. ColorMode says which the light shows: colour temperature while it has one, and hue and saturation while its `color-temperature` is `null`. A controller's colour is fitted to the light, as a decision's is: a white past its range lands at the end, and a colour outside its gamut at the nearest inside, which the controller then reads. A light whose plugin gives no gamut takes a colour as it's asked. Whether the Home app's slider keeps to a light's range isn't verified.
 - **A lock's** LockDoor and UnlockDoor are timed commands, and LockState changes only when the lock reports, never on the command. It has no events yet, which the spec requires, so whether the Home app accepts it is unverified.
 
 ## The Matter bridge
@@ -286,7 +287,7 @@ A deploy renames it in place, and the host keeps the name through a restart, so 
 Every device on record with something Matter can show is on the bridge, at its own endpoint, as soon as it's paired, as its [device types](#what-a-device-is). That's unless your home [hides its plugin's devices](#hiding-a-plugins-devices-from-matter).
 
 - **Its label is its [`oikade.Label`](#declaring-devices-in-code),** or else its app's name, or else its hardware's ID. A new label changes in place: the endpoint and unique ID stay, so a controller keeps its room and scenes.
-- **A new device type** rebuilds the device on the same endpoint, with the same unique ID.
+- **A new device type,** or a colour light's new range or gamut, rebuilds the device on the same endpoint, with the same unique ID.
 - **Endpoint IDs are never reused or reordered,** and forgotten devices keep theirs.
 - **Forgetting a device** takes it off. A device whose plugin hasn't reported yet stays on, unreachable, so controllers don't see it vanish.
 - **A device none of whose capabilities map to Matter,** such as one with only `link-quality`, keeps its endpoint ID but isn't on the bridge.
@@ -297,6 +298,7 @@ A controller's write goes through [arbitration](automations.md#arbitration) in t
 
 - **A capability a Safety claim holds refuses it,** including a claim still on disk from before a restart. The write never reaches the device, the controller sees the value go back, and the log says who holds it.
 - **A device whose claim record can't be read counts as held at Safety:** nothing writes it, nothing writes over the record, and the log says so. `oikade forget --allow-safety` clears it.
+- **A light's colour is one write,** a white or a hue and saturation, so a hue and a saturation sent as two commands are one change of its colour, and one override. It reaches the light as its parts, in one set.
 - **A burst of commands,** such as a swipe in the Home app, is gathered for 50 ms per device and capability, and only the last is written, unless the device is already in that state. A blind's or a shutter's position gathers until 1.5 s after the last command, so one drag of the Home app's slider is one move. A stop isn't held back.
 
 ### Hiding a plugin's devices from Matter

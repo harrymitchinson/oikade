@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"oikade.dev/internal/capability"
+	"oikade.dev/internal/color"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/ident"
 	"oikade.dev/internal/matter/clusters"
@@ -113,6 +114,12 @@ func TestDeviceTypes(t *testing.T) {
 			[]uint32{0x0107, 0x0302, 0x0011}},
 		"contact":  {"", []string{capability.Open}, []uint32{0x0015}},
 		"humidity": {"", []string{capability.Humidity, capability.Temperature}, []uint32{0x0302, 0x0307}},
+		"colour temperature light": {devicetype.ColorTemperatureLight,
+			[]string{capability.On, capability.Brightness, capability.ColorTemperature}, []uint32{0x010C}},
+		"extended colour light":            {devicetype.ExtendedColorLight, extendedColor, []uint32{0x010D}},
+		"colour light declared dimmable":   {devicetype.DimmableLight, extendedColor, []uint32{0x0101}},
+		"colour light with no hue":         {devicetype.ExtendedColorLight, extendedColor[:3], []uint32{0x010C}},
+		"colour light with nothing to dim": {devicetype.ExtendedColorLight, []string{capability.On}, []uint32{0x0100}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, _ := mapDevice(t, tc.typ, tc.caps...)
@@ -299,6 +306,7 @@ func TestTheBridgeShowsTheRegistrysMatterAttributes(t *testing.T) {
 			continue
 		}
 		caps := []string{name}
+		var typ devicetype.Type
 		switch name {
 		case capability.Brightness:
 			caps = append(caps, capability.On) // A brightness belongs to a light.
@@ -306,8 +314,10 @@ func TestTheBridgeShowsTheRegistrysMatterAttributes(t *testing.T) {
 			caps = append(caps, capability.Occupied) // A battery powers a device.
 		case capability.Mode:
 			caps = append(caps, capability.Setpoint) // A mode is an air conditioner's.
+		case capability.ColorTemperature, capability.Hue, capability.Saturation:
+			typ, caps = devicetype.ExtendedColorLight, extendedColor // A colour is a colour light's.
 		}
-		m, _ := mapDevice(t, "", caps...)
+		m, _ := mapDevice(t, typ, caps...)
 		c := cluster(t, m, spec.Matter.ClusterID)
 		if !slices.ContainsFunc(c.Attributes, func(a im.Attribute) bool { return a.ID == spec.Matter.AttributeID }) {
 			t.Errorf("%s: cluster %#x has no attribute %#x", name, spec.Matter.ClusterID, spec.Matter.AttributeID)
@@ -848,5 +858,150 @@ func TestSystemModeCoolWritesTheModeAndOnAsOneSet(t *testing.T) {
 	burstEnds(c, clk)
 	if got, want := rec.list(), []string{"bedroom-ac mode=cool on=true"}; !slices.Equal(got, want) {
 		t.Errorf("writes %v, want %v", got, want)
+	}
+}
+
+// extendedColor are an Extended Color Light's capabilities.
+var extendedColor = []string{capability.On, capability.Brightness, capability.ColorTemperature, capability.Hue, capability.Saturation}
+
+// gamutC is the gamut of many colour bulbs.
+var gamutC = color.Gamut{Red: color.XY{X: 0.6915, Y: 0.3083}, Green: color.XY{X: 0.17, Y: 0.7}, Blue: color.XY{X: 0.1532, Y: 0.0475}}
+
+// The Color Control attributes these tests read.
+const (
+	attrCurrentHue        = 0x0000
+	attrCurrentSaturation = 0x0001
+	attrMireds            = 0x0007
+	attrColorMode         = 0x0008
+	attrPhysicalMin       = 0x400B
+	attrPhysicalMax       = 0x400C
+)
+
+// A colour temperature light has Color Control's colour temperature alone, and an extended colour
+// light hue and saturation and xy too.
+func TestAColourLightHasTheColorControlOfItsType(t *testing.T) {
+	ct, _ := mapDevice(t, devicetype.ColorTemperatureLight, extendedColor...)
+	if got := cluster(t, ct, clusters.IDColorControl).FeatureMap; got != clusters.ColorCT {
+		t.Errorf("a colour temperature light's features %#x, want CT alone", got)
+	}
+	extended, _ := mapDevice(t, devicetype.ExtendedColorLight, extendedColor...)
+	if got := cluster(t, extended, clusters.IDColorControl).FeatureMap; got != clusters.ColorCT|clusters.ColorXY|clusters.ColorHS {
+		t.Errorf("an extended colour light's features %#x, want CT, XY and HS", got)
+	}
+	for _, typ := range []devicetype.Type{devicetype.DimmableLight, devicetype.OnOffLight} {
+		m, _ := mapDevice(t, typ, extendedColor...)
+		if slices.ContainsFunc(m.Clusters, func(c *im.Cluster) bool { return c.ID == clusters.IDColorControl }) {
+			t.Errorf("a colour light declared a %s has Color Control", typ)
+		}
+	}
+}
+
+// A light's physical mireds are its range of colour temperature, or colour-temperature's whole
+// range for a light that reports none.
+func TestALightsPhysicalMiredsAreItsRange(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ranges   map[string]capability.Range
+		min, max uint64
+	}{
+		"a light bar of 153 to 500 mireds": {map[string]capability.Range{capability.ColorTemperature: {Min: 2000, Max: 6536}}, 153, 500},
+		"a light that reports no range":    {nil, 50, 1000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := Map(Device{Key: ident.ID{Name: "d"}, Capabilities: extendedColor, Type: devicetype.ExtendedColorLight, Ranges: tc.ranges}, nil)
+			c := cluster(t, m, clusters.IDColorControl)
+			if lo, hi := read(t, c, attrPhysicalMin), read(t, c, attrPhysicalMax); lo != tc.min || hi != tc.max {
+				t.Errorf("physical mireds %v to %v, want %d to %d", lo, hi, tc.min, tc.max)
+			}
+		})
+	}
+}
+
+// A controller's colour is fitted to the light, as the engine fits a home's, and written as one
+// colour: a white past the light's range at its end, and a colour outside its gamut the nearest
+// inside, which the controller then reads.
+func TestAControllersColourIsWhatTheLightShows(t *testing.T) {
+	var calls []setCall
+	m := Map(Device{
+		Key: ident.ID{Name: "d"}, Capabilities: extendedColor, Type: devicetype.ExtendedColorLight,
+		Ranges: map[string]capability.Range{capability.ColorTemperature: {Min: 2000, Max: 6536}}, Gamut: gamutC,
+	}, func(name string, value any) { calls = append(calls, setCall{name, value}) })
+	c := cluster(t, m, clusters.IDColorControl)
+
+	invoke(t, c, clusters.CommandMoveToColorTemperature, func(w *tlv.Writer) {
+		w.PutUint(tlv.Context(0), 600)
+		w.PutUint(tlv.Context(1), 0)
+		w.PutUint(tlv.Context(2), 0)
+		w.PutUint(tlv.Context(3), 0)
+	})
+	if got := read(t, c, attrMireds); got != uint64(500) {
+		t.Errorf("ColorTemperatureMireds %v after 600, past the light's warmest, want 500", got)
+	}
+
+	// A green past gamut C's green corner.
+	invoke(t, c, clusters.CommandMoveToHueAndSaturation, func(w *tlv.Writer) {
+		w.PutUint(tlv.Context(0), 85)
+		w.PutUint(tlv.Context(1), 254)
+		w.PutUint(tlv.Context(2), 0)
+		w.PutUint(tlv.Context(3), 0)
+		w.PutUint(tlv.Context(4), 0)
+	})
+	asked := color.FromMatter(85, 254)
+	fitted, outside := capability.InGamut(gamutC, capability.HS(asked.Hue, asked.Saturation))
+	if !outside {
+		t.Fatalf("%v is inside gamut C", asked)
+	}
+	want := []setCall{{capability.Color, capability.White(2000)}, {capability.Color, fitted}}
+	if !reflect.DeepEqual(calls, want) {
+		t.Errorf("writes %v, want %v", calls, want)
+	}
+	h, s := color.HS{Hue: fitted.Hue, Saturation: fitted.Saturation}.Matter()
+	if gotH, gotS := read(t, c, attrCurrentHue), read(t, c, attrCurrentSaturation); gotH != uint64(h) || gotS != uint64(s) {
+		t.Errorf("the controller reads hue %v and saturation %v, want the fitted %d and %d", gotH, gotS, h, s)
+	}
+
+	// A colour inside the gamut is written as it is.
+	calls = nil
+	invoke(t, c, clusters.CommandMoveToHueAndSaturation, func(w *tlv.Writer) {
+		w.PutUint(tlv.Context(0), 21)
+		w.PutUint(tlv.Context(1), 127)
+		w.PutUint(tlv.Context(2), 0)
+		w.PutUint(tlv.Context(3), 0)
+		w.PutUint(tlv.Context(4), 0)
+	})
+	inside := color.FromMatter(21, 127)
+	if want := []setCall{{capability.Color, capability.HS(inside.Hue, inside.Saturation)}}; !reflect.DeepEqual(calls, want) {
+		t.Errorf("writes %v, want %v", calls, want)
+	}
+}
+
+// A report sets which view Color Control shows: a white sets ColorMode to colour temperature, and a
+// colour temperature of null, with a hue and saturation, to hue and saturation. A colour as a whole,
+// as a refused write takes it back to, shows too.
+func TestAReportSwitchesTheColorMode(t *testing.T) {
+	m, _ := mapDevice(t, devicetype.ExtendedColorLight, extendedColor...)
+	c := cluster(t, m, clusters.IDColorControl)
+	m.Update(capability.ColorTemperature, 2700.0)
+	m.Update(capability.Hue, 30.0)
+	m.Update(capability.Saturation, 60.0)
+	if mode, mireds := read(t, c, attrColorMode), read(t, c, attrMireds); mode != uint64(clusters.ColorModeCT) || mireds != uint64(370) {
+		t.Errorf("a white of 2700 K shows as ColorMode %v at %v mireds, want colour temperature at 370", mode, mireds)
+	}
+
+	m.Update(capability.Hue, 120.0)
+	m.Update(capability.Saturation, 100.0)
+	m.Update(capability.ColorTemperature, nil)
+	h, s := color.HS{Hue: 120, Saturation: 100}.Matter()
+	if mode, hue, sat := read(t, c, attrColorMode), read(t, c, attrCurrentHue), read(t, c, attrCurrentSaturation); mode != uint64(clusters.ColorModeHS) || hue != uint64(h) || sat != uint64(s) {
+		t.Errorf("a colour shows as ColorMode %v, hue %v and saturation %v, want hue and saturation, %d and %d", mode, hue, sat, h, s)
+	}
+
+	m.Update(capability.ColorTemperature, 4000.0)
+	if mode, mireds := read(t, c, attrColorMode), read(t, c, attrMireds); mode != uint64(clusters.ColorModeCT) || mireds != uint64(250) {
+		t.Errorf("a white again shows as ColorMode %v at %v mireds, want colour temperature at 250", mode, mireds)
+	}
+
+	m.Update(capability.Color, "HS(240, 50)")
+	if mode := read(t, c, attrColorMode); mode != uint64(clusters.ColorModeHS) {
+		t.Errorf("a colour restored shows as ColorMode %v, want hue and saturation", mode)
 	}
 }

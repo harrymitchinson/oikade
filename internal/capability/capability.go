@@ -135,7 +135,10 @@ type Matter struct {
 	Inverted bool
 }
 
-const measuredValue = "MeasuredValue"
+const (
+	measuredValue = "MeasuredValue"
+	colorControl  = "Color Control"
+)
 
 var registry = map[string]Spec{
 	On: {Go: "On", Kind: KindBool, Writable: true, Matter: &Matter{
@@ -172,10 +175,16 @@ var registry = map[string]Spec{
 	Illuminance: {Go: "Illuminance", Kind: KindNumber, Min: 0, Max: 3_576_000, Unit: "lux", Matter: &Matter{
 		Cluster: "Illuminance Measurement", ClusterID: 0x0400, Attribute: measuredValue, AttributeID: 0x0000,
 	}},
-	ColorTemperature: {Go: "ColorTemperature", Kind: KindNumber, Writable: true, Min: 1000, Max: 20000, Unit: "K"},
-	Hue:              {Go: "Hue", Kind: KindNumber, Writable: true, Min: 0, Max: 360, Unit: "°", Step: 1},
-	Saturation:       {Go: "Saturation", Kind: KindNumber, Writable: true, Min: 0, Max: 100, Unit: "%", Step: 1},
-	Color:            {Go: "Color", Kind: KindColor, Writable: true, Parts: []string{ColorTemperature, Hue, Saturation}},
+	ColorTemperature: {Go: "ColorTemperature", Kind: KindNumber, Writable: true, Min: 1000, Max: 20000, Unit: "K", Matter: &Matter{
+		Cluster: colorControl, ClusterID: 0x0300, Attribute: "ColorTemperatureMireds", AttributeID: 0x0007,
+	}},
+	Hue: {Go: "Hue", Kind: KindNumber, Writable: true, Min: 0, Max: 360, Unit: "°", Step: 1, Matter: &Matter{
+		Cluster: colorControl, ClusterID: 0x0300, Attribute: "CurrentHue", AttributeID: 0x0000,
+	}},
+	Saturation: {Go: "Saturation", Kind: KindNumber, Writable: true, Min: 0, Max: 100, Unit: "%", Step: 1, Matter: &Matter{
+		Cluster: colorControl, ClusterID: 0x0300, Attribute: "CurrentSaturation", AttributeID: 0x0001,
+	}},
+	Color: {Go: "Color", Kind: KindColor, Writable: true, Parts: []string{ColorTemperature, Hue, Saturation}},
 	Locked: {Go: "Locked", Kind: KindBool, Writable: true, NoEndWrite: true, Settle: 30 * time.Second, Matter: &Matter{
 		Cluster: "Door Lock", ClusterID: 0x0101, Attribute: "LockState", AttributeID: 0x0000,
 	}},
