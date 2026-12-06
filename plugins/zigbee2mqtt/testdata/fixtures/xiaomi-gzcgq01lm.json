@@ -1,0 +1,64 @@
+{
+  "source": "hand-written",
+  "device": {
+    "ieee_address": "0x0000000000000001",
+    "friendly_name": "0x0000000000000001",
+    "type": "EndDevice",
+    "definition": {
+      "vendor": "Xiaomi",
+      "model": "GZCGQ01LM",
+      "exposes": [
+        {
+          "type": "numeric",
+          "name": "battery",
+          "property": "battery",
+          "unit": "%",
+          "value_min": 0,
+          "value_max": 100,
+          "access": 1
+        },
+        {
+          "type": "numeric",
+          "name": "illuminance",
+          "property": "illuminance",
+          "access": 1
+        },
+        {
+          "type": "numeric",
+          "name": "illuminance_lux",
+          "property": "illuminance_lux",
+          "unit": "lx",
+          "access": 1
+        },
+        {
+          "type": "numeric",
+          "name": "linkquality",
+          "property": "linkquality",
+          "value_min": 0,
+          "value_max": 255,
+          "access": 1
+        }
+      ]
+    }
+  },
+  "states": [
+    {
+      "battery": 100,
+      "illuminance": 20970,
+      "illuminance_lux": 125,
+      "linkquality": 72
+    },
+    {
+      "battery": 100,
+      "illuminance": 1,
+      "illuminance_lux": 0,
+      "linkquality": 70
+    },
+    {
+      "illuminance": 60001,
+      "illuminance_lux": 1000000,
+      "linkquality": 70
+    }
+  ],
+  "commands": []
+}

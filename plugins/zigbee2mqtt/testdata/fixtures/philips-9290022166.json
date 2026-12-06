@@ -1,0 +1,163 @@
+{
+  "source": "hand-written",
+  "device": {
+    "ieee_address": "0x0000000000000001",
+    "friendly_name": "0x0000000000000001",
+    "type": "Router",
+    "definition": {
+      "vendor": "Philips",
+      "model": "9290022166",
+      "exposes": [
+        {
+          "type": "light",
+          "features": [
+            {
+              "type": "binary",
+              "name": "state",
+              "property": "state",
+              "value_on": "ON",
+              "value_off": "OFF",
+              "value_toggle": "TOGGLE",
+              "access": 7
+            },
+            {
+              "type": "numeric",
+              "name": "brightness",
+              "property": "brightness",
+              "value_min": 0,
+              "value_max": 254,
+              "access": 7
+            },
+            {
+              "type": "numeric",
+              "name": "color_temp",
+              "property": "color_temp",
+              "unit": "mired",
+              "value_min": 153,
+              "value_max": 500,
+              "access": 7
+            },
+            {
+              "type": "numeric",
+              "name": "color_temp_startup",
+              "property": "color_temp_startup",
+              "unit": "mired",
+              "value_min": 153,
+              "value_max": 500,
+              "access": 7
+            },
+            {
+              "type": "composite",
+              "name": "color_xy",
+              "property": "color",
+              "access": 7,
+              "features": [
+                {
+                  "type": "numeric",
+                  "name": "x",
+                  "property": "x",
+                  "access": 7
+                },
+                {
+                  "type": "numeric",
+                  "name": "y",
+                  "property": "y",
+                  "access": 7
+                }
+              ]
+            },
+            {
+              "type": "composite",
+              "name": "color_hs",
+              "property": "color",
+              "access": 7,
+              "features": [
+                {
+                  "type": "numeric",
+                  "name": "hue",
+                  "property": "hue",
+                  "access": 7
+                },
+                {
+                  "type": "numeric",
+                  "name": "saturation",
+                  "property": "saturation",
+                  "access": 7
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "enum",
+          "name": "power_on_behavior",
+          "property": "power_on_behavior",
+          "values": ["off", "on", "toggle", "previous"],
+          "access": 7
+        },
+        {
+          "type": "numeric",
+          "name": "linkquality",
+          "property": "linkquality",
+          "value_min": 0,
+          "value_max": 255,
+          "access": 1
+        }
+      ]
+    }
+  },
+  "states": [
+    {
+      "state": "ON",
+      "brightness": 254,
+      "color_mode": "color_temp",
+      "color_temp": 370,
+      "color": {"x": 0.4599, "y": 0.4106, "hue": 35, "saturation": 72},
+      "linkquality": 160
+    },
+    {
+      "state": "ON",
+      "brightness": 254,
+      "color_mode": "xy",
+      "color_temp": 500,
+      "color": {"x": 0.6915, "y": 0.3083, "hue": 0, "saturation": 100},
+      "linkquality": 160
+    },
+    {
+      "state": "ON",
+      "brightness": 254,
+      "color_mode": "hs",
+      "color_temp": 153,
+      "color": {"x": 0.1532, "y": 0.0475, "hue": 240, "saturation": 100},
+      "linkquality": 158
+    },
+    {
+      "state": "ON",
+      "brightness": 127,
+      "color_mode": "color_temp",
+      "color_temp": 250,
+      "color": {"x": 0.3804, "y": 0.3768, "hue": 34, "saturation": 30},
+      "linkquality": 158
+    },
+    {
+      "color_mode": "xy",
+      "color": "red"
+    }
+  ],
+  "commands": [
+    {
+      "color_temp": 370
+    },
+    {
+      "color": {"x": 0.6915, "y": 0.3083}
+    },
+    {
+      "color": {"hue": 240, "saturation": 100}
+    },
+    {
+      "state": "ON",
+      "brightness": 127,
+      "color_temp": 250
+    }
+  ]
+}

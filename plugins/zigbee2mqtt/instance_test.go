@@ -3,6 +3,7 @@ package zigbee2mqtt
 import (
 	"bytes"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -116,12 +117,16 @@ func TestDiscovery(t *testing.T) {
 	_, _, rec := setup(t)
 
 	if got := rec.discovered[lamp]; !got.Found || got.Manufacturer != "IKEA" || got.FirmwareVersion != "2.3.087" ||
-		!slices.Equal(got.Capabilities, []string{capability.On, capability.Brightness, capability.LinkQuality}) {
+		!slices.Equal(got.Capabilities, []string{capability.On, capability.Brightness, capability.ColorTemperature, capability.LinkQuality}) {
 		t.Errorf("lamp = %+v", got)
 	}
-	// Nobody set it: the light expose with a brightness says so.
-	if got := rec.discovered[lamp].DeviceType; got != devicetype.DimmableLight {
-		t.Errorf("lamp is %q, want DimmableLight", got)
+	// Nobody set it: the light expose with a brightness and a color_temp says so.
+	if got := rec.discovered[lamp].DeviceType; got != devicetype.ColorTemperatureLight {
+		t.Errorf("lamp is %q, want ColorTemperatureLight", got)
+	}
+	// Its color_temp of 250 to 454 mireds.
+	if got, want := rec.discovered[lamp].Ranges, map[string]capability.Range{capability.ColorTemperature: {Min: 2203, Max: 4000}}; !maps.Equal(got, want) {
+		t.Errorf("lamp's ranges are %v, want %v", got, want)
 	}
 	if got := rec.discovered[plug].DeviceType; got != "" {
 		t.Errorf("a switch says it's %q, want nothing", got)
@@ -167,6 +172,7 @@ func TestStateChanges(t *testing.T) {
 	want := []change{
 		{lamp, capability.On, true},
 		{lamp, capability.Brightness, 50.0},
+		{lamp, capability.ColorTemperature, 1e6 / 300.0},
 		{lamp, capability.LinkQuality, 80.0},
 		// The repeat message changes nothing.
 		{door, capability.Open, true}, // Zigbee2MQTT contact=false means open.
@@ -517,6 +523,7 @@ func TestARetainedValueIsNotRequested(t *testing.T) {
 	want := []string{
 		`z2m/0x000b57fffe000001/get={"state":""}`,
 		`z2m/0x000b57fffe000001/get={"brightness":""}`,
+		`z2m/0x000b57fffe000001/get={"color_temp":""}`,
 	}
 	if got := gets(bus); !slices.Equal(got, want) {
 		t.Errorf("gets:\n got %v\nwant %v", got, want)
@@ -544,7 +551,7 @@ func TestAnOfflineDeviceIsNotAsked(t *testing.T) {
 func TestAReplyIsAFirstValue(t *testing.T) {
 	bus := mqtt.NewMemory()
 	_, err := bus.Subscribe(t.Context(), "z2m/0x000b57fffe000001/get", func(mqtt.Message) {
-		_ = bus.Publish(t.Context(), "z2m/0x000b57fffe000001", []byte(`{"state":"ON","brightness":254}`), false)
+		_ = bus.Publish(t.Context(), "z2m/0x000b57fffe000001", []byte(`{"state":"ON","brightness":254,"color_temp":370}`), false)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -552,11 +559,11 @@ func TestAReplyIsAFirstValue(t *testing.T) {
 	_, rec := startRequesting(t, bus, logging.Discard())
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
-	if len(rec.changes) != 2 || rec.changes[0].Previous != nil || rec.changes[1].Previous != nil ||
-		rec.changes[0].Value != true || rec.changes[1].Value != 100.0 {
-		t.Errorf("changes = %+v, want the lamp's state and level, each with no previous value", rec.changes)
+	if len(rec.changes) != 3 || slices.ContainsFunc(rec.changes, func(u driver.Update) bool { return u.Previous != nil }) ||
+		rec.changes[0].Value != true || rec.changes[1].Value != 100.0 || rec.changes[2].Value != 1e6/370.0 {
+		t.Errorf("changes = %+v, want the lamp's state, level and white, each with no previous value", rec.changes)
 	}
-	// Answered once, its brightness isn't asked for as well.
+	// Answered once, its brightness and white aren't asked for as well.
 	lampGets := slices.DeleteFunc(gets(bus), func(g string) bool { return !strings.HasPrefix(g, "z2m/0x000b57fffe000001/") })
 	if len(lampGets) != 1 {
 		t.Errorf("gets of the lamp = %v, want only the first", lampGets)

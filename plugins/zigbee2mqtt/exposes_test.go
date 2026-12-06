@@ -25,11 +25,19 @@ func TestALightAndASwitchAtTheRootBindOnOnce(t *testing.T) {
 func TestALightSaysWhatItIs(t *testing.T) {
 	state := expose{Name: "state", Type: exposeBinary, Property: "state", ValueOn: "ON", ValueOff: "OFF"}
 	brightness := expose{Name: "brightness", Type: exposeNumeric, Property: "brightness"}
+	white := expose{Name: "color_temp", Type: exposeNumeric, Property: "color_temp"}
+	xy := expose{Name: "color_xy", Type: exposeComposite, Property: "color"}
+	hs := expose{Name: "color_hs", Type: exposeComposite, Property: "color"}
 	for name, tc := range map[string]struct {
 		exposes []expose
 		want    devicetype.Type
 	}{
 		"a dimmable light":  {[]expose{{Type: "light", Features: []expose{state, brightness}}}, devicetype.DimmableLight},
+		"a white light":     {[]expose{{Type: "light", Features: []expose{state, brightness, white}}}, devicetype.ColorTemperatureLight},
+		"a colour light":    {[]expose{{Type: "light", Features: []expose{state, brightness, white, xy, hs}}}, devicetype.ExtendedColorLight},
+		"one without xy":    {[]expose{{Type: "light", Features: []expose{state, brightness, white, hs}}}, devicetype.ExtendedColorLight},
+		"one with no white": {[]expose{{Type: "light", Features: []expose{state, brightness, hs}}}, devicetype.DimmableLight},
+		"one with no level": {[]expose{{Type: "light", Features: []expose{state, white, xy}}}, devicetype.OnOffLight},
 		"an on/off light":   {[]expose{{Type: "light", Features: []expose{state}}}, devicetype.OnOffLight},
 		"a switch":          {[]expose{{Type: "switch", Features: []expose{state}}}, ""},
 		"a switch, first":   {[]expose{{Type: "switch", Features: []expose{state}}, {Type: "light", Features: []expose{state}}}, ""},

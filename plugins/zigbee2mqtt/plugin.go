@@ -263,16 +263,24 @@ func (b *bridge) Inventory(_ driver.InstanceKey, devices []driver.AppDevice) {
 	paired := make(map[string]ident.ID, len(devices))
 	for _, d := range devices {
 		paired[d.ID] = device(d.ID)
+		var ranges map[string]contract.Range
+		for c, r := range d.Ranges {
+			if ranges == nil {
+				ranges = map[string]contract.Range{}
+			}
+			ranges[c] = contract.Range(r)
+		}
 		listed := contract.DiscoveredDevice{
 			ID: d.ID, Manufacturer: d.Manufacturer, Model: d.Model, SerialNumber: d.SerialNumber,
 			FirmwareVersion: d.FirmwareVersion, HardwareVersion: d.HardwareVersion, Capabilities: d.Capabilities,
-			Name: d.Name, DeviceType: string(d.DeviceType),
+			Ranges: ranges, Name: d.Name, DeviceType: string(d.DeviceType),
 		}
 		discovered = append(discovered, listed)
 		reports = append(reports, contract.DeviceReport{
 			ID: listed.ID, Found: true, Manufacturer: listed.Manufacturer, Model: listed.Model,
 			SerialNumber: listed.SerialNumber, FirmwareVersion: listed.FirmwareVersion,
-			HardwareVersion: listed.HardwareVersion, Capabilities: listed.Capabilities, DeviceType: listed.DeviceType,
+			HardwareVersion: listed.HardwareVersion, Capabilities: listed.Capabilities, Ranges: ranges,
+			DeviceType: listed.DeviceType,
 		})
 	}
 	for _, id := range b.declared {

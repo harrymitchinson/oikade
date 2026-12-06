@@ -1,12 +1,19 @@
 {
   "manufacturer": "IKEA",
   "model": "LED1545G12",
-  "device_type": "DimmableLight",
+  "device_type": "ColorTemperatureLight",
   "capabilities": [
     "on",
     "brightness",
+    "color-temperature",
     "link-quality"
   ],
+  "ranges": {
+    "color-temperature": {
+      "min": 2203,
+      "max": 4000
+    }
+  },
   "bindings": [
     {
       "capability": "on",
@@ -19,6 +26,11 @@
       "get": true
     },
     {
+      "capability": "color-temperature",
+      "property": "color_temp",
+      "get": true
+    },
+    {
       "capability": "link-quality",
       "property": "linkquality",
       "get": false
@@ -28,6 +40,7 @@
     {
       "changes": {
         "brightness": 100,
+        "color-temperature": 2702.7027027027025,
         "link-quality": 120,
         "on": true
       }
@@ -86,7 +99,7 @@
   ],
   "matter": {
     "device_types": [
-      "0x0101"
+      "0x010c"
     ],
     "attributes": {
       "0x0006": {
@@ -104,6 +117,19 @@
         "0x000f": 0,
         "0x0011": null,
         "0x4000": null
+      },
+      "0x0300": {
+        "0x0002": 0,
+        "0x0007": 370,
+        "0x0008": 2,
+        "0x000f": 0,
+        "0x0010": 0,
+        "0x4001": 2,
+        "0x400a": 16,
+        "0x400b": 250,
+        "0x400c": 454,
+        "0x400d": 250,
+        "0x4010": null
       }
     }
   }

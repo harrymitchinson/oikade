@@ -1,0 +1,183 @@
+{
+  "manufacturer": "Philips",
+  "model": "9290022166",
+  "device_type": "ExtendedColorLight",
+  "capabilities": [
+    "on",
+    "brightness",
+    "color-temperature",
+    "hue",
+    "saturation",
+    "link-quality"
+  ],
+  "ranges": {
+    "color-temperature": {
+      "min": 2000,
+      "max": 6536
+    }
+  },
+  "bindings": [
+    {
+      "capability": "on",
+      "property": "state",
+      "get": true
+    },
+    {
+      "capability": "brightness",
+      "property": "brightness",
+      "get": true
+    },
+    {
+      "capability": "color-temperature",
+      "property": "color_temp",
+      "get": true
+    },
+    {
+      "capability": "hue",
+      "property": "color",
+      "get": true
+    },
+    {
+      "capability": "saturation",
+      "property": "color",
+      "get": true
+    },
+    {
+      "capability": "link-quality",
+      "property": "linkquality",
+      "get": false
+    }
+  ],
+  "states": [
+    {
+      "changes": {
+        "brightness": 100,
+        "color-temperature": 2702.7027027027025,
+        "hue": 38.51,
+        "link-quality": 160,
+        "on": true,
+        "saturation": 53.87
+      }
+    },
+    {
+      "changes": {
+        "color-temperature": null,
+        "hue": 9.08,
+        "saturation": 100
+      }
+    },
+    {
+      "changes": {
+        "hue": 253.31,
+        "link-quality": 158
+      }
+    },
+    {
+      "changes": {
+        "brightness": 50,
+        "color-temperature": 4000,
+        "hue": 42.64,
+        "saturation": 26.12
+      }
+    },
+    {
+      "changes": {
+        "color-temperature": null
+      },
+      "invalid": {
+        "hue": "hue takes a color with an x and a y from 0 to 1, got red",
+        "saturation": "saturation takes a color with an x and a y from 0 to 1, got red"
+      }
+    }
+  ],
+  "commands": [
+    {
+      "values": {
+        "color-temperature": {
+          "value": 2702.7027027027025,
+          "sends": 370
+        }
+      }
+    },
+    {
+      "values": {
+        "hue": {
+          "value": 9.08,
+          "sends": {
+            "x": 0.6909,
+            "y": 0.3076
+          }
+        },
+        "saturation": {
+          "value": 100,
+          "sends": {
+            "x": 0.6909,
+            "y": 0.3076
+          }
+        }
+      }
+    },
+    {
+      "values": {},
+      "invalid": {
+        "color": "hue takes a color with an x and a y from 0 to 1, got map[hue:240 saturation:100]"
+      }
+    },
+    {
+      "values": {
+        "brightness": {
+          "value": 50,
+          "sends": 127
+        },
+        "color-temperature": {
+          "value": 4000,
+          "sends": 250
+        },
+        "on": {
+          "value": true,
+          "sends": "ON"
+        }
+      }
+    }
+  ],
+  "matter": {
+    "device_types": [
+      "0x010d"
+    ],
+    "attributes": {
+      "0x0006": {
+        "0x0000": true,
+        "0x4000": true,
+        "0x4001": 0,
+        "0x4002": 0,
+        "0x4003": null
+      },
+      "0x0008": {
+        "0x0000": 128,
+        "0x0001": 0,
+        "0x0002": 1,
+        "0x0003": 254,
+        "0x000f": 0,
+        "0x0011": null,
+        "0x4000": null
+      },
+      "0x0300": {
+        "0x0000": 30,
+        "0x0001": 66,
+        "0x0002": 0,
+        "0x0003": 24930,
+        "0x0004": 24694,
+        "0x0007": 250,
+        "0x0008": 0,
+        "0x000f": 0,
+        "0x0010": 0,
+        "0x4001": 0,
+        "0x400a": 25,
+        "0x400b": 153,
+        "0x400c": 500,
+        "0x400d": 153,
+        "0x4010": null
+      }
+    }
+  }
+}
