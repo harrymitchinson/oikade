@@ -1,6 +1,7 @@
 package capability
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"oikade.dev/contract/v1"
 	"oikade.dev/internal/color"
 )
 
@@ -170,6 +172,47 @@ func ForLight(capabilities []string, c LightColor) LightColor {
 		return HS(math.Round(hs.Hue*100)/100, math.Round(hs.Saturation*100)/100)
 	}
 	return c
+}
+
+// GamutOf is a gamut from the contract as Oikade keeps it, the zero Gamut for nil.
+func GamutOf(g *contract.Gamut) color.Gamut {
+	if g == nil {
+		return color.Gamut{}
+	}
+	return color.Gamut{Red: color.XY(g.Red), Green: color.XY(g.Green), Blue: color.XY(g.Blue)}
+}
+
+// CheckGamut says why a light can't show the colours between g's primaries: one lies outside 0 to
+// 1, or they make no triangle.
+func CheckGamut(g color.Gamut) error {
+	for _, p := range []struct {
+		name string
+		xy   color.XY
+	}{{"red", g.Red}, {"green", g.Green}, {"blue", g.Blue}} {
+		if !(p.xy.X >= 0 && p.xy.X <= 1 && p.xy.Y >= 0 && p.xy.Y <= 1) {
+			return fmt.Errorf("a gamut whose %s, (%g, %g), lies outside 0 to 1", p.name, p.xy.X, p.xy.Y)
+		}
+	}
+	if !g.Triangle() {
+		return errors.New("a gamut whose points make no triangle")
+	}
+	return nil
+}
+
+// InGamut is c as a light that shows g shows it: the nearest colour inside g, and true if that isn't
+// c. A colour within xyNear of g is inside it, so one fitted once and rounded isn't fitted again. A
+// white, and any colour on a light whose gamut isn't known, are shown as they are.
+func InGamut(g color.Gamut, c LightColor) (LightColor, bool) {
+	if c.White || g.IsZero() {
+		return c, false
+	}
+	xy := color.HS{Hue: c.Hue, Saturation: c.Saturation}.XY()
+	fitted := g.FitHS(xy)
+	if math.Hypot(fitted.X-xy.X, fitted.Y-xy.Y) <= xyNear {
+		return c, false
+	}
+	hs := fitted.HS()
+	return HS(math.Round(hs.Hue*100)/100, math.Round(hs.Saturation*100)/100), true
 }
 
 // LightReport is values as a light with these capabilities reports them: a colour as its parts, and

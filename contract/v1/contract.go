@@ -228,8 +228,9 @@ type DiscoveredDevice struct {
 	FirmwareVersion string   `json:"firmwareVersion,omitempty"`
 	HardwareVersion string   `json:"hardwareVersion,omitempty"`
 	Capabilities    []string `json:"capabilities,omitempty"`
-	// Ranges are as in DeviceReport.
+	// Ranges and Gamut are as in DeviceReport.
 	Ranges map[string]Range `json:"ranges,omitempty"`
+	Gamut  *Gamut           `json:"gamut,omitempty"`
 	// DeviceType is what the device is, one of DeviceTypes, empty if the plugin doesn't know.
 	DeviceType string `json:"deviceType,omitempty"`
 	// Name and Room are as the user named them in the device's app, empty if it has none.
@@ -244,9 +245,9 @@ type DeviceReport struct {
 	ID string `json:"id"`
 	// Found is true once the plugin can reach the device.
 	Found bool `json:"found"`
-	// Manufacturer, Model, SerialNumber, FirmwareVersion, HardwareVersion, Capabilities, Ranges and
-	// DeviceType matter only when Found is true. The first five are as the device's app or hub gives
-	// them, empty if it doesn't.
+	// Manufacturer, Model, SerialNumber, FirmwareVersion, HardwareVersion, Capabilities, Ranges,
+	// Gamut and DeviceType matter only when Found is true. The first five are as the device's app or
+	// hub gives them, empty if it doesn't.
 	Manufacturer    string   `json:"manufacturer,omitempty"`
 	Model           string   `json:"model,omitempty"`
 	SerialNumber    string   `json:"serialNumber,omitempty"`
@@ -258,6 +259,10 @@ type DeviceReport struct {
 	// its capability's range, on a capability in Capabilities. One the device covers in full needs
 	// none.
 	Ranges map[string]Range `json:"ranges,omitempty"`
+	// Gamut is the colours a device with hue can show, as a bulb can't show them all. Each point
+	// lies from 0 to 1. Nil is one whose gamut the plugin doesn't know, whose colours Oikade writes
+	// as they're asked for.
+	Gamut *Gamut `json:"gamut,omitempty"`
 	// DeviceType is what the device is, one of DeviceTypes, empty if the plugin doesn't know.
 	DeviceType string `json:"deviceType,omitempty"`
 	// Error is a problem with the device's configuration, empty otherwise. A device can be found and
@@ -270,6 +275,19 @@ type DeviceReport struct {
 type Range struct {
 	Min float64 `json:"min"`
 	Max float64 `json:"max"`
+}
+
+// Gamut is the triangle of colours a light can show, between its red, green and blue primaries.
+type Gamut struct {
+	Red   XY `json:"red"`
+	Green XY `json:"green"`
+	Blue  XY `json:"blue"`
+}
+
+// XY is a colour as a point in CIE 1931 xy, each of X and Y from 0 to 1.
+type XY struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
 }
 
 // State is a device's current values: bool, float64 within the capability's range, or, for Mode, one

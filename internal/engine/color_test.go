@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"math"
 	"testing"
 	"time"
 
 	"oikade.dev/internal/capability"
+	"oikade.dev/internal/color"
 	"oikade.dev/internal/control"
 	"oikade.dev/internal/driver"
 	"oikade.dev/internal/ident"
@@ -110,4 +112,77 @@ func TestAWhiteOnALightWithoutColourTemperatureIsItsColour(t *testing.T) {
 		t.Errorf("winner %q, want the default", w)
 	}
 	r.expect(call{"lounge-strip", capability.Hue, want.Hue}, call{"lounge-strip", capability.Saturation, want.Saturation})
+}
+
+// gamutC is the colours many colour bulbs show.
+var gamutC = color.Gamut{
+	Red: color.XY{X: 0.6915, Y: 0.3083}, Green: color.XY{X: 0.17, Y: 0.7}, Blue: color.XY{X: 0.1532, Y: 0.0475},
+}
+
+// A colour the lamp can't show is written as the nearest it shows, once. Its report of that, as it
+// keeps it, is the write, whether it comes while the write settles or after, so it isn't an override
+// and nothing writes again.
+func TestAColourPastALampsGamutIsWrittenAsTheNearestItShows(t *testing.T) {
+	for name, wait := range map[string]time.Duration{
+		"while it settles": 0,
+		"after it settles": capability.SettleOf(capability.Color) + time.Second,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := startRigWith(t, rigOptions{
+				now: local("2026-10-21 20:00 BST"),
+				values: map[string]map[string]any{
+					"lounge-lamp": {capability.ColorTemperature: 4000.0, capability.Hue: 40.0, capability.Saturation: 20.0},
+				},
+				gamuts:  map[string]color.Gamut{"lounge-lamp": gamutC},
+				control: map[string][]control.Entry{"lounge-lamp": {entry(capability.Color, `"HS(120, 100)"`, control.NameOverride, "1h")}},
+			})
+			corner := gamutC.Green.HS()
+			want := capability.HS(math.Round(corner.Hue*100)/100, math.Round(corner.Saturation*100)/100)
+			wrote := []call{{"lounge-lamp", capability.Hue, want.Hue}, {"lounge-lamp", capability.Saturation, want.Saturation}}
+			r.expect(wrote...)
+			if xy := (color.HS{Hue: want.Hue, Saturation: want.Saturation}).XY(); math.Hypot(xy.X-0.17, xy.Y-0.7) > 0.0001 {
+				t.Errorf("wrote %v, at %v in xy, want gamut C's green corner", want, xy)
+			}
+			r.clock.Step(wait)
+			r.reportAll("lounge-lamp", map[string]any{
+				capability.ColorTemperature: nil, capability.Hue: corner.Hue, capability.Saturation: corner.Saturation,
+			})
+			r.clock.Step(time.Minute)
+			r.settle()
+			s := r.status("lounge-lamp", capability.Color)
+			if w := winner(s); w != control.NameDefault {
+				t.Errorf("winner %q after the lamp reported its corner, want the default", w)
+			}
+			if string(s.Value) != `"`+want.String()+`"` || s.Limit != "Gamut" || !s.LimitUntil.IsZero() {
+				t.Errorf("status = %s held by %q until %v, want %v held by Gamut for good", s.Value, s.Limit, s.LimitUntil, want)
+			}
+			r.expect(wrote...)
+		})
+	}
+}
+
+// A colour the lamp shows, and any colour on a lamp whose gamut isn't known, is written as it is.
+func TestAColourInsideALampsGamutIsWrittenAsItIs(t *testing.T) {
+	for name, gamut := range map[string]color.Gamut{"inside": gamutC, "not known": {}} {
+		t.Run(name, func(t *testing.T) {
+			colour := `"HS(30, 60)"`
+			if name == "not known" {
+				colour = `"HS(120, 100)"`
+			}
+			r := startRigWith(t, rigOptions{
+				now:     local("2026-10-21 20:00 BST"),
+				values:  map[string]map[string]any{"lounge-lamp": {capability.ColorTemperature: 4000.0, capability.Hue: 40.0, capability.Saturation: 20.0}},
+				gamuts:  map[string]color.Gamut{"lounge-lamp": gamut},
+				control: map[string][]control.Entry{"lounge-lamp": {entry(capability.Color, colour, control.NameOverride, "1h")}},
+			})
+			c, err := capability.ParseColor(colour[1 : len(colour)-1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.expect(call{"lounge-lamp", capability.Hue, c.Hue}, call{"lounge-lamp", capability.Saturation, c.Saturation})
+			if s := r.status("lounge-lamp", capability.Color); s.Limit != "" {
+				t.Errorf("limit %q, want none", s.Limit)
+			}
+		})
+	}
 }

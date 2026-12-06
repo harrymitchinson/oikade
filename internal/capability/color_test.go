@@ -157,3 +157,57 @@ func TestALightReportsAColourAsItsParts(t *testing.T) {
 		t.Error("a light reported a colour that isn't one")
 	}
 }
+
+var gamutC = color.Gamut{
+	Red: color.XY{X: 0.6915, Y: 0.3083}, Green: color.XY{X: 0.17, Y: 0.7}, Blue: color.XY{X: 0.1532, Y: 0.0475},
+}
+
+// A colour past a light's gamut is the nearest it shows, and that colour, as a claim holds it, is
+// one the light shows, so it isn't fitted again.
+func TestAColourPastAGamutIsTheNearestInsideIt(t *testing.T) {
+	got, outside := InGamut(gamutC, HS(120, 100))
+	if xy := (color.HS{Hue: got.Hue, Saturation: got.Saturation}).XY(); !outside || math.Hypot(xy.X-0.17, xy.Y-0.7) > 0.0001 {
+		t.Errorf("HS(120, 100) fits to %v, at %v in xy, %v, want gamut C's green corner", got, xy, outside)
+	}
+	for hue := 0.0; hue < 360; hue += 7.5 {
+		for _, saturation := range []float64{100, 90, 60} {
+			fitted, _ := InGamut(gamutC, HS(hue, saturation))
+			held, _ := ColorOf(fitted.Float())
+			if again, outside := InGamut(gamutC, held); outside {
+				t.Errorf("HS(%g, %g) fits to %v, and again to %v", hue, saturation, held, again)
+			}
+		}
+	}
+}
+
+// A colour inside the gamut, a white, and any colour on a light whose gamut isn't known are as they
+// are.
+func TestAColourALightShowsIsAsItIs(t *testing.T) {
+	for _, tc := range []struct {
+		gamut color.Gamut
+		c     LightColor
+	}{{gamutC, HS(30, 60)}, {gamutC, White(2000)}, {color.Gamut{}, HS(120, 100)}} {
+		if got, outside := InGamut(tc.gamut, tc.c); outside || got != tc.c {
+			t.Errorf("%v in %v is %v, %v, want it as it is", tc.c, tc.gamut, got, outside)
+		}
+	}
+}
+
+func TestAGamutIsThreePointsFrom0To1ThatMakeATriangle(t *testing.T) {
+	if err := CheckGamut(gamutC); err != nil {
+		t.Errorf("gamut C: %v", err)
+	}
+	for want, g := range map[string]color.Gamut{
+		"a gamut whose green, (0.17, 1.2), lies outside 0 to 1": {Red: gamutC.Red, Green: color.XY{X: 0.17, Y: 1.2}, Blue: gamutC.Blue},
+		"a gamut whose blue, (-0.1, 0.05), lies outside 0 to 1": {Red: gamutC.Red, Green: gamutC.Green, Blue: color.XY{X: -0.1, Y: 0.05}},
+		"a gamut whose red, (NaN, 0.3), lies outside 0 to 1":    {Red: color.XY{X: math.NaN(), Y: 0.3}, Green: gamutC.Green, Blue: gamutC.Blue},
+		"a gamut whose points make no triangle":                 {Red: color.XY{X: 0.2, Y: 0.2}, Green: color.XY{X: 0.4, Y: 0.4}, Blue: color.XY{X: 0.6, Y: 0.6}},
+	} {
+		if err := CheckGamut(g); err == nil || err.Error() != want {
+			t.Errorf("CheckGamut(%v) = %v, want %q", g, err, want)
+		}
+	}
+	if err := CheckGamut(color.Gamut{}); err == nil {
+		t.Error("the zero gamut passed")
+	}
+}

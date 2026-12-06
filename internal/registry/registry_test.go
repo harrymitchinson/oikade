@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"oikade.dev/internal/capability"
+	"oikade.dev/internal/color"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/driver"
 	"oikade.dev/internal/store"
@@ -350,5 +351,32 @@ func TestADevicesRangesSurviveAHostRestart(t *testing.T) {
 	}
 	if d := get(t, reopened, "sim/ac"); d.Ranges != nil {
 		t.Errorf("ranges = %v, want none once the driver reports none", d.Ranges)
+	}
+}
+
+// A light's gamut is on record from the moment the host starts, before its driver has reported, and
+// a report without one means its driver no longer knows it.
+func TestALightsGamutSurvivesAHostRestart(t *testing.T) {
+	r, values := open(t)
+	gamut := color.Gamut{Red: color.XY{X: 0.6915, Y: 0.3083}, Green: color.XY{X: 0.17, Y: 0.7}, Blue: color.XY{X: 0.1532, Y: 0.0475}}
+	caps := []string{capability.On, capability.ColorTemperature, capability.Hue, capability.Saturation}
+	if _, _, err := r.Report(Report{ID: "lamp", Driver: "sim", Capabilities: caps, Gamut: gamut}); err != nil {
+		t.Fatal(err)
+	}
+	if _, changed, _ := r.Report(Report{ID: "lamp", Driver: "sim", Capabilities: caps, Gamut: gamut}); changed {
+		t.Error("the same gamut changed something")
+	}
+	reopened, err := Open(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := get(t, reopened, "sim/lamp"); d.Gamut != gamut {
+		t.Errorf("gamut after a restart = %v, want %v", d.Gamut, gamut)
+	}
+	if _, changed, err := reopened.Report(Report{ID: "lamp", Driver: "sim", Capabilities: caps}); err != nil || !changed {
+		t.Fatalf("a report with no gamut changed nothing: %v", err)
+	}
+	if d := get(t, reopened, "sim/lamp"); !d.Gamut.IsZero() {
+		t.Errorf("gamut = %v, want none once the driver reports none", d.Gamut)
 	}
 }

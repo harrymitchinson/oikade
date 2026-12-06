@@ -116,7 +116,7 @@ func (i *inventory) paired(instance driver.InstanceKey, app driver.AppDevice,
 	}
 	d, changed, err := i.registry.Report(registry.Report{
 		ID: app.ID, Driver: instanceName(instance), Name: app.Name, Room: app.Room,
-		Capabilities: app.Capabilities, Ranges: app.Ranges, DeviceType: app.DeviceType, Control: settings,
+		Capabilities: app.Capabilities, Ranges: app.Ranges, Gamut: app.Gamut, DeviceType: app.DeviceType, Control: settings,
 		Product: app.Product,
 	})
 	if err != nil {

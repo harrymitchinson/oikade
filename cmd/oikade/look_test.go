@@ -473,3 +473,38 @@ func TestStatusSaysWhenALampGoesNoWarmer(t *testing.T) {
 	printNamed(cli.Plain(&out, 120), cli.Plain(&stderr, 120), st, refs, noEvents, false, now)
 	testkit.Golden(t, "status-range-color", out.Bytes())
 }
+
+// A colour past a lamp's gamut says it's the nearest the lamp shows, in the lamp's view and in its
+// case's.
+func TestStatusSaysWhenALampShowsTheNearestColour(t *testing.T) {
+	now := time.Date(2026, 11, 18, 21, 0, 0, 0, time.Local)
+	on := true
+	gameNight := "case/hue/0x9/color/game-night"
+	st := &api.Status{
+		Home: api.Home{Version: "f113018fb81c06e4d5fa3500102bfbc4", Process: true},
+		Devices: []api.Device{{
+			Hardware: "hue/0x9", Ref: "hardware/hue/0x9", Room: "den", Online: &on, Plugin: "hue",
+			Capabilities: []api.Capability{
+				{
+					Name: "color", Value: "HS(135.29, 99.94)", Level: "Normal", Wanted: "HS(135.29, 99.94)", Case: "game-night",
+					Limit:  "Gamut",
+					Claims: []api.Claim{{Source: gameNight, Case: "game-night", Level: "Normal", Value: "HS(120, 100)", Winner: true}},
+				},
+				{Name: "hue", Value: 135.29},
+				{Name: "on", Value: true},
+				{Name: "saturation", Value: 99.94},
+			},
+		}},
+		Rules: []api.Rule{{
+			Name: "hue/0x9 color game-night", Ref: gameNight, Kind: "case",
+			Device: "hue/0x9", Capability: "color", Case: "game-night",
+		}},
+	}
+	refs, err := statusRefs([]string{"hardware/hue/0x9", gameNight})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	printNamed(cli.Plain(&out, 120), cli.Plain(&stderr, 120), st, refs, noEvents, false, now)
+	testkit.Golden(t, "status-gamut", out.Bytes())
+}
