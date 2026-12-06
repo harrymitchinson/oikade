@@ -231,6 +231,34 @@ func TestFailsAPluginThatReportsARangePastItsCapabilitys(t *testing.T) {
 	}
 }
 
+func TestFailsAPluginThatReportsAGamutItCantHave(t *testing.T) {
+	bin := fixturePlugin(t)
+	for fault, want := range map[string]string{
+		"gamut-without-hue": "a gamut, but it doesn't announce hue",
+		"gamut-past-xy":     "a gamut whose green, (0.17, 1.2), lies outside 0 to 1",
+	} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			devices := filepath.Join(t.TempDir(), "devices.json")
+			lamp := `{"contract":1,"devices":[{"id":"lounge-bulb.` + fault +
+				`","name":"lounge-lamp","displayName":"Lounge lamp"}]}`
+			if err := os.WriteFile(devices, []byte(lamp), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			// 5 s for a loaded machine, as TestFailsAPluginWhoseDiscoveredIDsChange explains.
+			code := run([]string{"--devices", devices, "--timeout", "5s", "--", bin}, &stdout, &stderr)
+			if code != 1 {
+				t.Fatalf("exit %d, want 1\nstdout:\n%s\nstderr:\n%s", code, &stdout, &stderr)
+			}
+			// The SDK refuses it before it reaches the wire.
+			if out := stdout.String(); !strings.Contains(out, want) {
+				t.Errorf("output doesn't say %q:\n%s", want, out)
+			}
+		})
+	}
+}
+
 func TestFailsAPluginThatAppliesPartOfASet(t *testing.T) {
 	bin := fixturePlugin(t)
 	devices := filepath.Join(t.TempDir(), "devices.json")

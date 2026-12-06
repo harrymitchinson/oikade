@@ -244,7 +244,7 @@ func (e *Engine) colorShown(dev ident.ID, changes []driver.Update) (driver.Updat
 }
 
 // ColorFit is what a light can show of a colour: a white within its range of colour temperature,
-// and on a light without one, that white's colour.
+// and on a light without one, that white's colour, and a colour the nearest inside its gamut.
 func ColorFit(info driver.Info) control.Fit {
 	return func(v float64) (float64, control.Limit) {
 		c, ok := capability.ColorOf(v)
@@ -252,6 +252,9 @@ func ColorFit(info driver.Info) control.Fit {
 			return v, control.NoLimit
 		}
 		c = capability.ForLight(info.Capabilities, c)
+		if fitted, outside := capability.InGamut(info.Gamut, c); outside {
+			return fitted.Float(), control.Gamut
+		}
 		r, ranged := info.Ranges[capability.ColorTemperature]
 		if !c.White || !ranged {
 			return c.Float(), control.NoLimit
@@ -1409,7 +1412,7 @@ func controlStatus(name string, d control.Decision) control.Status {
 	}
 	switch d.Limit {
 	case control.NoLimit:
-	case control.RangeMin, control.RangeMax:
+	case control.RangeMin, control.RangeMax, control.Gamut:
 		s.Limit = d.Limit.String()
 	default:
 		s.Limit, s.LimitUntil = d.Limit.String(), d.Next.Truncate(time.Second)

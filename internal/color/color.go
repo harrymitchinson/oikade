@@ -10,7 +10,10 @@ import "math"
 func Mireds(t float64) float64 { return 1e6 / t }
 
 // XY is a colour as a point in CIE 1931 xy.
-type XY struct{ X, Y float64 }
+type XY struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
 
 // HS is a colour as a hue, in degrees from 0 to 360, and a saturation, in percent, at full
 // brightness in the HSV model over a wide-gamut RGB.
@@ -75,31 +78,95 @@ func White(kelvin float64) XY {
 	return XY{x, y}
 }
 
-// Gamut is the triangle of colours a light can show, between its primaries.
-type Gamut struct{ Red, Green, Blue XY }
+// Gamut is the triangle of colours a light can show, between its primaries. The zero Gamut is one
+// that isn't known.
+type Gamut struct {
+	Red   XY `json:"red"`
+	Green XY `json:"green"`
+	Blue  XY `json:"blue"`
+}
+
+// IsZero says the gamut isn't known.
+func (g Gamut) IsZero() bool { return g == Gamut{} }
+
+// Triangle says the gamut's primaries make a triangle, rather than lie on one line.
+func (g Gamut) Triangle() bool { return cross(g.Red, g.Green, g.Blue) != 0 }
+
+func (g Gamut) corners() []XY { return []XY{g.Red, g.Green, g.Blue} }
 
 // Contains says whether the light can show c.
-func (g Gamut) Contains(c XY) bool {
-	d1, d2, d3 := cross(g.Red, g.Green, c), cross(g.Green, g.Blue, c), cross(g.Blue, g.Red, c)
-	neg := d1 < 0 || d2 < 0 || d3 < 0
-	pos := d1 > 0 || d2 > 0 || d3 > 0
-	return !neg || !pos
-}
+func (g Gamut) Contains(c XY) bool { return inside(g.corners(), c) }
 
 // Fit is the colour nearest c that the light can show: c, or the nearest point on the gamut's
 // edges.
-func (g Gamut) Fit(c XY) XY {
-	if g.Contains(c) {
+func (g Gamut) Fit(c XY) XY { return nearest(g.corners(), c) }
+
+// FitHS is the colour nearest c that the light can show and a hue and saturation can say: c, or the
+// nearest point of the part of the gamut inside the RGB's. The reddest a bulb shows lies past the
+// RGB, so a colour fitted to the whole gamut would move again on its way through a hue and
+// saturation. A gamut wholly past the RGB has no such colour, so c stays as it is.
+func (g Gamut) FitHS(c XY) XY {
+	overlap := g.corners()
+	side := cross(rgbGamut.Red, rgbGamut.Green, rgbGamut.Blue)
+	for _, e := range edges(rgbGamut.corners()) {
+		if overlap = clip(overlap, e[0], e[1], side); len(overlap) < 3 {
+			return c
+		}
+	}
+	return nearest(overlap, c)
+}
+
+// edges are a convex polygon's sides, each from one corner to the next.
+func edges(corners []XY) [][2]XY {
+	out := make([][2]XY, len(corners))
+	for i, a := range corners {
+		out[i] = [2]XY{a, corners[(i+1)%len(corners)]}
+	}
+	return out
+}
+
+// inside says a convex polygon holds c: c is on the same side of every edge.
+func inside(corners []XY, c XY) bool {
+	neg, pos := false, false
+	for _, e := range edges(corners) {
+		d := cross(e[0], e[1], c)
+		neg, pos = neg || d < 0, pos || d > 0
+	}
+	return !neg || !pos
+}
+
+// nearest is the point of a convex polygon nearest c: c, or the nearest point on its edges.
+func nearest(corners []XY, c XY) XY {
+	if inside(corners, c) {
 		return c
 	}
 	best, dist := c, math.Inf(1)
-	for _, edge := range [][2]XY{{g.Red, g.Green}, {g.Green, g.Blue}, {g.Blue, g.Red}} {
-		p := nearestOnSegment(edge[0], edge[1], c)
+	for _, e := range edges(corners) {
+		p := nearestOnSegment(e[0], e[1], c)
 		if d := math.Hypot(p.X-c.X, p.Y-c.Y); d < dist {
 			best, dist = p, d
 		}
 	}
 	return best
+}
+
+// clip is the part of a convex polygon left of the line from a to b, or right of it for a negative
+// side, by Sutherland and Hodgman.
+func clip(corners []XY, a, b XY, side float64) []XY {
+	in := func(p XY) bool { return cross(a, b, p)*side >= 0 }
+	var out []XY
+	for _, e := range edges(corners) {
+		p, q := e[0], e[1]
+		if in(p) {
+			out = append(out, p)
+		}
+		if in(p) != in(q) {
+			dp, dq := cross(a, b, p), cross(a, b, q)
+			t := dp / (dp - dq)
+			out = append(out, XY{p.X + t*(q.X-p.X), p.Y + t*(q.Y-p.Y)})
+		}
+	}
+	return out
 }
 
 // matterMax is the top of Matter's scale for hue and saturation, which is 360° or 100%.
@@ -125,6 +192,9 @@ func cross(a, b, p XY) float64 { return float64((b.X-a.X)*(p.Y-a.Y)) - float64((
 
 func nearestOnSegment(a, b, p XY) XY {
 	dx, dy := b.X-a.X, b.Y-a.Y
+	if dx == 0 && dy == 0 {
+		return a
+	}
 	t := ((p.X-a.X)*dx + (p.Y-a.Y)*dy) / (dx*dx + dy*dy)
 	t = min(max(t, 0), 1)
 	return XY{a.X + t*dx, a.Y + t*dy}

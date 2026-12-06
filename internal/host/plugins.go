@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"oikade.dev/contract/v1"
+	"oikade.dev/internal/capability"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/driver"
 	pluginDriver "oikade.dev/internal/driver/plugin"
@@ -198,7 +199,7 @@ func (p *plugins) pair(h *hosted) {
 		if info.Found {
 			apps[id] = driver.AppDevice{
 				ID: id, Name: id, Product: info.Product, Capabilities: info.Capabilities, Ranges: info.Ranges,
-				DeviceType: info.DeviceType,
+				Gamut: info.Gamut, DeviceType: info.DeviceType,
 			}
 		}
 	}
@@ -206,11 +207,11 @@ func (p *plugins) pair(h *hosted) {
 	for _, d := range listed {
 		app := driver.AppDevice{
 			ID: d.ID, Name: d.Name, Room: d.Room, Product: pluginDriver.DiscoveredProduct(d), Capabilities: d.Capabilities,
-			Ranges: pluginDriver.Ranges(d.Ranges), DeviceType: devicetype.Type(d.DeviceType),
+			Ranges: pluginDriver.Ranges(d.Ranges), Gamut: capability.GamutOf(d.Gamut), DeviceType: devicetype.Type(d.DeviceType),
 		}
 		// What the plugin reports for a device it serves wins over its discovered list.
 		if known, ok := apps[d.ID]; ok {
-			app.Capabilities, app.Ranges, app.DeviceType = known.Capabilities, known.Ranges, known.DeviceType
+			app.Capabilities, app.Ranges, app.Gamut, app.DeviceType = known.Capabilities, known.Ranges, known.Gamut, known.DeviceType
 			app.Product = known.Or(app.Product)
 		}
 		apps[d.ID] = app

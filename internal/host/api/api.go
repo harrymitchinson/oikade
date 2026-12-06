@@ -514,8 +514,8 @@ type Capability struct {
 	// Claims are its claims, highest first.
 	Claims []Claim `json:"claims,omitempty"`
 	// Limit is the limit holding the winner back, such as MinimumOff, until LimitUntil, or RangeMin
-	// or RangeMax, the end of the range the device covers, which has no LimitUntil. A set's outcome
-	// names the end it wrote for a value past it, decided or not.
+	// or RangeMax, the end of the range the device covers, or Gamut, the colours a light shows, which
+	// have no LimitUntil. A set's outcome names the end it wrote for a value past it, decided or not.
 	Limit      string     `json:"limit,omitempty"`
 	LimitUntil *time.Time `json:"limitUntil,omitempty"`
 }

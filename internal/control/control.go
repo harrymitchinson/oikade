@@ -80,6 +80,9 @@ const (
 	// a winner within it. They don't end at a time.
 	RangeMin
 	RangeMax
+	// Gamut is the colours a light shows (Arbiter.Fits), which hold a colour at the nearest it
+	// shows. It doesn't end at a time either.
+	Gamut
 )
 
 func (l Limit) String() string {
@@ -98,6 +101,8 @@ func (l Limit) String() string {
 		return "RangeMin"
 	case RangeMax:
 		return "RangeMax"
+	case Gamut:
+		return "Gamut"
 	}
 	return fmt.Sprintf("Limit(%d)", int(l))
 }

@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"oikade.dev/internal/capability"
+	"oikade.dev/internal/color"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/ident"
 )
@@ -84,6 +85,8 @@ type Info struct {
 	// Ranges are the part of a number capability's range the device covers, for those it can't
 	// cover in full. Treat them as read-only.
 	Ranges map[string]capability.Range
+	// Gamut is the colours a device with hue can show, or the zero Gamut if the driver doesn't know.
+	Gamut color.Gamut
 	// DeviceType is what the device is, one of devicetype.OnOff, if the driver knows. A relay
 	// doesn't, as it can't tell what it switches.
 	DeviceType devicetype.Type
@@ -100,8 +103,9 @@ type AppDevice struct {
 	ID string
 	Product
 	Capabilities []string
-	// Ranges are as in Info.
+	// Ranges and Gamut are as in Info.
 	Ranges map[string]capability.Range
+	Gamut  color.Gamut
 	// DeviceType is what the device is, if the driver knows, as in Info.
 	DeviceType devicetype.Type
 	// Name and Room are as named in the app, empty if it has none.

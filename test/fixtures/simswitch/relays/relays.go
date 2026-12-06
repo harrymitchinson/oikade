@@ -19,12 +19,14 @@ import (
 )
 
 // relay is a simulated relay. It starts off and follows /set, as a real relay follows its wall
-// switch. One that simulates an air conditioner has a mode too, which starts at auto, and one that
-// simulates a heater a setpoint, which it holds within its range.
+// switch. One that simulates an air conditioner has a mode too, which starts at auto, one that
+// simulates a heater a setpoint, which it holds within its range, and one that simulates a colour
+// light a colour temperature, a hue and a saturation, and a gamut.
 type relay struct {
 	id     string
 	values contract.State
 	ranges map[string]contract.Range
+	gamut  *contract.Gamut
 }
 
 func (r *relay) state() contract.State { return maps.Clone(r.values) }
@@ -57,6 +59,11 @@ const (
 )
 
 func serial(id string) string { return "SIM-" + strings.ToUpper(id) }
+
+// gamutC is the gamut of many colour bulbs.
+var gamutC = contract.Gamut{
+	Red: contract.XY{X: 0.6915, Y: 0.3083}, Green: contract.XY{X: 0.17, Y: 0.7}, Blue: contract.XY{X: 0.1532, Y: 0.0475},
+}
 
 // spare is a relay in the simulated app that no Device declares.
 var spare = contract.DiscoveredDevice{
@@ -106,13 +113,15 @@ func discoveredAs(d contract.DeclaredDevice, id string, capabilities ...string) 
 // One with .air-conditioner has a mode as well as an on, so the suite writes a name. One with
 // .heater has a setpoint it covers from 16 to 28 °C, so the suite writes within a device's range.
 // One with .light-sensor has an illuminance it has no reading of, as a sensor whose light level is
-// invalid, so the suite takes a null as its value.
+// invalid, so the suite takes a null as its value. One with .colour-light has a colour
+// temperature, a hue and a saturation, and reports a gamut.
 //
-// Five break it, so the conformance suite's own tests can see it fail: one with .unstable-id
+// Seven break it, so the conformance suite's own tests can see it fail: one with .unstable-id
 // is discovered under a new ID each start, one with .old-name reports a capability by a name
 // Oikade no longer knows, one with .refused-setup makes every setup fail, one with .part-set
-// has a mode as well as an on, and applies only the first value of a set, and one with .past-range
-// says its setpoint goes to 60 °C, past setpoint's own range.
+// has a mode as well as an on, and applies only the first value of a set, one with .past-range
+// says its setpoint goes to 60 °C, past setpoint's own range, one with .gamut-without-hue reports
+// a gamut and no hue, and one with .gamut-past-xy a gamut with a point past 1.
 func newSwitches(declared []contract.DeclaredDevice) *switches {
 	s := &switches{relays: map[string]*relay{}}
 	for _, d := range declared {
@@ -154,13 +163,24 @@ func newSwitches(declared []contract.DeclaredDevice) *switches {
 			r.ranges = map[string]contract.Range{contract.Setpoint: {Min: 16, Max: 60}}
 		case "light-sensor":
 			r.values[contract.Illuminance] = nil
+		case "colour-light", "gamut-past-xy":
+			r.values[contract.ColorTemperature] = 4000.0
+			r.values[contract.Hue] = 0.0
+			r.values[contract.Saturation] = 0.0
+			r.ranges = map[string]contract.Range{contract.ColorTemperature: {Min: 2000, Max: 6536}}
+			r.gamut = &gamutC
+			if simulate == "gamut-past-xy" {
+				r.gamut = &contract.Gamut{Red: gamutC.Red, Green: contract.XY{X: 0.17, Y: 1.2}, Blue: gamutC.Blue}
+			}
+		case "gamut-without-hue":
+			r.gamut = &gamutC
 		}
 		s.order = append(s.order, r)
 		s.relays[d.ID] = r
 		// No DeviceType: a relay can't tell what it switches.
 		s.reports = append(s.reports, contract.DeviceReport{
 			ID: d.ID, Found: true, Manufacturer: manufacturer, Model: model, SerialNumber: serial(d.ID),
-			FirmwareVersion: firmware, Capabilities: r.capabilities(), Ranges: r.ranges,
+			FirmwareVersion: firmware, Capabilities: r.capabilities(), Ranges: r.ranges, Gamut: r.gamut,
 		})
 		id := d.ID
 		if simulate == "unstable-id" {

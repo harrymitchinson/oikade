@@ -1,0 +1,12 @@
+hardware/hue/0x9 in den
+
+CAPABILITY  VALUE              WHY
+color       HS(135.29, 99.94)  case/hue/0x9/color/game-night wants HS(120, 100), the nearest colour the device shows
+hue         135.29°
+on          true
+saturation  99.94%
+
+No events of hardware/hue/0x9 in the host's event log.
+
+case/hue/0x9/color/game-night  case
+hardware/hue/0x9/color is HS(135.29, 99.94): case/hue/0x9/color/game-night wants HS(120, 100), the nearest colour the device shows

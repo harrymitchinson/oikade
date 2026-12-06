@@ -95,6 +95,8 @@ An `error` looks like `{"state":"online","contract":1,"error":"login refused"}`.
     {"id": "1000aabbcc", "found": true, "manufacturer": "SONOFF", "model": "MINIR4", "firmwareVersion": "3.6.0", "capabilities": ["on"]},
     {"id": "1000ccbbaa", "found": true, "manufacturer": "Nanoleaf", "model": "NL45", "capabilities": ["on", "brightness"], "deviceType": "DimmableLight"},
     {"id": "a4c1380e2b77", "found": true, "capabilities": ["setpoint", "temperature"], "ranges": {"setpoint": {"min": 5, "max": 30}}},
+    {"id": "b0c7de44a1f3", "found": true, "capabilities": ["on", "brightness", "color-temperature", "hue", "saturation"], "ranges": {"color-temperature": {"min": 2000, "max": 6536}},
+     "gamut": {"red": {"x": 0.6915, "y": 0.3083}, "green": {"x": 0.17, "y": 0.7}, "blue": {"x": 0.1532, "y": 0.0475}}, "deviceType": "ExtendedColorLight"},
     {"id": "1000ddeeff", "found": false, "error": "no LAN key for 1000ddeeff"}
   ],
   "undeclared": 1
@@ -115,6 +117,7 @@ List every device on record, each once, by its `id`. A device listed as found th
 | `manufacturer`, `model`, `serialNumber`, `firmwareVersion`, `hardwareVersion` | Optional: what the device is, as its app or hub says, all strings. Oikade keeps the last of each a device had, which `oikade list devices --json` and the Home app show, so leave one out when the plugin doesn't know it rather than sending a placeholder. Matter takes at most 32 bytes of the manufacturer, model and serial number, and 64 of each version (OIK-349) |
 | `capabilities` | Canonical capability names from Oikade's registry (`internal/capability`), such as `on`, `brightness` or `temperature`, which [capabilities.md](capabilities.md) lists and `contract/v1` names as constants. An old or misspelt name is unknown. A plugin can't define new capabilities: they're added to Oikade's registry, named by the guide in `internal/capability`'s package doc |
 | `ranges` | Optional: the part of a number's range the device covers, for each capability it can't cover in full, such as a radiator valve that goes from 5 to 30 °C where `setpoint` goes from 0 to 50. Each is a `min` and a `max`, both included, within the capability's range, on a number the device announces. Oikade writes a value past one as the nearest end, so the device's report of it isn't somebody changing it, and `oikade status` says so. Leave out a capability the device covers in full (OIK-22) |
+| `gamut` | Optional: the colours a device with `hue` can show, as a bulb can't show them all: the `x` and `y` of its `red`, `green` and `blue` primaries in CIE 1931 xy, each from 0 to 1. Oikade writes a colour outside it as the nearest inside, so the device's report of it isn't somebody changing it, and `oikade status` says so. Leave it out if the plugin doesn't know it, and Oikade writes colours as they're asked for (OIK-22) |
 | `deviceType` | Optional: what a device that's `on` or off is, if the plugin knows. One of `OnOffLight`, `DimmableLight`, `OnOffPlugInUnit`, `DimmablePlugInUnit`, `MountedOnOffControl`, `MountedDimmableLoadControl`, `ColorTemperatureLight` or `ExtendedColorLight`, Matter's names, which `contract/v1` names as constants. Leave it out when the plugin can't tell, as for a relay. Oikade uses it unless your home declares one with `Is`, and a device's other types follow from its capabilities (OIK-142) |
 | `error` | A problem with the device's configuration, such as a missing key or settings the plugin can't use, which `oikade status` shows. A device can be `found` and still have one, if the plugin can see it and can't use it. Leave it empty otherwise |
 
@@ -142,7 +145,7 @@ A plugin that can list the devices in its app, such as a hub or a cloud account,
 - **List every device in the app, declared or not,** online or not. A device leaving the list means it was removed from its app. One that's unplugged stays in the list, and is reported `found: false` in `devices` if it's declared.
 - **Leave `discovered` out if the plugin can't list its app's devices.** An empty list means the app has none. A plugin that only hears devices on the network is one of these, because it can't list one that's unplugged. It reports what it hears in `devices` with `found: true`, which puts them on record, and those on record it hasn't heard with `found: false`. So that a device you forgot stays forgotten, its first report waits until it has listened long enough to have heard the devices that are there.
 - **`name` and `room`** are as the user named them in the app. Leave them out if it has none.
-- **`capabilities` are canonical names, and `ranges` and `deviceType` are optional,** as in `devices`. For a device in both, `devices` wins, and so does each of `manufacturer`, `model`, `serialNumber`, `firmwareVersion` and `hardwareVersion` that `devices` gives.
+- **`capabilities` are canonical names, and `ranges`, `gamut` and `deviceType` are optional,** as in `devices`. For a device in both, `devices` wins, and so does each of `manufacturer`, `model`, `serialNumber`, `firmwareVersion` and `hardwareVersion` that `devices` gives.
 - **A discovered device's `id` is stable.** It stays the same across restarts of the plugin, and across restarts and restores of its hub or account, until the device is reset or re-paired. If the platform's own ID doesn't, build one from something that does, such as a MAC address, serial number or IEEE address. A device that adopts it keeps that ID.
 
 ### `<id>/state`
@@ -237,10 +240,10 @@ Oikade never adopts what it can't validate. It drops the message, or the offendi
 | `malformed` | A payload that isn't the JSON or string described above, a device or a discovered device with an invalid or repeated `id`, or a setup step that isn't one of the five |
 | `wrong_contract` | `status` names a contract other than 1. Oikade then ignores the plugin until it publishes contract 1 again |
 | `unknown_capability` | A capability name not in Oikade's registry, in `capabilities` or `ranges` |
-| `unknown_device_type` | A `deviceType` that isn't one of the six. The device is kept, and its type follows from its capabilities |
-| `invalid_value` | A value of the wrong kind or out of range, or a range of a capability that isn't a number, that's empty or that reaches past its capability's. Oikade drops the range, and the device covers that capability in full |
+| `unknown_device_type` | A `deviceType` that isn't one the contract names. The device is kept, and its type follows from its capabilities |
+| `invalid_value` | A value of the wrong kind or out of range, or a range of a capability that isn't a number, that's empty or that reaches past its capability's. Oikade drops the range, and the device covers that capability in full. Or a `gamut` with a point outside 0 to 1, or whose points make no triangle: Oikade drops it, and doesn't fit the device's colours |
 | `undeclared_device` | `state` or `availability` for an `id` with no device. One for a device you forgot is dropped without counting, since a plugin that hears devices on the network can't tell it from a new one |
-| `unannounced_capability` | A value, or a range, for a capability the device didn't announce in `devices` |
+| `unannounced_capability` | A value, or a range, for a capability the device didn't announce in `devices`, or a `gamut` on a device that didn't announce `hue` |
 
 ## Versioning
 
@@ -252,7 +255,7 @@ The conformance suite is a fake hub: an in-process broker and Oikade's own decod
 
 - `status` goes online with contract 1, and `devices` lists every declared device
 - every found device with no `error` has availability, state and a value, or `null`, for each capability it announced, and one with a `deviceType` has `on`. One found with an `error` needs none of them, and the suite doesn't set it
-- each range a found device reports is of a number it announced, within that capability's range
+- each range a found device reports is of a number it announced, within that capability's range, and a gamut is on a device with `hue`, each point from 0 to 1, making a triangle
 - `status`, `devices`, `<id>/state` and `<id>/availability` are retained, and nothing is retained on `<id>/set`
 - a `/set` for each writable capability is applied and reported back as state: the opposite bool, a number in the device's range, or the next of `mode`'s names
 - a `/set` of all of a device's writable capabilities at once is applied and reported back, and one with a value out of range or a `mode` that isn't one changes nothing

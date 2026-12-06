@@ -360,8 +360,9 @@ func heldHint(ref string, c api.Capability) string {
 			return fmt.Sprintf("oikade pause %s lets go of it until you resume it", claim.Source)
 		}
 	}
-	// A device's range doesn't let go.
-	if c.Limit != "" && c.Limit != control.RangeMin.String() && c.Limit != control.RangeMax.String() {
+	// A device's range and gamut don't let go.
+	if c.Limit != "" && c.Limit != control.RangeMin.String() && c.Limit != control.RangeMax.String() &&
+		c.Limit != control.Gamut.String() {
 		return fmt.Sprintf("its limits let go when they're done: oikade status %s says when", ref)
 	}
 	return fmt.Sprintf("oikade status %s says why", ref)
@@ -373,9 +374,13 @@ func stuck(name string, got, asked any) bool {
 }
 
 // took is whether a set left a capability where it asked, as far as the device goes: at the value,
-// the driver's rounding of it, or the end of the device's range on the value's side.
+// the driver's rounding of it, the end of the device's range on the value's side, or, for a colour,
+// the nearest the light shows.
 func took(name string, c api.Capability, asked any) bool {
 	if stuck(name, c.Value, asked) {
+		return true
+	}
+	if shown, ok := colorValue(c.Value); ok && !shown.White && c.Limit == control.Gamut.String() {
 		return true
 	}
 	got, ok := ranged(name, c.Value)

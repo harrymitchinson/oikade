@@ -218,8 +218,9 @@ func newClientID() string {
 // SetDevices publishes the devices this plugin serves: each one its Factory was given, once, and
 // any other it finds. Values a device no longer announces are dropped from its state, and that
 // state is republished. It refuses an invalid or repeated ID, a capability or a device type Oikade
-// doesn't know, and a range that isn't a number's the device announces, within its capability's
-// range, and publishes nothing.
+// doesn't know, a range that isn't a number's the device announces, within its capability's range,
+// and a gamut on a device without hue, with a point outside 0 to 1 or whose points make no
+// triangle, and publishes nothing.
 func (p *Plugin) SetDevices(ctx context.Context, devices []contract.DeviceReport, undeclared int) error {
 	seen := map[string]bool{}
 	for _, d := range devices {
@@ -238,6 +239,9 @@ func (p *Plugin) SetDevices(ctx context.Context, devices []contract.DeviceReport
 		if err := checkRanges(d.Capabilities, d.Ranges); err != nil {
 			return fmt.Errorf("device %s: %w", d.ID, err)
 		}
+		if err := checkGamut(d.Capabilities, d.Gamut); err != nil {
+			return fmt.Errorf("device %s: %w", d.ID, err)
+		}
 		if !contract.ValidDeviceType(d.DeviceType) {
 			return fmt.Errorf("device %s: unknown device type %s", d.ID, d.DeviceType)
 		}
@@ -250,7 +254,7 @@ func (p *Plugin) SetDevices(ctx context.Context, devices []contract.DeviceReport
 	p.mu.Lock()
 	p.devices = make([]contract.DeviceReport, len(devices))
 	for i, d := range devices {
-		d.Capabilities, d.Ranges = slices.Clone(d.Capabilities), maps.Clone(d.Ranges)
+		d.Capabilities, d.Ranges, d.Gamut = slices.Clone(d.Capabilities), maps.Clone(d.Ranges), cloneGamut(d.Gamut)
 		p.devices[i] = d
 	}
 	p.undeclared = undeclared
@@ -294,6 +298,26 @@ func checkRanges(capabilities []string, ranges map[string]contract.Range) error 
 	return nil
 }
 
+// checkGamut refuses a gamut on a device that doesn't announce hue, and one with a point outside 0 to
+// 1 or whose points make no triangle.
+func checkGamut(capabilities []string, g *contract.Gamut) error {
+	if g == nil {
+		return nil
+	}
+	if !slices.Contains(capabilities, capability.Hue) {
+		return fmt.Errorf("a gamut, but it doesn't announce %s", capability.Hue)
+	}
+	return capability.CheckGamut(capability.GamutOf(g))
+}
+
+func cloneGamut(g *contract.Gamut) *contract.Gamut {
+	if g == nil {
+		return nil
+	}
+	c := *g
+	return &c
+}
+
 // SetDiscovered publishes every device the plugin sees in its app, declared or not, so Oikade
 // can adopt the undeclared ones. Once it's called, Oikade counts undeclared devices from this list
 // and ignores SetDevices' count. A device leaving the list means it was removed from its app, so
@@ -327,10 +351,13 @@ func (p *Plugin) SetDiscovered(ctx context.Context, discovered []contract.Discov
 		if err := checkRanges(d.Capabilities, d.Ranges); err != nil {
 			return fmt.Errorf("discovered device %s: %w", d.ID, err)
 		}
+		if err := checkGamut(d.Capabilities, d.Gamut); err != nil {
+			return fmt.Errorf("discovered device %s: %w", d.ID, err)
+		}
 		if !contract.ValidDeviceType(d.DeviceType) {
 			return fmt.Errorf("discovered device %s: unknown device type %s", d.ID, d.DeviceType)
 		}
-		d.Capabilities, d.Ranges = slices.Clone(d.Capabilities), maps.Clone(d.Ranges)
+		d.Capabilities, d.Ranges, d.Gamut = slices.Clone(d.Capabilities), maps.Clone(d.Ranges), cloneGamut(d.Gamut)
 		next[i] = d
 	}
 

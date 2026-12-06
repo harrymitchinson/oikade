@@ -17,6 +17,7 @@ import (
 
 	"oikade.dev/contract/v1"
 	"oikade.dev/internal/capability"
+	"oikade.dev/internal/color"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/driver"
 	"oikade.dev/internal/ident"
@@ -174,7 +175,8 @@ func (i *Instance) inventoryLocked() []driver.AppDevice {
 	for _, d := range i.discovered {
 		out = append(out, driver.AppDevice{
 			ID: d.ID, Product: DiscoveredProduct(d), Capabilities: slices.Clone(d.Capabilities),
-			Ranges: Ranges(d.Ranges), DeviceType: devicetype.Type(d.DeviceType), Name: d.Name, Room: d.Room,
+			Ranges: Ranges(d.Ranges), Gamut: capability.GamutOf(d.Gamut), DeviceType: devicetype.Type(d.DeviceType),
+			Name: d.Name, Room: d.Room,
 		})
 	}
 	slices.SortFunc(out, func(a, b driver.AppDevice) int { return strings.Compare(a.ID, b.ID) })
@@ -192,6 +194,7 @@ func (i *Instance) Discovered() ([]contract.DiscoveredDevice, bool) {
 	out := make([]contract.DiscoveredDevice, len(i.discovered))
 	for n, d := range i.discovered {
 		d.Capabilities, d.Ranges = slices.Clone(d.Capabilities), maps.Clone(d.Ranges)
+		d.Gamut = contractGamut(capability.GamutOf(d.Gamut))
 		out[n] = d
 	}
 	return out, true
@@ -417,6 +420,7 @@ func (i *Instance) handleDevices(topic string, payload []byte) {
 				}
 			}
 			info.Ranges = i.rangesLocked(d.ID, info.Capabilities, d.Ranges, topic)
+			info.Gamut = i.gamutLocked(d.ID, info.Capabilities, d.Gamut, topic)
 			info.DeviceType = i.deviceTypeLocked(d.ID, d.DeviceType, topic)
 		}
 		i.announced[d.ID] = info
@@ -614,6 +618,7 @@ func (i *Instance) validDiscoveredLocked(discovered []contract.DiscoveredDevice,
 		}
 		d.Capabilities = caps
 		d.Ranges = contractRanges(i.rangesLocked(d.ID, caps, d.Ranges, topic))
+		d.Gamut = contractGamut(i.gamutLocked(d.ID, caps, d.Gamut, topic))
 		d.DeviceType = string(i.deviceTypeLocked(d.ID, d.DeviceType, topic))
 		valid = append(valid, d)
 	}
@@ -674,6 +679,39 @@ func contractRanges(ranges map[string]capability.Range) map[string]contract.Rang
 		out[name] = contract.Range(r)
 	}
 	return out
+}
+
+// gamutLocked is the gamut a device may have, or the zero Gamut, counting any other as rejected, so
+// the device's colours aren't fitted.
+func (i *Instance) gamutLocked(id string, capabilities []string, g *contract.Gamut, topic string) color.Gamut {
+	if g == nil {
+		return color.Gamut{}
+	}
+	if reason, err := CheckGamut(capabilities, *g); err != nil {
+		i.rejectLocked(reason, id, topic)
+		return color.Gamut{}
+	}
+	return capability.GamutOf(g)
+}
+
+// CheckGamut says why a device with these capabilities can't report g as its gamut, and the reason
+// Oikade counts it under: a device without hue, or a point outside 0 to 1, or points that make no
+// triangle.
+func CheckGamut(capabilities []string, g contract.Gamut) (reason string, err error) {
+	if !slices.Contains(capabilities, capability.Hue) {
+		return ReasonUnannouncedCapability, fmt.Errorf("a gamut, but it doesn't announce %s", capability.Hue)
+	}
+	if err := capability.CheckGamut(capability.GamutOf(&g)); err != nil {
+		return ReasonInvalidValue, err
+	}
+	return "", nil
+}
+
+func contractGamut(g color.Gamut) *contract.Gamut {
+	if g.IsZero() {
+		return nil
+	}
+	return &contract.Gamut{Red: contract.XY(g.Red), Green: contract.XY(g.Green), Blue: contract.XY(g.Blue)}
 }
 
 // deviceTypeLocked is a device type the contract allows, or empty, counting any other as rejected.

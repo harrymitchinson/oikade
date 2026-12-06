@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"oikade.dev/internal/capability"
+	"oikade.dev/internal/color"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/driver"
 	"oikade.dev/internal/fault"
@@ -59,6 +60,8 @@ type Device struct {
 	// those it can't cover in full. They're on record so the Matter bridge has them from the moment
 	// the host starts.
 	Ranges map[string]capability.Range `json:"ranges,omitempty"`
+	// Gamut is the colours it shows, as its driver last said, if it has hue and its driver knows.
+	Gamut color.Gamut `json:"gamut,omitzero"`
 	// DeviceType is what your home declares it is, which wins over its driver.
 	DeviceType devicetype.Type `json:"deviceType,omitempty"`
 	// DriverDeviceType is what its driver says it is, if the driver knows.
@@ -109,6 +112,9 @@ type Report struct {
 	// Ranges are the ranges it covers of capabilities it can't cover in full, which replace what's
 	// on record.
 	Ranges map[string]capability.Range
+	// Gamut is the colours it shows, which replaces what's on record, the zero Gamut if the driver
+	// doesn't know.
+	Gamut color.Gamut
 	// DeviceType is what the driver says it is, empty if it doesn't know.
 	DeviceType devicetype.Type
 	// Control is how it's arbitrated. Nil leaves what's on record.
@@ -243,7 +249,8 @@ func (r *Registry) Report(report Report) (device Device, changed bool, err error
 	r.mu.RLock()
 	i := hardware(r.state, report.Driver, report.ID)
 	same := i >= 0 && !r.state.Devices[i].Removed && slices.Equal(r.state.Devices[i].Capabilities, report.Capabilities) &&
-		maps.Equal(r.state.Devices[i].Ranges, report.Ranges) && r.state.Devices[i].DriverDeviceType == report.DeviceType && !newAppName(r.state.Devices[i], report) &&
+		maps.Equal(r.state.Devices[i].Ranges, report.Ranges) && r.state.Devices[i].Gamut == report.Gamut &&
+		r.state.Devices[i].DriverDeviceType == report.DeviceType && !newAppName(r.state.Devices[i], report) &&
 		!newAppRoom(r.state.Devices[i], report) &&
 		!newProduct(r.state.Devices[i], report) &&
 		(report.Control == nil || bytes.Equal(r.state.Devices[i].Control, report.Control))
@@ -271,7 +278,8 @@ func (r *Registry) Report(report Report) (device Device, changed bool, err error
 		}
 		d := &s.Devices[i]
 		d.Removed = false
-		d.Capabilities, d.Ranges, d.DriverDeviceType = slices.Clone(report.Capabilities), maps.Clone(report.Ranges), report.DeviceType
+		d.Capabilities, d.Ranges, d.Gamut = slices.Clone(report.Capabilities), maps.Clone(report.Ranges), report.Gamut
+		d.DriverDeviceType = report.DeviceType
 		switch {
 		case newAppName(*d, report):
 			d.AppName, d.AppRoom = clean(report.Name), clean(report.Room)

@@ -104,9 +104,10 @@ type Suite struct {
 
 	mu     sync.Mutex
 	report map[string]bool // id -> found, from the raw devices topic
-	// ranges are each device's ranges in the raw devices topic, which the decoder drops if they're
-	// wrong.
+	// ranges and gamuts are each device's ranges and gamut in the raw devices topic, which the
+	// decoder drops if they're wrong.
 	ranges map[string]map[string]contract.Range
+	gamuts map[string]contract.Gamut
 	// online is when each id last published availability online live, not replayed from retain.
 	online map[string]time.Time
 	// nulls are the capabilities each id's last state has as null, which the decoder takes as no
@@ -226,10 +227,14 @@ func (s *Suite) recordReport(m mqtt.Message) {
 	}
 	r := map[string]bool{}
 	ranges := map[string]map[string]contract.Range{}
+	gamuts := map[string]contract.Gamut{}
 	for _, d := range msg.Devices {
 		r[d.ID] = d.Found
 		if d.Found && len(d.Ranges) > 0 {
 			ranges[d.ID] = d.Ranges
+		}
+		if d.Found && d.Gamut != nil {
+			gamuts[d.ID] = *d.Gamut
 		}
 	}
 	var discovered map[string]bool
@@ -241,7 +246,7 @@ func (s *Suite) recordReport(m mqtt.Message) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.report, s.ranges = r, ranges
+	s.report, s.ranges, s.gamuts = r, ranges, gamuts
 	s.needsSetup = msg.NeedsSetup
 	if !m.Retained {
 		s.liveDiscovered, s.liveReportAt = discovered, time.Now()
@@ -338,9 +343,15 @@ func (s *Suite) announces(t T) {
 		}
 		s.mu.Lock()
 		ranges := s.ranges[id]
+		gamut, hasGamut := s.gamuts[id]
 		s.mu.Unlock()
 		for _, c := range slices.Sorted(maps.Keys(ranges)) {
 			if _, err := plugin.CheckRange(info.Capabilities, c, ranges[c]); err != nil {
+				t.Errorf("device %s reports %v", id, err)
+			}
+		}
+		if hasGamut {
+			if _, err := plugin.CheckGamut(info.Capabilities, gamut); err != nil {
 				t.Errorf("device %s reports %v", id, err)
 			}
 		}

@@ -619,6 +619,25 @@ func TestSetDiscovered(t *testing.T) {
 			t.Errorf("SetDevices with ranges %v: %v, want %q", ranges, err, want)
 		}
 	}
+	gamutC := contract.Gamut{
+		Red: contract.XY{X: 0.6915, Y: 0.3083}, Green: contract.XY{X: 0.17, Y: 0.7}, Blue: contract.XY{X: 0.1532, Y: 0.0475},
+	}
+	past := gamutC
+	past.Green.Y = 1.2
+	for want, d := range map[string]contract.DeviceReport{
+		"a gamut, but it doesn't announce hue": {ID: "lamp", Found: true, Capabilities: []string{"on"}, Gamut: &gamutC},
+		"a gamut whose green, (0.17, 1.2), lies outside 0 to 1": {
+			ID: "lamp", Found: true, Capabilities: []string{"on", "hue", "saturation"}, Gamut: &past,
+		},
+	} {
+		if err := p.SetDevices(ctx, []contract.DeviceReport{d}, 0); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("SetDevices with gamut %v: %v, want %q", d.Gamut, err, want)
+		}
+		discovered := []contract.DiscoveredDevice{{ID: d.ID, Capabilities: d.Capabilities, Gamut: d.Gamut}}
+		if err := p.SetDiscovered(ctx, discovered); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("SetDiscovered with gamut %v: %v, want %q", d.Gamut, err, want)
+		}
+	}
 	// Before SetDevices, the list waits for it.
 	if err := p.SetDiscovered(ctx, []contract.DiscoveredDevice{lamp}); err != nil {
 		t.Fatal(err)

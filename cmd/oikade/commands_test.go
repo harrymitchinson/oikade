@@ -361,6 +361,10 @@ func TestSetOfALightsColourNamesIt(t *testing.T) {
 			0, "hardware/hue/0x2/color is White(2237), not White(2000): the device goes no warmer\n",
 		},
 		{
+			"nearest", "color", "HS(120, 100)", &api.Capability{Name: "color", Value: "HS(135.29, 99.94)", Limit: "Gamut"},
+			0, "hardware/hue/0x2/color is HS(135.29, 99.94), not HS(120, 100): the nearest colour the device shows\n",
+		},
+		{
 			"not a colour", "color", "red", nil, 1,
 			"Error: hardware/hue/0x2/color takes White(1000 to 20000) or HS(0 to 360, 0 to 100), not red\n" +
 				"Hint: oikade set hardware/hue/0x2/color 'White(2700)' or 'HS(230, 70)'\n",

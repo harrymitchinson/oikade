@@ -112,6 +112,34 @@ func TestFitToAGamut(t *testing.T) {
 	}
 }
 
+// A colour that goes on as a hue and saturation fits to the part of the gamut the RGB makes, so it
+// comes back through a hue and saturation where it was fitted: gamut C's red corner lies past the
+// RGB's, and its green corner inside it.
+func TestFitAColourThatGoesOnAsAHueAndSaturation(t *testing.T) {
+	if rgbGamut.Contains(gamutC.Red) {
+		t.Fatal("gamut C's red is inside the RGB's, so this test shows nothing")
+	}
+	if got := gamutC.FitHS(HS{120, 100}.XY()); !near(got, gamutC.Green, 1e-9) {
+		t.Errorf("the wide RGB's green fits to %v, want gamut C's green corner", got)
+	}
+	for hue := 0.0; hue < 360; hue += 2.5 {
+		for _, s := range []float64{100, 80} {
+			got := gamutC.FitHS(HS{hue, s}.XY())
+			if !gamutC.Contains(got) && !near(got, gamutC.Fit(got), 1e-9) {
+				t.Errorf("HS(%g, %g) fits to %v, outside the gamut", hue, s, got)
+			}
+			if back := got.HS().XY(); !near(back, got, xyPlaces) {
+				t.Errorf("HS(%g, %g) fits to %v, which comes back through a hue and saturation as %v", hue, s, got, back)
+			}
+		}
+	}
+	// A gamut the RGB doesn't reach has no colour a hue and saturation can say.
+	far := Gamut{Red: XY{0.9, 0.05}, Green: XY{0.95, 0.04}, Blue: XY{0.92, 0.01}}
+	if got := far.FitHS(XY{0.3, 0.3}); got != (XY{0.3, 0.3}) {
+		t.Errorf("a gamut the RGB doesn't reach fits (0.3, 0.3) to %v, want it as it is", got)
+	}
+}
+
 func TestContains(t *testing.T) {
 	for _, tc := range []struct {
 		p    XY

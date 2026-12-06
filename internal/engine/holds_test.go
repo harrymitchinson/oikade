@@ -13,6 +13,7 @@ import (
 
 	"oikade.dev/internal/capability"
 	"oikade.dev/internal/clock"
+	"oikade.dev/internal/color"
 	"oikade.dev/internal/control"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/driver"
@@ -74,7 +75,9 @@ type rigOptions struct {
 	values   map[string]map[string]any
 	control  map[string][]control.Entry
 	// ranges are what each device's driver says it covers of a capability.
-	ranges        map[string]map[string]capability.Range
+	ranges map[string]map[string]capability.Range
+	// gamuts are the colours each device's driver says it shows.
+	gamuts        map[string]color.Gamut
 	averages      []Average
 	averageStates AverageStates
 	// arbitration, when set, takes the engine's claims, as the host does for your process.
@@ -106,7 +109,7 @@ func startRigWith(t *testing.T, o rigOptions, rules ...*Compiled) *rig {
 	}
 	r.store.SetDevices(z2m, metas)
 	for name, caps := range holdDevices {
-		r.store.Discovered(ident.ID{Name: name}, driver.Info{Found: true, Capabilities: caps, Ranges: o.ranges[name]})
+		r.store.Discovered(ident.ID{Name: name}, driver.Info{Found: true, Capabilities: caps, Ranges: o.ranges[name], Gamut: o.gamuts[name]})
 	}
 	for dev, vs := range values {
 		for c, v := range vs {
