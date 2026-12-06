@@ -2,6 +2,7 @@ package registry
 
 import (
 	"bytes"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -322,5 +323,32 @@ func TestADevicesKeyIsItsHardware(t *testing.T) {
 		if got := tc.d.Key(); got != tc.want || strings.Contains(got, " ") {
 			t.Errorf("%s's key is %q, want %q", tc.d.ID, got, tc.want)
 		}
+	}
+}
+
+// A device's ranges are on record from the moment the host starts, before its driver has reported,
+// and a report that leaves one out means the device now covers that capability in full.
+func TestADevicesRangesSurviveAHostRestart(t *testing.T) {
+	r, values := open(t)
+	ranges := map[string]capability.Range{capability.Setpoint: {Min: 16, Max: 28}}
+	caps := []string{capability.On, capability.Setpoint}
+	if _, _, err := r.Report(Report{ID: "ac", Driver: "sim", Capabilities: caps, Ranges: ranges}); err != nil {
+		t.Fatal(err)
+	}
+	if _, changed, _ := r.Report(Report{ID: "ac", Driver: "sim", Capabilities: caps, Ranges: maps.Clone(ranges)}); changed {
+		t.Error("the same ranges changed something")
+	}
+	reopened, err := Open(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := get(t, reopened, "sim/ac"); !maps.Equal(d.Ranges, ranges) {
+		t.Errorf("ranges after a restart = %v, want %v", d.Ranges, ranges)
+	}
+	if _, changed, err := reopened.Report(Report{ID: "ac", Driver: "sim", Capabilities: caps}); err != nil || !changed {
+		t.Fatalf("a report with no ranges changed nothing: %v", err)
+	}
+	if d := get(t, reopened, "sim/ac"); d.Ranges != nil {
+		t.Errorf("ranges = %v, want none once the driver reports none", d.Ranges)
 	}
 }

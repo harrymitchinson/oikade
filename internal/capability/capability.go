@@ -209,6 +209,33 @@ func Validate(name string, v any) (any, error) {
 	}
 }
 
+// Range is the part of a number capability's range that one device covers, both ends included. Its
+// JSON is in the registry, and so in oikade list devices --json.
+type Range struct {
+	Min float64 `json:"min"`
+	Max float64 `json:"max"`
+}
+
+// Fit is v brought within the range.
+func (r Range) Fit(v float64) float64 { return min(max(v, r.Min), r.Max) }
+
+// CheckRange says why a device can't cover r of a capability: it isn't a number, or r is empty or
+// reaches past the capability's own range.
+func CheckRange(name string, r Range) error {
+	s, ok := registry[name]
+	switch {
+	case !ok:
+		return fmt.Errorf("unknown capability %q", name)
+	case s.Kind != KindNumber:
+		return fmt.Errorf("%s isn't a number, so it has no range", name)
+	case math.IsNaN(r.Min) || math.IsNaN(r.Max) || r.Min > r.Max:
+		return fmt.Errorf("%s's range of %g to %g is empty", name, r.Min, r.Max)
+	case r.Min < s.Min || r.Max > s.Max:
+		return fmt.Errorf("%s's range of %g to %g reaches past its %g to %g", name, r.Min, r.Max, s.Min, s.Max)
+	}
+	return nil
+}
+
 // ParseJSON decodes a JSON scalar and validates it for the capability.
 func ParseJSON(name string, raw []byte) (any, error) {
 	var v any

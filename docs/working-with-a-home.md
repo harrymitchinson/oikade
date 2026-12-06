@@ -112,7 +112,7 @@ Wed 18 Nov, today
 13:59:00  hardware/toshiba/5f1c0c2e/temperature  24.25°C
 ```
 
-- **WHY** names the line that won, such as `case/ewelink-lan/1000c0ffee/on/leak-shutoff wants false`, and a [limit](automations.md#limits) holding it back, such as `resting until 03:20`. An outside change is `oikade set`, `a change from Matter` or `a change on the device`, and `Default` is the decision's last line. `nothing sets it` is a capability with no claim and no default.
+- **WHY** names the line that won, such as `case/ewelink-lan/1000c0ffee/on/leak-shutoff wants false`, and a [limit](automations.md#limits) holding it back, such as `resting until 03:20`. A device that can't go as far as the line wants is written as near as it goes, and says so, as in `case/toshiba/7a2e9b40/setpoint/hot-day wants 30°C, the device goes no higher`: its plugin said what it covers (OIK-22). An outside change is `oikade set`, `a change from Matter` or `a change on the device`, and `Default` is the decision's last line. `nothing sets it` is a capability with no claim and no default.
 - **`--json`** names the `case` that won, and lists every claim, with its `source` (a [ref](devices.md#refs)), its `level`, `expires` when it ends at a set time, and `latched` for a latched case.
 - **Over time,** the metric `oikade_device_control_level` has the winning level: `Safety` for a safety line, `Override` for an outside change, `Normal` for the rest, `Default`, and -1 when nothing sets it. See [Metrics](metrics.md).
 

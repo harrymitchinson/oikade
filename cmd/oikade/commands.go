@@ -357,7 +357,8 @@ func heldHint(ref string, c api.Capability) string {
 			return fmt.Sprintf("oikade pause %s lets go of it until you resume it", claim.Source)
 		}
 	}
-	if c.Limit != "" {
+	// A device's range doesn't let go.
+	if c.Limit != "" && c.Limit != control.RangeMin.String() && c.Limit != control.RangeMax.String() {
 		return fmt.Sprintf("its limits let go when they're done: oikade status %s says when", ref)
 	}
 	return fmt.Sprintf("oikade status %s says why", ref)
@@ -399,7 +400,11 @@ func outcome(device, name string, asked any, c *api.Capability) string {
 			return is
 		}
 	}
-	return is + ": no line applies, so its Default wins"
+	is += ": no line applies, so its Default wins"
+	if l := limited(*c); l != "" {
+		is += ", " + l
+	}
+	return is
 }
 
 // rounded reports whether a number the device reported is the one asked for, as a driver rounds it:

@@ -155,3 +155,18 @@ func TestARelayWithNoKeyIsDiscoveredUnderItsName(t *testing.T) {
 		t.Fatalf("got %+v, want it discovered under its name", d)
 	}
 }
+
+// A heater has a setpoint it covers from 16 to 28 °C, says so, and holds a set within it, as a real
+// one does.
+func TestAHeaterHoldsItsSetpointWithinItsRange(t *testing.T) {
+	const id = "study.heater"
+	s := newSwitches([]contract.DeclaredDevice{{ID: id, Name: "study-heater", DisplayName: "Heater"}})
+	want := map[string]contract.Range{"setpoint": {Min: 16, Max: 28}}
+	if got := s.reports[0].Ranges; !reflect.DeepEqual(got, want) {
+		t.Fatalf("ranges = %v, want %v", got, want)
+	}
+	got, err := s.apply(set(id, "setpoint", 30.0))
+	if err != nil || !reflect.DeepEqual(got, contract.State{"on": false, "setpoint": 28.0}) {
+		t.Fatalf("got %v, %v, want setpoint 28", got, err)
+	}
+}

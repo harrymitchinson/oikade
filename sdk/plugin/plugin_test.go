@@ -579,6 +579,7 @@ func TestSetDiscovered(t *testing.T) {
 		{lamp, lamp},
 		{{ID: "x", Capabilities: []string{"light.sparkle"}}},
 		{{ID: "x", Capabilities: []string{"on"}, DeviceType: "Lamp"}},
+		{{ID: "x", Capabilities: []string{"on"}, Ranges: map[string]contract.Range{"brightness": {Min: 1, Max: 100}}}},
 	} {
 		if err := p.SetDiscovered(ctx, bad); err == nil {
 			t.Errorf("SetDiscovered(%+v) succeeded, want an error", bad)
@@ -599,6 +600,18 @@ func TestSetDiscovered(t *testing.T) {
 	typed := []contract.DeviceReport{{ID: "relay", Found: true, Capabilities: []string{"on"}, DeviceType: "Kettle"}}
 	if err := p.SetDevices(ctx, typed, 0); err == nil || !strings.Contains(err.Error(), "unknown device type Kettle") {
 		t.Errorf("SetDevices with an unknown device type: %v", err)
+	}
+	heater := []string{"on", "setpoint"}
+	for want, ranges := range map[string]map[string]contract.Range{
+		"setpoint's range of 16 to 60 reaches past its 0 to 50": {"setpoint": {Min: 16, Max: 60}},
+		"setpoint's range of 28 to 16 is empty":                 {"setpoint": {Min: 28, Max: 16}},
+		"on isn't a number":                                     {"on": {Min: 0, Max: 1}},
+		"a range of brightness, which it doesn't announce":      {"brightness": {Min: 1, Max: 100}},
+	} {
+		bad := []contract.DeviceReport{{ID: "heater", Found: true, Capabilities: heater, Ranges: ranges}}
+		if err := p.SetDevices(ctx, bad, 0); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("SetDevices with ranges %v: %v, want %q", ranges, err, want)
+		}
 	}
 	// Before SetDevices, the list waits for it.
 	if err := p.SetDiscovered(ctx, []contract.DiscoveredDevice{lamp}); err != nil {

@@ -1048,7 +1048,8 @@ func lineName(c api.Claim) string {
 	return c.Source
 }
 
-// limited says how a capability's Limits hold its winner back, if they do.
+// limited says how a capability's Limits, or the range its device covers, hold its winner back, if
+// they do.
 func limited(c api.Capability) string {
 	until := ""
 	if c.LimitUntil != nil {
@@ -1065,6 +1066,10 @@ func limited(c api.Capability) string {
 		return "resting after its MaximumOn" + until
 	case "MaximumStartsPerDay":
 		return "out of starts for the day" + until
+	case control.RangeMin.String():
+		return "the device goes no lower"
+	case control.RangeMax.String():
+		return "the device goes no higher"
 	}
 	return "held by " + c.Limit + until
 }

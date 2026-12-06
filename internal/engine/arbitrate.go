@@ -421,6 +421,13 @@ func (e *Engine) decide(dev ident.ID, name string, ar *arb) {
 			e.recordOutside(dev, name, ar, f)
 		}
 	}
+	// The engine writes only to a device its driver has reported, so it reads the range from that
+	// report, not the registry's copy.
+	if r, ranged := snap.Info.Ranges[name]; ranged {
+		ar.a.Covers(&r)
+	} else {
+		ar.a.Covers(nil)
+	}
 	d := ar.a.Decide()
 	ar.d, ar.next = d, d.Next
 	if ar.dropped {
@@ -1320,7 +1327,11 @@ func controlStatus(name string, d control.Decision) control.Status {
 			s.Value = nil
 		}
 	}
-	if d.Limit != control.NoLimit {
+	switch d.Limit {
+	case control.NoLimit:
+	case control.RangeMin, control.RangeMax:
+		s.Limit = d.Limit.String()
+	default:
 		s.Limit, s.LimitUntil = d.Limit.String(), d.Next.Truncate(time.Second)
 	}
 	for _, c := range d.Claims {

@@ -66,11 +66,13 @@ func startRig(t *testing.T, now time.Time, states HoldStates, values map[string]
 
 // rigOptions are what a run of the host starts from.
 type rigOptions struct {
-	now           time.Time
-	holds         HoldStates
-	controls      ControlStates
-	values        map[string]map[string]any
-	control       map[string][]control.Entry
+	now      time.Time
+	holds    HoldStates
+	controls ControlStates
+	values   map[string]map[string]any
+	control  map[string][]control.Entry
+	// ranges are what each device's driver says it covers of a capability.
+	ranges        map[string]map[string]capability.Range
 	averages      []Average
 	averageStates AverageStates
 	// arbitration, when set, takes the engine's claims, as the host does for your process.
@@ -102,7 +104,7 @@ func startRigWith(t *testing.T, o rigOptions, rules ...*Compiled) *rig {
 	}
 	r.store.SetDevices(z2m, metas)
 	for name, caps := range holdDevices {
-		r.store.Discovered(ident.ID{Name: name}, driver.Info{Found: true, Capabilities: caps})
+		r.store.Discovered(ident.ID{Name: name}, driver.Info{Found: true, Capabilities: caps, Ranges: o.ranges[name]})
 	}
 	for dev, vs := range values {
 		for c, v := range vs {

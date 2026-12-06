@@ -57,6 +57,12 @@ func TestSetSaysWhatTheDeviceWasLeftAt(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
+	ranged := &api.Capability{Name: "setpoint", Value: 28.0, Level: "Default", Limit: "RangeMax"}
+	want := "hardware/toshiba/7a2e9b40/setpoint is 28°C, not 30°C: no line applies, so its Default wins, " +
+		"the device goes no higher"
+	if got := outcome("toshiba/7a2e9b40", "setpoint", 30.0, ranged); got != want {
+		t.Errorf("held by its range: got %q, want %q", got, want)
+	}
 }
 
 // A capability nothing sets says so in status, as a rule's line and in a device's table.

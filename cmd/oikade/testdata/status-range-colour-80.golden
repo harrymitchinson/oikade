@@ -1,0 +1,11 @@
+[1mhardware/toshiba/7a2e9b40[0m in bedroom
+
+[1mCAPABILITY[0m  [1mVALUE[0m  [1mWHY[0m
+on          true
+setpoint    28°C   case/toshiba/7a2e9b40/setpoint/hot-day wants 30°C, the device goes no higher
+
+[2mNo events of hardware/toshiba/7a2e9b40 in the host's event log.[0m
+
+case/toshiba/7a2e9b40/setpoint/hot-day  case
+hardware/toshiba/7a2e9b40/setpoint is 28°C: case/toshiba/7a2e9b40/setpoint/hot-day wants 30°C, the device goes no higher
+--- stderr
