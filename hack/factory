@@ -185,7 +185,8 @@ release_ours() {
 	read -r host pid t _ <<<"$(git -C "$r" log -1 --format=%b "$sha")" || true
 	if [[ "$subject" == *" to merge PR "* ]]; then
 		# A merge that's still running gives its claim back itself.
-		if [[ "$host" == "$(hostname -s)" && "$pid" =~ ^[0-9]+$ ]] && ps -p "$pid" >/dev/null 2>&1; then return 0; fi
+		if [[ "$host" == "$(hostname -s)" && "$pid" =~ ^[0-9]+$ ]] &&
+			ps -p "$pid" -o command= 2>/dev/null | grep -qF "hack/plan merge"; then return 0; fi
 	elif [[ "$(jq -r '.fix // ""' <<<"$1")" == "#"* ]]; then
 		return 0
 	fi
@@ -355,7 +356,8 @@ and_list() { paste -sd, - | sed -E 's/,([^,]*)$/ and \1/; s/,/, /g'; }
 # main_red: "WORKFLOW<TAB>STATE<TAB>RUN<TAB>URL<TAB>SHA" for each workflow
 # that's red on main: its newest run failed (red), or that run is still going
 # after one that failed, or while main was red (pending), as a rerun of a red
-# run does. RUN is the run's ID and attempt, since a rerun keeps its ID.
+# run does. Runs that were all cancelled keep what the last tick saw. RUN is
+# the run's ID and attempt, since a rerun keeps its ID.
 # Nothing means main is green. It fails if GitHub can't be asked.
 main_red() {
 	local w runs was
@@ -364,9 +366,10 @@ main_red() {
 		was=$(awk -F'\t' -v w="$w" '$1 == w' "$STATE/main-red" 2>/dev/null | head -1)
 		jq -r --arg w "$w" --arg was "$was" '
 			def row($s): [$w, $s, "\(.databaseId).\(.attempt // 1)", .url, .headSha[:7]] | @tsv;
-			map(select(.status != "completed" or (.conclusion | IN("success", "failure", "timed_out", "startup_failure"))))
+			length as $n
+			| map(select(.status != "completed" or (.conclusion | IN("success", "failure", "timed_out", "startup_failure"))))
 			| (map(.status == "completed") | index(true)) as $i
-			| if .[0] == null then empty
+			| if .[0] == null then (if $n > 0 and $was != "" then $was else empty end)
 			elif .[0].status == "completed" then (if .[0].conclusion == "success" then empty else .[0] | row("red") end)
 			elif $i != null and .[$i].conclusion != "success" then .[$i] | row("pending")
 			elif $was != "" then $was | split("\t") | .[1] = "pending" | join("\t")
@@ -404,10 +407,11 @@ check_main() {
 }
 
 # green_fix: once main is green, cancel the Bug filed for it, unless a job or
-# claim is on it, which leaves it for a later tick, or a job has made it a
-# flake's Bug, which retitled it.
+# claim is on it, which leaves it for a later tick, or it has become more than
+# the factory filed: a job's PR or question, or a flake's Bug, which a job
+# retitled it as.
 green_fix() {
-	local issue f
+	local issue f prs
 	[[ -s "$STATE/main-fix" ]] || return 0
 	IFS=$'\t' read -r issue _ <"$STATE/main-fix"
 	if open_issue "$issue"; then
@@ -415,13 +419,16 @@ green_fix() {
 			[[ "$(jq -r .issue "$f")" != "$issue" ]] || return 0
 		done
 		! claimed "$issue" || return 0
-		if [[ "$(title "$(issue_md "$issue")")" == "Main is red on "* ]]; then
-			plan note "$issue" "Main is green again, so the factory cancelled this Bug" >/dev/null || true
-			if ! plan state "$issue" Canceled >/dev/null; then
-				echo "Could not cancel $issue, which main's green runs leave with nothing to fix" >&2
-				return 0
+		if [[ "$(title "$(issue_md "$issue")")" == "Main is red on "* && ! -e "$STATE/waiting/$issue" ]]; then
+			prs=$(step_prs) || return 0
+			if ! awk -F'\t' -v i="$issue" '$2 == i {f = 1} END {exit !f}' <<<"$prs"; then
+				plan note "$issue" "Main is green again, so the factory cancelled this Bug" >/dev/null || true
+				if ! plan state "$issue" Canceled >/dev/null; then
+					echo "Could not cancel $issue, which main's green runs leave with nothing to fix" >&2
+					return 0
+				fi
+				echo "Cancelled $issue, as main is green again"
 			fi
-			echo "Cancelled $issue, as main is green again"
 		fi
 	fi
 	rm -f "$STATE/main-fix"
@@ -467,6 +474,15 @@ issue_md() {
 	return 1
 }
 open_issue() { issue_md "$1" >/dev/null && ! closed "$1"; }
+
+# buildable ISSUE: the issue is in Todo, In Progress or In Review, not closed
+# or taken back to Design Review, so its PR is still work to finish.
+buildable() {
+	local f
+	f=$(issue_md "$1") || return 1
+	case "$(basename "$(dirname "$(dirname "$f")")")" in todo | in-progress | in-review) return 0 ;; esac
+	return 1
+}
 
 # file_fix RED: file a Bug for main's red runs, and print its ID.
 file_fix() {
@@ -541,11 +557,11 @@ step_prs() {
 		| ["#\(.number)", $f, .headRefOid, $state, ($why | join(" and "))] | @tsv' <<<"${prs:-[]}"
 }
 
-# fix_prs: a job on each red step PR whose feature nobody is on: no job,
-# claim, question or stop, if a slot is free. One a feature, oldest PR first.
-# A PR still red after FIX_TRIES fix jobs, or on a head a fix job has ended
-# on, stops its feature, slot or not, until it's green or closed. Its fix
-# jobs count until then too, not only while it's red.
+# fix_prs: a job on each red step PR whose feature may be built and nobody is
+# on: no job, claim, question or stop, if a slot is free. One a feature,
+# oldest PR first. A PR still red after FIX_TRIES fix jobs, or on a head a fix
+# job has ended on, stops its feature, slot or not, until it's green or
+# closed. Its fix jobs count until then too, not only while it's red.
 fix_prs() {
 	local prs pr issue head state why key f
 	prs=$(step_prs) || { echo "Could not read the open PRs from GitHub, so the tick fixes none" >&2; return 0; }
@@ -558,7 +574,7 @@ fix_prs() {
 		if grep -qF "PR #${key##*-} is still red" "$STATE/stopped/${key%-*}" 2>/dev/null; then rm -f "$STATE/stopped/${key%-*}"; fi
 	done
 	while IFS=$'\t' read -r pr issue head state why; do
-		[[ "$state" == red ]] || continue
+		if [[ "$state" != red ]] || ! buildable "$issue"; then continue; fi
 		key=$(fix_key "$issue" "$pr")
 		if busy "$issue" || claimed "$issue"; then continue; fi
 		if (($(fixes "$key") >= FIX_TRIES)); then
@@ -864,7 +880,7 @@ cmd_inbox() {
 			"$(if [[ -e "$STATE/main-stuck" ]]; then awk -F'\t' '$2 == "red" {printf "%s\tfailed on %s: %s\n", $1, $5, $4}' "$STATE/main-red"; fi)"
 		section "Designs in Design Review: tell a Claude session \"approve OIK-N\" or \"comment on OIK-N: …\"" "$(designs)"
 		section "Questions: tell a Claude session your answer, or hack/factory retry ID if it needs none" "$(listed waiting 2)"
-		section "Features the factory stopped after their jobs failed (hack/factory retry ID)" "$(listed stopped 1)"
+		section "Features the factory stopped (hack/factory retry ID)" "$(listed stopped 1)"
 		section "PRs held for your review" "$(held_prs)"
 		n=$(ideas)
 		if ((n > 0)); then echo "Ideas in Triage: $n. hack/plan ideas lists them."; fi

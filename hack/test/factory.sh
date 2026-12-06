@@ -30,7 +30,7 @@ fail() { echo "FAIL: $*" >&2; failed=1; }
 # asked (with a question on the issue), fail, limit, crash or nothing at once;
 # claim or claim-hang, which first take the feature's claim as hack/plan does;
 # merge-claim, which leaves the claim hack/plan merge takes, or merge-live,
-# that of a merge still running here; stream, which logs some of a session,
+# that of a merge running here as $MERGE_PID; stream, which logs some of a session,
 # then the rest once released; or late or late-fail, which take another turn
 # after the summary, as a background review can make a session do, that
 # succeeds or runs out of budget.
@@ -67,7 +67,7 @@ late-fail)
 	exit 1
 	;;
 merge-claim) claim "to merge PR #1" && ok 2 '{"outcome":"merged","prs":["#1"],"summary":"Fixed it.","decisions":[],"questions":[]}' ;;
-merge-live) claim "to merge PR #1" "$(hostname -s) $TEST_PID" && ok 2 '{"outcome":"pr-open","prs":["#1"],"summary":"Fixed it.","decisions":[],"questions":[]}' ;;
+merge-live) claim "to merge PR #1" "$(hostname -s) $MERGE_PID" && ok 2 '{"outcome":"pr-open","prs":["#1"],"summary":"Fixed it.","decisions":[],"questions":[]}' ;;
 stream)
 	echo '{"type":"system","subtype":"init","session_id":"s"}'
 	echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the issue."},{"type":"tool_use","name":"Bash","input":{"command":"make test","description":"Run the tests"}}]}}'
@@ -80,7 +80,8 @@ stream)
 nothing) ok 0.1 '{"outcome":"nothing","summary":"It was claimed.","decisions":[],"questions":[]}' ;;
 merged) ok 2 '{"outcome":"merged","prs":["#2"],"summary":"Built the step.","decisions":["Kept the old name"],"questions":[]}' ;;
 asked)
-	c="$PLAN_DIR/todo/$issue-a-feature/comments"
+	d=$(compgen -G "$PLAN_DIR/*/$issue-*" | head -1)
+	c="${d:-$PLAN_DIR/todo/$issue-a-feature}/comments"
 	mkdir -p "$c"
 	t=$(date -u +%FT%TZ)
 	printf -- '---\nauthor: "Oikade Agent"\ncreated: "%s"\n---\n\nQuestion: which name?\n' "$t" >"$c/${t//:/-}-oikade-agent.md"
@@ -153,7 +154,7 @@ esac
 STUB
 chmod +x "$tmp/bin/"* "$tmp/plan-stub"
 
-export PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" MODES="$tmp/modes" TEST_PID=$$
+export PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" MODES="$tmp/modes" MERGE_PID=$$
 export FACTORY_ROOT="$tmp/root" FACTORY_STATE="$tmp/state" FACTORY_WORKTREE="$tmp/wt" FACTORY_PLAN="$tmp/plan-stub"
 export FACTORY_PLIST="$tmp/LaunchAgents/test.factory.plist" FACTORY_LABEL=test.factory PLAN_DIR="$tmp/plan"
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
@@ -179,11 +180,13 @@ runs() {
 }
 
 # pr N PLAN BRANCH MERGEABLE HEAD [WORKFLOW/CHECK:CONCLUSION]...: an open PR,
-# as gh pr list gives it, whose body ends with the PLAN line. A CONCLUSION of
-# RUNNING is a check that hasn't finished.
+# as gh pr list gives it, whose body ends with the PLAN line, on a feature in
+# Todo. A CONCLUSION of RUNNING is a check that hasn't finished.
 pr() {
-	local n="$1" plan="$2" branch="$3" mergeable="$4" head="$5"
+	local n="$1" plan="$2" branch="$3" mergeable="$4" head="$5" f
 	shift 5
+	f=$(grep -oE 'OIK-[0-9]+' <<<"$plan" | tail -1)
+	compgen -G "$PLAN_DIR/*/$f-*" >/dev/null || mkdir -p "$PLAN_DIR/todo/$f-a-feature"
 	printf '%s\n' "$@" | jq -Rn --argjson n "$n" --arg plan "$plan" --arg b "$branch" --arg m "$mergeable" --arg h "$head" '
 		{number: $n, headRefName: $b, headRefOid: $h, isDraft: false, mergeable: $m, body: "The step.\n\n\($plan)",
 		statusCheckRollup: [inputs | select(. != "") | capture("^(?<w>[^/]*)/(?<c>[^:]*):(?<s>.*)$")
@@ -740,6 +743,24 @@ runs Tests 101:success:2
 tick
 logged "plan|state OIK-90" && fail "a Bug a job made a flake's shouldn't be cancelled"
 [[ ! -e "$FACTORY_STATE/main-fix" ]] || fail "a green main should forget a flake's Bug"
+fresh
+mode OIK-90 nothing
+runs Tests 101:failure
+tick
+gone OIK-90
+pr 60 "Plan: OIK-90" work/OIK-90 MERGEABLE h60 "Tests/Run on Ubuntu:RUNNING"
+runs Tests 101:success:2
+tick
+logged "plan|state OIK-90" && fail "a Bug with a fix's PR open shouldn't be cancelled"
+[[ ! -e "$FACTORY_STATE/main-fix" ]] || fail "a green main should forget a Bug with a PR"
+fresh
+mode OIK-90 asked
+runs Tests 101:failure
+tick
+gone OIK-90
+runs Tests 101:success:2
+tick
+logged "plan|state OIK-90" && fail "a Bug whose question waits on the user shouldn't be cancelled"
 
 # Whether main waits on the user stays true while no slot is free.
 fresh
@@ -774,6 +795,20 @@ grep -q "Main was red on Tests, and its next run hasn't finished" <<<"$(factory 
 runs Tests 101:failure:2 100:success
 tick
 [[ "$(started OIK-90)$(started OIK-40)" == 20 ]] || fail "a rerun that fails should start another fix, got $(started OIK-90) fixes and $(started OIK-40) builds"
+
+# Runs that were all cancelled keep main as the last tick saw it.
+fresh
+ready OIK-40
+mode OIK-40 hang
+mode OIK-90 nothing
+runs Tests 101:failure
+tick
+runs Tests 102:cancelled
+runs Fuzz 202:cancelled
+tick
+[[ "$(started OIK-40)" == 0 ]] || fail "runs that were all cancelled shouldn't turn main green"
+grep -q "^Tests	red" "$FACTORY_STATE/main-red" 2>/dev/null || fail "runs that were all cancelled should keep main red, got: $(cat "$FACTORY_STATE/main-red" 2>/dev/null)"
+grep -q "^Fuzz" "$FACTORY_STATE/main-red" && fail "a workflow with only cancelled runs that was never red shouldn't be red"
 
 # stream says why no job runs while main is red.
 fresh
@@ -895,14 +930,28 @@ gone OIK-49
 FACTORY_WORKTREE="$tmp/wtgit" tick
 logged "plan|release OIK-48" && fail "a fix job's end shouldn't release a claim someone else took"
 logged "plan|release OIK-49" || fail "a fix job's end should release a claim hack/plan merge left"
-# A merge still running gives its claim back itself.
+# A merge still running gives its claim back itself, but a PID something else
+# has taken since isn't the merge.
+mkdir -p "$tmp/merging/hack"
+printf '#!/usr/bin/env bash\ntrap '"'"'kill $! 2>/dev/null; exit 0'"'"' TERM\nsleep 600 &\nwait\n' >"$tmp/merging/hack/plan"
+chmod +x "$tmp/merging/hack/plan"
+"$tmp/merging/hack/plan" merge OIK-57 50 &
+merge_pid=$!
 fresh
 pr 50 "Plan: part of OIK-57, step 1" work/OIK57-step1 MERGEABLE h50 "Tests/Run on Ubuntu:FAILURE"
 mode OIK-57 merge-live
-FACTORY_WORKTREE="$tmp/wtgit" tick
+MERGE_PID=$merge_pid FACTORY_WORKTREE="$tmp/wtgit" tick
 gone OIK-57
 FACTORY_WORKTREE="$tmp/wtgit" tick
 logged "plan|release OIK-57" && fail "a job's end shouldn't release the claim of a merge that's still running"
+kill "$merge_pid"
+fresh
+pr 50 "Plan: part of OIK-62, step 1" work/OIK62-step1 MERGEABLE h50 "Tests/Run on Ubuntu:FAILURE"
+mode OIK-62 merge-live
+FACTORY_WORKTREE="$tmp/wtgit" tick
+gone OIK-62
+FACTORY_WORKTREE="$tmp/wtgit" tick
+logged "plan|release OIK-62" || fail "a job's end should release a merge's claim whose PID something else has taken"
 
 # A failed fix is tried again, and the feature stops after two.
 fresh
@@ -925,6 +974,14 @@ runs Lint 301:failure
 tick
 [[ "$(started OIK-41)" == 0 ]] || fail "a red main should hold PR fixes"
 [[ "$(started OIK-90)" == 1 ]] || fail "a red main should be fixed first"
+
+# A PR whose feature was cancelled or taken back to Design Review gets no fix.
+fresh
+mkdir -p "$PLAN_DIR/canceled/OIK-58-a-feature" "$PLAN_DIR/design-review/OIK-59-a-feature"
+pr 50 "Plan: part of OIK-58, step 1" work/OIK58-step1 MERGEABLE h50 "Tests/Run on Ubuntu:FAILURE"
+pr 51 "Plan: OIK-60, part of OIK-59" work/OIK-60 CONFLICTING h51
+tick
+[[ "$(started OIK-58)$(started OIK-59)" == 00 ]] || fail "a PR whose feature may not be built should get no fix, got $(started OIK-58) on OIK-58 and $(started OIK-59) on OIK-59"
 
 # Claims that can't be read start no fix.
 fresh
