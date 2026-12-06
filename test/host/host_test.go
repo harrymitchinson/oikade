@@ -318,11 +318,21 @@ func (r *rig) dump() string {
 }
 
 // count returns how many lines so far match.
-func (r *rig) count(msg string, fields ...any) int {
+func (r *rig) count(msg string, fields ...any) int { return r.countFrom(0, msg, fields...) }
+
+// mark returns where the log has got to, for countFrom.
+func (r *rig) mark() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.lines)
+}
+
+// countFrom returns how many lines so far match, from the one mark returned on.
+func (r *rig) countFrom(from int, msg string, fields ...any) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	n := 0
-	for _, l := range r.lines {
+	for _, l := range r.lines[from:] {
 		if l.is(msg, fields...) {
 			n++
 		}
@@ -467,19 +477,44 @@ func TestTwoDecisionsOnOneDeviceReachItAsOneSet(t *testing.T) {
 	r := start(t)
 	r.sync()
 	lamp := simRef("reading-lamp")
+	// A case still saving looks again once it's saved, and its decision goes as a set of its own, as
+	// at first, while your process saves each case's first look. A case saves its start before it
+	// claims, so once the lamp has been on at 40, one inactive in status has saved its end.
 	r.change("reading-chair", "occupied", true)
+	r.awaitCount(1, wrote, "device", lamp, "value", true)
 	r.awaitCount(1, wrote, "device", lamp, "value", 40.0)
+	r.change("reading-chair", "occupied", false)
+	r.awaitCount(1, wrote, "device", lamp, "value", false)
+	r.awaitCount(1, wrote, "device", lamp, "value", 100.0)
+	r.until("the reading lamp's cases to save their end", func() bool {
+		ended := 0
+		for _, rule := range r.status().Rules {
+			if rule.Device == "simulator/reading-lamp" && rule.Case == "reading" && rule.Active != nil && !*rule.Active {
+				ended++
+			}
+		}
+		return ended == 2
+	})
 	r.sync()
-	n, both := r.count(wrote, "device", lamp), r.count(wrote, "device", lamp, "value", true, "value", 40.0)
+
+	sets := func(from int, values ...any) int {
+		return r.countFrom(from, wrote, append([]any{"device", lamp}, values...)...)
+	}
+	from := r.mark()
+	r.change("reading-chair", "occupied", true)
+	r.wrote("reading-lamp", 40.0)
+	r.sync()
+	n, both := sets(from), sets(from, "value", true, "value", 40.0)
 	if n != 1 || both != 1 {
 		t.Fatalf("%d sets to the lamp, %d of them on at 40, want one. The log:\n%s", n, both, r.dump())
 	}
+	from = r.mark()
 	r.change("reading-chair", "occupied", false)
-	r.awaitCount(1, wrote, "device", lamp, "value", 100.0)
+	r.wrote("reading-lamp", 100.0)
 	r.sync()
-	n, both = r.count(wrote, "device", lamp), r.count(wrote, "device", lamp, "value", false, "value", 100.0)
-	if n != 2 || both != 1 {
-		t.Fatalf("%d sets to the lamp, %d of them off at 100, want two in all. The log:\n%s", n, both, r.dump())
+	n, both = sets(from), sets(from, "value", false, "value", 100.0)
+	if n != 1 || both != 1 {
+		t.Fatalf("%d sets to the lamp, %d of them off at 100, want one. The log:\n%s", n, both, r.dump())
 	}
 }
 
