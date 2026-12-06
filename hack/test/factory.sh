@@ -26,7 +26,8 @@ fail() { echo "FAIL: $*" >&2; failed=1; }
 # released, with a child as make test would be, then report a merge; merged,
 # asked (with a question on the issue), fail, limit, crash or nothing at once;
 # claim or claim-hang, which first take the feature's claim as hack/plan does;
-# or stream, which logs some of a session, then the rest once released.
+# stream, which logs some of a session, then the rest once released; or late,
+# which takes another turn after its summary, as a background review can make it.
 cat >"$tmp/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 for last; do :; done
@@ -49,6 +50,10 @@ case "$mode" in
 hang) hang ;;
 claim) claim && ok 2 '{"outcome":"merged","prs":["#3"],"summary":"Built it.","decisions":[],"questions":[]}' ;;
 claim-hang) claim && hang ;;
+late)
+	ok 1 '{"outcome":"merged","prs":["#5"],"summary":"Built it before the review came back.","decisions":[],"questions":[]}'
+	echo '{"type":"result","is_error":false,"total_cost_usd":1.25,"result":"The review came back clean."}'
+	;;
 stream)
 	echo '{"type":"system","subtype":"init","session_id":"s"}'
 	echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the issue."},{"type":"tool_use","name":"Bash","input":{"command":"make test","description":"Run the tests"}}]}}'
@@ -246,6 +251,17 @@ tick
 gone OIK-12
 tick
 grep -q "without a result: boom" "$FACTORY_STATE/runs.jsonl" || fail "a job with no result should be recorded with its stderr"
+
+# A session that takes another turn after its summary keeps the summary, and the later cost.
+fresh
+ready OIK-25
+mode OIK-25 late
+tick
+gone OIK-25
+tick
+run=$(tail -1 "$FACTORY_STATE/runs.jsonl")
+[[ "$(jq -r .summary <<<"$run")" == "Built it before the review came back." ]] || fail "a later turn shouldn't lose the job's summary, got: $run"
+[[ "$(jq -r '"\(.outcome) \(.cost) \(.error)"' <<<"$run")" == "merged 1.25 null" ]] || fail "a run should take its outcome from the summary and its cost from the last result, got: $run"
 
 # --- a question pauses the feature until the user comments
 fresh
