@@ -327,7 +327,7 @@ func runSet(ctx context.Context, args []string) error {
 		return failedJSON(*asJSON, ref.String(), err)
 	}
 	said := outcome(device, name, value, resp.Outcome)
-	if resp.Error == "" && resp.Outcome != nil && !stuck(name, resp.Outcome.Value, value) {
+	if resp.Error == "" && resp.Outcome != nil && !took(name, *resp.Outcome, value) {
 		// Something holds it at another value, so the set didn't do what was asked.
 		resp.Error = said
 	}
@@ -369,6 +369,25 @@ func stuck(name string, got, asked any) bool {
 	return fmt.Sprint(got) == fmt.Sprint(asked) || rounded(name, got, asked)
 }
 
+// took is whether a set left a capability where it asked, as far as the device goes: at the value,
+// the driver's rounding of it, or the end of the device's range on the value's side.
+func took(name string, c api.Capability, asked any) bool {
+	if stuck(name, c.Value, asked) {
+		return true
+	}
+	got, ok := c.Value.(float64)
+	a, ok2 := asked.(float64)
+	switch {
+	case !ok || !ok2:
+		return false
+	case c.Limit == control.RangeMax.String():
+		return a > got
+	case c.Limit == control.RangeMin.String():
+		return a < got
+	}
+	return false
+}
+
 // outcome says what a set left the capability at, and why, rather than what it asked for.
 func outcome(device, name string, asked any, c *api.Capability) string {
 	if c == nil {
@@ -381,6 +400,9 @@ func outcome(device, name string, asked any, c *api.Capability) string {
 	}
 	switch c.Level {
 	case "":
+		if l := limited(*c); l != "" {
+			return is + ": " + l
+		}
 		return is
 	case control.NameNone:
 		if l := limited(*c); l != "" {

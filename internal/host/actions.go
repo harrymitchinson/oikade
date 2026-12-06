@@ -319,7 +319,9 @@ func rawValue(raw []byte) any {
 
 // set writes a capability as a person would: an arbitrated one takes it as an outside change, so
 // its settings decide how long that lasts. A Safety claim would only write it back, so that's
-// refused here, where the command can say so.
+// refused here, where the command can say so. A value past the range the device covers is written as
+// the range's end, as the device would bring it there anyway, so its report is the command's; the
+// outcome's Limit then names that end.
 func (s *apiServer) set(ctx context.Context, req api.Request) api.Response {
 	dev, ok := s.deviceOf(req.Device)
 	snap, live := s.srv.devices.Get(dev)
@@ -336,6 +338,15 @@ func (s *apiServer) set(ctx context.Context, req api.Request) api.Response {
 	value, err := capability.Validate(req.Capability, req.Value)
 	if err != nil {
 		return api.Response{Error: err.Error()}
+	}
+	end := control.NoLimit
+	if r, ok := snap.Info.Ranges[req.Capability]; ok {
+		switch asked, fitted := capability.Float(value), r.Fit(capability.Float(value)); {
+		case fitted < asked:
+			value, end = fitted, control.RangeMax
+		case fitted > asked:
+			value, end = fitted, control.RangeMin
+		}
 	}
 	if holder, _ := heldAtSafety(s.srv.engine, s.srv.devices, dev, req.Capability, value); holder != "" {
 		what := ident.CapabilityRef(req.Device, req.Capability)
@@ -356,7 +367,12 @@ func (s *apiServer) set(ctx context.Context, req api.Request) api.Response {
 		s.srv.engine.ForgetCommandWrite(dev, req.Capability)
 		return api.Response{Error: err.Error()}
 	}
-	return api.Response{Outcome: s.settled(ctx, dev, req.Capability, value, events)}
+	out := s.settled(ctx, dev, req.Capability, value, events)
+	if out != nil && end != control.NoLimit && out.Limit == "" &&
+		capability.Near(req.Capability, capability.Float(out.Value), capability.Float(value)) {
+		out.Limit = end.String()
+	}
+	return api.Response{Outcome: out}
 }
 
 // settleTimes are how long a set waits for the device to answer (wait), and then for nothing more

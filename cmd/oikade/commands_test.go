@@ -305,6 +305,38 @@ func TestSetFailsWhenItsHeldElsewhere(t *testing.T) {
 	}
 }
 
+// A set past the range the device covers did what the device can, so it exits 0 and says the device
+// goes no further, decided or not. A range's end on the other side of the value asked is something
+// holding it, and fails.
+func TestSetPastTheDevicesRangeSaysItGoesNoFurther(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		resp        api.Response
+		code        int
+		says        string
+	}{
+		{"decided", "30", api.Response{Outcome: &api.Capability{
+			Name: "setpoint", Value: 28.0, Level: "Override", Limit: "RangeMax",
+			Claims: []api.Claim{{Source: "command", Level: "Override", Value: 28.0, Winner: true}},
+		}}, 0, "hardware/toshiba/7a2e9b40/setpoint is 28°C, not 30°C: oikade set holds it, the device goes no higher\n"},
+		{"not decided", "2", api.Response{Outcome: &api.Capability{Name: "setpoint", Value: 5.0, Limit: "RangeMin"}}, 0,
+			"hardware/toshiba/7a2e9b40/setpoint is 5°C, not 2°C: the device goes no lower\n"},
+		{"written back below it", "20", api.Response{Outcome: &api.Capability{
+			Name: "setpoint", Value: 28.0, Level: "Normal", Limit: "RangeMax",
+			Claims: []api.Claim{{Source: "case/toshiba/7a2e9b40/setpoint/frost", Level: "Normal", Value: 35.0, Winner: true}},
+		}}, 1, "Error: hardware/toshiba/7a2e9b40/setpoint is 28°C, not 20°C: " +
+			"case/toshiba/7a2e9b40/setpoint/frost holds it, the device goes no higher\n" +
+			"Hint: oikade pause case/toshiba/7a2e9b40/setpoint/frost lets go of it until you resume it\n"},
+	} {
+		dir := aSetHost(t, tc.resp)
+		out, errs, code := runOikade(t, cli.Plain, "set", "hardware/toshiba/7a2e9b40/setpoint", tc.value, "--data-dir", dir)
+		errs = strings.TrimPrefix(errs, "Setting hardware/toshiba/7a2e9b40/setpoint to "+tc.value+"\n")
+		if code != tc.code || out+errs != tc.says {
+			t.Errorf("%s: exit %d:\n%s%s\nwant exit %d:\n%s", tc.name, code, out, errs, tc.code, tc.says)
+		}
+	}
+}
+
 // aSetHost is a host that answers every set with resp.
 func aSetHost(t *testing.T, resp api.Response) (dir string) {
 	t.Helper()
