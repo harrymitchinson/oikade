@@ -103,19 +103,20 @@ end() {
 count() { if [[ -z "$1" ]]; then echo 0; else wc -l <<<"$1" | tr -d ' '; fi; }
 issues_of() { local f; for f in "$@"; do jq -r .issue "$f"; done | paste -sd, - | sed 's/,/, /g'; }
 
-last_result() { jq -cR 'fromjson? | select(type == "object" and .type == "result")' "$1" 2>/dev/null | tail -1; }
+results() { jq -cR 'fromjson? | select(type == "object" and .type == "result")' "$1" 2>/dev/null; }
+last_result() { results "$1" | tail -1; }
 
-# result OUT: what a job's claude -p logged, as a run's fields: the summary of
-# the last result that has one, since a session can take another turn after
-# giving it, and the rest from its last result. A job that left no cost may
-# have spent its whole budget.
+# result OUT: what a job's claude -p logged, as a run's fields. A session can
+# take another turn after giving its summary, so the run's outcome is the last
+# summary's, its cost the last one logged, and its error the last result's. A
+# job that left no cost may have spent its whole budget.
 result() {
 	local r
-	r=$(jq -cR 'fromjson? | select(type == "object" and .type == "result")' "$1" 2>/dev/null |
-		jq -cs 'select(length > 0) | last + {structured_output: (map(.structured_output // empty) | last)}')
+	r=$(results "$1" | jq -cs 'select(length > 0)
+		| last + {structured_output: (map(.structured_output // empty) | last), total_cost_usd: (map(.total_cost_usd // empty) | last)}')
 	if [[ -n "$r" ]]; then
 		jq -c --argjson b "$JOB_BUDGET" '(.structured_output // {}) as $s | {
-			outcome: (if .is_error then "failed" else ($s.outcome // "failed") end),
+			outcome: ($s.outcome // "failed"),
 			prs: ($s.prs // []), summary: ($s.summary // ""), decisions: ($s.decisions // []),
 			questions: ($s.questions // []), unverified: ($s.unverified // []),
 			cost: (.total_cost_usd // $b),
