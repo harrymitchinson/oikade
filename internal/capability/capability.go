@@ -120,6 +120,8 @@ type Matter struct {
 	Inverted bool
 }
 
+const measuredValue = "MeasuredValue"
+
 var registry = map[string]Spec{
 	On: {Go: "On", Kind: KindBool, Writable: true, Matter: &Matter{
 		Cluster: "On/Off", ClusterID: 0x0006, Attribute: "OnOff", AttributeID: 0x0000,
@@ -128,10 +130,10 @@ var registry = map[string]Spec{
 		Cluster: "Level Control", ClusterID: 0x0008, Attribute: "CurrentLevel", AttributeID: 0x0000,
 	}},
 	Temperature: {Go: "Temperature", Kind: KindNumber, Min: -273.15, Max: 1000, Unit: "°C", Matter: &Matter{
-		Cluster: "Temperature Measurement", ClusterID: 0x0402, Attribute: "MeasuredValue", AttributeID: 0x0000,
+		Cluster: "Temperature Measurement", ClusterID: 0x0402, Attribute: measuredValue, AttributeID: 0x0000,
 	}},
 	Humidity: {Go: "Humidity", Kind: KindNumber, Min: 0, Max: 100, Unit: "%", Matter: &Matter{
-		Cluster: "Relative Humidity Measurement", ClusterID: 0x0405, Attribute: "MeasuredValue", AttributeID: 0x0000,
+		Cluster: "Relative Humidity Measurement", ClusterID: 0x0405, Attribute: measuredValue, AttributeID: 0x0000,
 	}},
 	Open: {Go: "Open", Kind: KindBool, Matter: &Matter{
 		Cluster: "Boolean State", ClusterID: 0x0045, Attribute: "StateValue", AttributeID: 0x0000, Inverted: true,
@@ -153,7 +155,7 @@ var registry = map[string]Spec{
 		Cluster: "Thermostat", ClusterID: 0x0201, Attribute: "SystemMode", AttributeID: 0x001C,
 	}},
 	Illuminance: {Go: "Illuminance", Kind: KindNumber, Min: 0, Max: 3_576_000, Unit: "lux", Matter: &Matter{
-		Cluster: "Illuminance Measurement", ClusterID: 0x0400, Attribute: "MeasuredValue", AttributeID: 0x0000,
+		Cluster: "Illuminance Measurement", ClusterID: 0x0400, Attribute: measuredValue, AttributeID: 0x0000,
 	}},
 	Locked: {Go: "Locked", Kind: KindBool, Writable: true, NoEndWrite: true, Settle: 30 * time.Second, Matter: &Matter{
 		Cluster: "Door Lock", ClusterID: 0x0101, Attribute: "LockState", AttributeID: 0x0000,
