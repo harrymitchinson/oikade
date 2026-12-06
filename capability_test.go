@@ -43,7 +43,11 @@ func TestTheConstantsAreTheRegistrys(t *testing.T) {
 		values = append(values, c.value)
 	}
 	slices.Sort(values)
-	if names := capability.Names(); !slices.Equal(values, names) {
+	// A light's colour is its Color, a field rather than a constant, and its parts have neither.
+	names := slices.DeleteFunc(capability.Names(), func(n string) bool {
+		return n == capability.Color || capability.PartOf(n) != ""
+	})
+	if !slices.Equal(values, names) {
 		t.Errorf("the constants are %v, and the registry has %v", values, names)
 	}
 }
@@ -80,7 +84,7 @@ func TestAWriteReachesTheEngineWhole(t *testing.T) {
 		"a room's lights": {
 			room("hall", Lights).On.To(false),
 			engine.Set{
-				Room: "hall", DeviceTypes: []devicetype.Type{devicetype.OnOffLight, devicetype.DimmableLight},
+				Room: "hall", DeviceTypes: lights,
 				Capability: "on", Value: false,
 			},
 		},

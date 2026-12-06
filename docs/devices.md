@@ -182,6 +182,8 @@ In your code, each type is a struct with the capabilities a device of it always 
 | Type | |
 |---|---|
 | `OnOffLight`, `DimmableLight` | A light |
+| `ColorTemperatureLight` | A light that shows whites, warm to cool |
+| `ExtendedColorLight` | A light that shows whites and colours |
 | `OnOffPlugInUnit`, `DimmablePlugInUnit` | A plug |
 | `MountedOnOffControl` | A switch in the wall |
 | `MountedDimmableLoadControl` | A dimmer in the wall |
@@ -192,7 +194,7 @@ Which one a device is comes from the first of these that says:
 2. **Its plugin, if the plugin knows.** A Zigbee2MQTT light is an `OnOffLight`, or a `DimmableLight` with a brightness, and any plugin may report one. A Zigbee2MQTT switch doesn't say, because a relay can't tell what it switches.
 3. **Its capabilities.** A device with `brightness` is a `DimmableLight`, and one without an `OnOffPlugInUnit`, because a bare relay could be driving anything.
 
-A dimmable type needs `brightness`, and an on/off type on a device that has it leaves dimming out of Matter. Hardware that hasn't reported takes any of the six, and once it does, a type it can't be falls back as above.
+A dimmable type needs `brightness`, a `ColorTemperatureLight` `color-temperature` too, and an `ExtendedColorLight` `hue` and `saturation` as well. A type your code gives the hardware that it can't be fails the deploy. One its plugin gives it falls back to the light it can be, and a dimmable type to its on/off sibling. An on/off type on a device that dims leaves dimming out of Matter, and a line that says `DimmableLight` for a colour bulb stays one, with no `Color`, until your code says otherwise. Hardware that hasn't reported takes any of the eight.
 
 Every other type follows from the capabilities, so in an `oikade.Device` line it says which capabilities the hardware must have:
 
@@ -219,6 +221,8 @@ Plugins translate to and from a set of capabilities named as a person would say 
 | `setpoint` | The temperature a heater aims for, °C | Thermostat, heating only. The setpoint is OccupiedHeatingSetpoint, from 5 to 35 °C, `on` is SystemMode Off or Heat, and `temperature` is LocalTemperature. With a `mode`, a Room Air Conditioner instead |
 | `mode` | What an air conditioner does while it's on: `auto`, `heat`, `cool`, `dry` or `fan` | With a `setpoint` and an `on`, a Room Air Conditioner: a Thermostat with heating, cooling and auto, and an On/Off with DeadFrontBehavior. Without them, not shown |
 | `position` | How far closed a blind is: 0% open, 100% closed | Window Covering, lift only |
+| `color-temperature` | The white a light shows, in kelvin, and `null` while it shows a colour | Not yet: a colour light is a Dimmable Light on the bridge |
+| `hue`, `saturation` | A light's colour, in degrees and percent | Not yet, as for `color-temperature` |
 | `locked` | True while a lock's bolt is fully thrown | Door Lock, with no PINs or users |
 
 Some of them behave in ways worth knowing:

@@ -231,7 +231,7 @@ func (p *Plugin) SetDevices(ctx context.Context, devices []contract.DeviceReport
 		}
 		seen[d.ID] = true
 		for _, c := range d.Capabilities {
-			if _, ok := capability.Lookup(c); !ok {
+			if !capability.Reportable(c) {
 				return fmt.Errorf("device %s: unknown capability %s", d.ID, c)
 			}
 		}
@@ -320,7 +320,7 @@ func (p *Plugin) SetDiscovered(ctx context.Context, discovered []contract.Discov
 		}
 		seen[d.ID] = true
 		for _, c := range d.Capabilities {
-			if _, ok := capability.Lookup(c); !ok {
+			if !capability.Reportable(c) {
 				return fmt.Errorf("discovered device %s: unknown capability %s", d.ID, c)
 			}
 		}

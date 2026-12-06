@@ -70,7 +70,18 @@ const (
 	Mode = contract.Mode
 	// Illuminance is the light level in lux.
 	Illuminance = contract.Illuminance
+	// ColorTemperature is the white a light shows, in kelvin. A light showing a colour has none.
+	ColorTemperature = contract.ColorTemperature
+	// Hue is a light's colour's hue, in degrees.
+	Hue = contract.Hue
+	// Saturation is a light's colour's saturation, in percent.
+	Saturation = contract.Saturation
 )
+
+// Color is a light's colour as a home writes it, one of its Parts: a white, written as its
+// ColorTemperature, or a colour, written as its Hue and Saturation, each a LightColor. A device
+// doesn't report it: its colour is what its parts show (Shown).
+const Color = "color"
 
 // ModeNames are Mode's names, in the order that gives each its number. The list is append-only.
 var ModeNames = []string{contract.ModeAuto, contract.ModeHeat, contract.ModeCool, contract.ModeDry, contract.ModeFan}
@@ -84,6 +95,8 @@ const (
 	// KindName is one of a few names, such as a mode. Each has a fixed number, its index in Names,
 	// which is what claims hold and metrics export, so Names is append-only.
 	KindName Kind = "Name"
+	// KindColor is a LightColor, which claims hold as its Float.
+	KindColor Kind = "Color"
 )
 
 // Spec describes a capability's type and valid range.
@@ -110,6 +123,8 @@ type Spec struct {
 	// Half of it, and 0.5 at most, is how far a report may be from a write and still be it (Near).
 	// Zero is none: a Follow of it gives its own.
 	Step float64
+	// Parts are what a KindColor capability is written as, and read from.
+	Parts []string
 }
 
 // Matter is a Matter cluster's attribute.
@@ -157,6 +172,10 @@ var registry = map[string]Spec{
 	Illuminance: {Go: "Illuminance", Kind: KindNumber, Min: 0, Max: 3_576_000, Unit: "lux", Matter: &Matter{
 		Cluster: "Illuminance Measurement", ClusterID: 0x0400, Attribute: measuredValue, AttributeID: 0x0000,
 	}},
+	ColorTemperature: {Go: "ColorTemperature", Kind: KindNumber, Writable: true, Min: 1000, Max: 20000, Unit: "K"},
+	Hue:              {Go: "Hue", Kind: KindNumber, Writable: true, Min: 0, Max: 360, Unit: "°", Step: 1},
+	Saturation:       {Go: "Saturation", Kind: KindNumber, Writable: true, Min: 0, Max: 100, Unit: "%", Step: 1},
+	Color:            {Go: "Color", Kind: KindColor, Writable: true, Parts: []string{ColorTemperature, Hue, Saturation}},
 	Locked: {Go: "Locked", Kind: KindBool, Writable: true, NoEndWrite: true, Settle: 30 * time.Second, Matter: &Matter{
 		Cluster: "Door Lock", ClusterID: 0x0101, Attribute: "LockState", AttributeID: 0x0000,
 	}},
@@ -219,6 +238,14 @@ func Validate(name string, v any) (any, error) {
 			return nil, fmt.Errorf("%s is one of %s, not %q", name, strings.Join(s.Names, ", "), n)
 		}
 		return n, nil
+	case KindColor:
+		switch c := v.(type) {
+		case LightColor:
+			return c, c.check()
+		case string:
+			return ParseColor(c)
+		}
+		return nil, fmt.Errorf("%s takes White(kelvin) or HS(hue, saturation), got %T", name, v)
 	default:
 		f, ok := toFloat(v)
 		if !ok {
@@ -274,8 +301,17 @@ const tolerance = 0.5
 
 // Near reports whether a number reported for a capability is one written to it, allowing for the
 // rounding drivers do: within half a step of it, and never more than tolerance, so a setpoint turned
-// up by its 0.5 °C step is still a change.
+// up by its 0.5 °C step is still a change. A colour temperature is within half a mired, and a colour
+// as NearColor says.
 func Near(name string, reported, wrote float64) bool {
+	switch name {
+	case ColorTemperature:
+		return nearMireds(reported, wrote)
+	case Color:
+		r, ok := ColorOf(reported)
+		w, ok2 := ColorOf(wrote)
+		return ok && ok2 && NearColor(r, w)
+	}
 	tol := tolerance
 	if s, ok := Lookup(name); ok && s.Step > 0 {
 		tol = min(tol, s.Step/2)
@@ -283,10 +319,12 @@ func Near(name string, reported, wrote float64) bool {
 	return math.Abs(reported-wrote) <= tol
 }
 
-// Float converts a validated value to a float64 for metrics and claims: bools become 0 or 1, and a
-// name its number.
+// Float converts a validated value to a float64 for metrics and claims: bools become 0 or 1, a
+// name its number, and a colour its Float.
 func Float(v any) float64 {
 	switch v := v.(type) {
+	case LightColor:
+		return v.Float()
 	case bool:
 		if v {
 			return 1

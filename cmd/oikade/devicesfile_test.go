@@ -109,6 +109,10 @@ func TestTypesNamesEachDeviceFromItsApp(t *testing.T) {
 		{ID: "1002a9b9e2", Driver: "plugin/ewelink", Capabilities: []string{"on"}},
 		{ID: "0x9", Driver: "plugin/hue"},
 		{ID: "0x8", Driver: "plugin/hue", Removed: true, Capabilities: []string{"on"}},
+		{ID: "0xa", Driver: "plugin/hue", DeviceType: devicetype.ExtendedColorLight,
+			Capabilities: []string{"on", "brightness", "color-temperature", "hue", "saturation", "link-quality"}},
+		{ID: "0xb", Driver: "plugin/hue", DeviceType: devicetype.DimmableLight,
+			Capabilities: []string{"on", "brightness", "color-temperature", "hue", "saturation"}},
 	}}
 	devices, unknown := toAdd(list)
 	want := []newDevice{
@@ -117,6 +121,8 @@ func TestTypesNamesEachDeviceFromItsApp(t *testing.T) {
 			more: []string{"link-quality"},
 		},
 		{name: "1002a9b9e2", key: "ewelink/1002a9b9e2", typ: devicetype.OnOffPlugInUnit},
+		{name: "0xa", key: "hue/0xa", typ: devicetype.ExtendedColorLight, more: []string{"link-quality"}},
+		{name: "0xb", key: "hue/0xb", typ: devicetype.DimmableLight, more: []string{"color"}},
 	}
 	if len(devices) != len(want) || len(unknown) != 1 || unknown[0].Key() != "hue/0x9" {
 		t.Fatalf("got %+v, and %v", devices, unknown)

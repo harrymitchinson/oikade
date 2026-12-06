@@ -28,6 +28,8 @@ const (
 	Number
 	// Name is one of Settings.Names names, held as its number: 0 up to, not including, Names.
 	Name
+	// Color is a light's colour, held as its capability.LightColor's Float.
+	Color
 )
 
 // Level orders claims. A higher level always wins.
@@ -139,10 +141,12 @@ func (s Settings) Validate() error {
 		if !s.NoDefault && !s.isName(s.Default) {
 			errs = append(errs, fmt.Errorf("default %v isn't one of the %d names", s.Default, s.Names))
 		}
-		// A limit counts the time a device is on, which a name has no part in.
-		if s.MinimumOn != 0 || s.MaximumOn != 0 || s.MinimumOff != 0 || s.MaximumStartsPerDay != 0 {
-			errs = append(errs, errors.New("limits need a bool, and this capability is one of some names"))
+		errs = append(errs, s.noLimits("one of some names"))
+	case Color:
+		if _, ok := capability.ColorOf(s.Default); !s.NoDefault && !ok {
+			errs = append(errs, fmt.Errorf("default %v isn't a colour", s.Default))
 		}
+		errs = append(errs, s.noLimits("a colour"))
 	default:
 		errs = append(errs, fmt.Errorf("unknown kind %d", s.Kind))
 	}
@@ -162,6 +166,15 @@ func (s Settings) Validate() error {
 		errs = append(errs, errors.New("maximumOn must not be shorter than minimumOn"))
 	}
 	return errors.Join(errs...)
+}
+
+// noLimits refuses limits on a capability that isn't a bool, which is what: a limit counts the time a
+// device is on, which a name or a colour has no part in.
+func (s Settings) noLimits(what string) error {
+	if s.MinimumOn != 0 || s.MaximumOn != 0 || s.MinimumOff != 0 || s.MaximumStartsPerDay != 0 {
+		return fmt.Errorf("limits need a bool, and this capability is %s", what)
+	}
+	return nil
 }
 
 // Claim is one source's claim on the capability. A source has at most one claim.
@@ -258,10 +271,14 @@ type Arbiter struct {
 	settings Settings
 	clock    Clock
 	st       State
-	// covers is the part of a number's range the device covers, or nil for all of it. It's the
-	// driver's to say, so it isn't saved.
-	covers *capability.Range
+	// fits is what the device can be of a value, and the limit that holds it there, or nil for any
+	// value. It's the driver's to say, so it isn't saved.
+	fits Fit
 }
+
+// Fit is what a device can be of v, and the limit that holds it there, if one does: a value past
+// the range it covers is its end.
+type Fit func(v float64) (float64, Limit)
 
 // New returns an arbiter that continues from st, which may be the zero State.
 func New(s Settings, c Clock, st State) (*Arbiter, error) {
@@ -282,25 +299,35 @@ func (a *Arbiter) State() State { return a.st.clone() }
 // whole range.
 func (a *Arbiter) Covers(r *capability.Range) {
 	if r == nil {
-		a.covers = nil
+		a.fits = nil
 		return
 	}
-	c := *r
-	a.covers = &c
+	a.fits = Within(*r)
 }
 
-// fit is v within the range the device covers, and the end that holds it, if one does.
-func (a *Arbiter) fit(v float64) (float64, Limit) {
-	if a.covers == nil {
+// Fits says what the device can be of each value, as Covers does for a range, for a value that isn't
+// a plain number, such as a colour. Nil is any value.
+func (a *Arbiter) Fits(f Fit) { a.fits = f }
+
+// Within is the Fit of a range: a value past it is its end.
+func Within(r capability.Range) Fit {
+	return func(v float64) (float64, Limit) {
+		switch f := r.Fit(v); {
+		case f < v:
+			return f, RangeMax
+		case f > v:
+			return f, RangeMin
+		}
 		return v, NoLimit
 	}
-	switch f := a.covers.Fit(v); {
-	case f < v:
-		return f, RangeMax
-	case f > v:
-		return f, RangeMin
+}
+
+// fit is v as the device can be it, and the limit that holds it there, if one does.
+func (a *Arbiter) fit(v float64) (float64, Limit) {
+	if a.fits == nil {
+		return v, NoLimit
 	}
-	return v, NoLimit
+	return a.fits(v)
 }
 
 func (a *Arbiter) checkValue(v float64) error {
@@ -312,6 +339,9 @@ func (a *Arbiter) checkValue(v float64) error {
 	}
 	if a.settings.Kind == Name && !a.settings.isName(v) {
 		return fmt.Errorf("value %v is not one of the %d names", v, a.settings.Names)
+	}
+	if _, ok := capability.ColorOf(v); a.settings.Kind == Color && !ok {
+		return fmt.Errorf("value %v is not a colour", v)
 	}
 	return nil
 }

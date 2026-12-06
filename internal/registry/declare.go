@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"oikade.dev/internal/capability"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/driver"
 	"oikade.dev/internal/ident"
@@ -176,7 +177,7 @@ func reports(e Device, d Declaration) error {
 	}
 	var lacks []string
 	for _, c := range d.Capabilities {
-		if !slices.Contains(e.Capabilities, c) {
+		if !capability.Takes(e.Capabilities, c, nil) {
 			lacks = append(lacks, c)
 		}
 	}

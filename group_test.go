@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"oikade.dev/internal/capability"
-	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/engine"
 	"oikade.dev/internal/host/wire"
 )
@@ -257,7 +256,6 @@ func TestARoomsDecisionLeavesOutDevicesWithTheirOwn(t *testing.T) {
 	})
 	control := controlOf(h.manifest())
 	room := control["hall on"]
-	lights := []devicetype.Type{devicetype.OnOffLight, devicetype.DimmableLight}
 	if room.Room != "hall" || !slices.Equal(room.DeviceTypes, lights) {
 		t.Errorf("the room's setting is %+v", room)
 	}
@@ -358,6 +356,9 @@ func TestATypedNilMemberIsAMistake(t *testing.T) {
 func TestEveryCapabilityIsAGroupsField(t *testing.T) {
 	for _, name := range capability.Names() {
 		spec, _ := capability.Lookup(name)
+		if capability.PartOf(name) != "" {
+			continue
+		}
 		field, ok := reflect.TypeFor[Group]().FieldByName(spec.Go)
 		if !ok {
 			t.Errorf("Group has no %s", spec.Go)

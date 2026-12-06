@@ -672,6 +672,9 @@ func (e *Engine) handle(ctx context.Context, r report) {
 	for _, u := range changes {
 		e.outside(u, r.seq)
 	}
+	if u, ok := e.colorShown(dev, changes); ok {
+		e.outside(u, r.seq)
+	}
 	now := e.Clock.Now()
 	e.observeAverages(changes, now)
 	evaluated := false
@@ -933,7 +936,7 @@ func (e *Engine) actSets(ctx context.Context, key ident.ID, sets []action) (ok b
 		for _, dev := range e.Store.Room(a.room) {
 			snap, found := e.Store.Get(dev)
 			switch {
-			case !found || !snap.Discovered || !slices.Contains(snap.Info.Capabilities, a.capability):
+			case !found || !snap.Discovered || !capability.Takes(snap.Info.Capabilities, a.capability, a.value):
 			case !snap.OfTypes(a.types):
 				others = append(others, otherType(dev, snap))
 			case !snap.Ranks(a.capability, ruleSource(key.Name)):

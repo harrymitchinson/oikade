@@ -840,7 +840,7 @@ func (e *Engine) joined(hs *holdState, st HoldState, active bool, end *HoldTarge
 		// One not discovered yet, or without the capability, joins once it's discovered with it. A
 		// group's member that isn't on record yet is written once it is.
 		if snap, _ := e.Store.Get(dev); !slices.Contains(hs.held, dev) && snap.Discovered &&
-			slices.Contains(snap.Info.Capabilities, t.Capability) {
+			capability.Takes(snap.Info.Capabilities, t.Capability, t.Value) {
 			joined = append(joined, dev)
 		}
 	}
@@ -920,7 +920,7 @@ func (e *Engine) applyHold(ctx context.Context, key ident.ID, t HoldTarget, star
 			retry, failed = max(retry, retryUndiscovered), fmt.Errorf("device %s isn't discovered", dev.Name)
 			continue
 		}
-		if err := e.Setter.Set(ctx, dev, driver.Write{Capability: t.Capability, Value: value, By: ruleSource(key.Name)}); err != nil {
+		if err := e.set(ctx, dev, driver.Write{Capability: t.Capability, Value: value, By: ruleSource(key.Name)}); err != nil {
 			if ctx.Err() == nil {
 				log.Error("Failed to write hold", "err", err, "device", ref(dev))
 			}
@@ -943,7 +943,7 @@ func (e *Engine) roomTargets(ctx context.Context, key ident.ID, t HoldTarget, st
 	for _, dev := range e.roomMembers(t) {
 		snap, ok := e.Store.Get(dev)
 		waiting = waiting || !ok || !snap.Discovered
-		if !ok || !snap.Discovered || !slices.Contains(snap.Info.Capabilities, t.Capability) {
+		if !ok || !snap.Discovered || !capability.Takes(snap.Info.Capabilities, t.Capability, t.Value) {
 			continue
 		}
 		if !snap.OfTypes(t.DeviceTypes) {

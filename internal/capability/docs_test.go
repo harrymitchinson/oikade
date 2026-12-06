@@ -24,10 +24,17 @@ func table() string {
 	b.WriteString("A `name` capability's value is one of its names. The number in brackets after each is what claims ")
 	b.WriteString("hold and the `oikade_capability_value` gauge exports, and names are only ever added, so a number ")
 	b.WriteString("keeps its name.\n\n")
+	b.WriteString("A light's colour is one value in a home, `color`, written as `White(kelvin)` or `HS(hue, saturation)`. ")
+	b.WriteString("A device doesn't report it: a plugin reports its parts, `color-temperature` while the light shows a white, ")
+	b.WriteString("and `hue` and `saturation`.\n\n")
 	b.WriteString("| Name | In a home | Type | Range | Writable | Matter |\n|---|---|---|---|---|---|\n")
 	for _, name := range Names() {
 		s := registry[name]
 		kind, span := "bool", ""
+		home := fmt.Sprintf("`oikade.%s`", s.Go)
+		if part := PartOf(name); part != "" {
+			home = fmt.Sprintf("in `oikade.%s`", registry[part].Go)
+		}
 		switch s.Kind {
 		case KindNumber:
 			kind = "number"
@@ -39,6 +46,8 @@ func table() string {
 				names = append(names, fmt.Sprintf("`%s` (%d)", n, i))
 			}
 			span = strings.Join(names, ", ")
+		case KindColor:
+			kind, span = "colour", "`White(kelvin)` or `HS(hue, saturation)`"
 		}
 		writable := ""
 		if s.Writable {
@@ -51,7 +60,7 @@ func table() string {
 				matter += ", inverted"
 			}
 		}
-		fmt.Fprintf(&b, "| `%s` | `oikade.%s` | %s | %s | %s | %s |\n", name, s.Go, kind, span, writable, matter)
+		fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s | %s |\n", name, home, kind, span, writable, matter)
 	}
 	return b.String()
 }
@@ -79,6 +88,8 @@ func TestEveryCapabilityButLinkQualityHasAMatterAttribute(t *testing.T) {
 	for _, name := range Names() {
 		m := registry[name].Matter
 		switch {
+		case name == Color || PartOf(name) == Color:
+			// Color Control comes with the bridge's colour lights (OIK-22).
 		case name == LinkQuality && m != nil:
 			t.Errorf("%s has a Matter attribute", name)
 		case name != LinkQuality && (m == nil || m.Cluster == "" || m.Attribute == "" || m.ClusterID == 0):

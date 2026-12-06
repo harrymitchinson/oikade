@@ -12,8 +12,8 @@ import (
 )
 
 // Group is some devices together, from Home.Group or Home.Room, with a field for each capability. A
-// group's capability is a Bool, a Number or a Choice that a decision, a flow's Set and a trigger take,
-// and a Bool's Any and All are conditions:
+// group's capability is a Bool, a Number, a Choice or a Color that a decision and a flow's Set take,
+// all but a Color are triggers, and a Bool's Any and All are conditions:
 //
 //	radiators := home.Group("radiators", BedroomRadiator, StudyRadiator, KitchenRadiator)
 //	home.Decide(radiators.Setpoint).Case("windows-open", 7, windows.Open.Any()).Default(18)
@@ -39,6 +39,8 @@ type Group struct {
 	Illuminance Number
 
 	Mode Choice
+
+	Color Color
 }
 
 // group is what a group's capabilities know of it.
@@ -170,6 +172,8 @@ func (g *group) fields() Group {
 			*f = Number{Device: g.name, Capability: Capability[float64](capabilityNamed(v.Type().Field(i).Name)), g: g}
 		case *Choice:
 			*f = Choice{Device: g.name, Capability: Capability[ClimateMode](capabilityNamed(v.Type().Field(i).Name)), g: g}
+		case *Color:
+			*f = Color{Device: g.name, Capability: colorCapability, g: g}
 		}
 	}
 	return out
@@ -182,6 +186,7 @@ func capabilityNamed(field string) string {
 		"Brightness": string(Brightness), "Temperature": string(Temperature), "Humidity": string(Humidity),
 		"Battery": string(Battery), "LinkQuality": string(LinkQuality), "Setpoint": string(Setpoint),
 		"Position": string(Position), "Illuminance": string(Illuminance), "Mode": string(Mode),
+		"Color": string(colorCapability),
 	}[field]
 	if !ok {
 		panic("no capability for Group." + field)
@@ -219,6 +224,8 @@ func fieldCapabilities(v reflect.Value) []string {
 		case Number:
 			out = append(out, string(c.Capability))
 		case Choice:
+			out = append(out, string(c.Capability))
+		case Color:
 			out = append(out, string(c.Capability))
 		}
 	}

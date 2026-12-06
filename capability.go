@@ -4,12 +4,62 @@ import (
 	"errors"
 
 	"oikade.dev/contract/v1"
+	"oikade.dev/internal/capability"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/engine"
 )
 
-// Value is what a capability holds: a bool, a number or a ClimateMode.
-type Value interface{ bool | float64 | ClimateMode }
+// Value is what a capability holds: a bool, a number, a ClimateMode or a LightColor.
+type Value interface {
+	bool | float64 | ClimateMode | LightColor
+}
+
+// LightColor is a light's colour: a white, from White, or a colour, from HS. A light's Color takes
+// one, and oikade check refuses one past its range.
+type LightColor struct {
+	white                   bool
+	kelvin, hue, saturation float64
+}
+
+// White is the white of a colour temperature, in kelvin from 1000 to 20000: 2700 is a warm white,
+// and 6500 daylight. A light that goes no warmer, or no cooler, shows the nearest it can, and a
+// light with no colour temperature shows that white's colour.
+func White(kelvin float64) LightColor { return LightColor{white: true, kelvin: kelvin} }
+
+// HS is the colour of a hue, in degrees from 0 to 360, and a saturation, in percent: HS(0, 100) is
+// red, and HS(240, 40) a pale blue. A light with no hue takes none.
+func HS(hue, saturation float64) LightColor { return LightColor{hue: hue, saturation: saturation} }
+
+// String is the colour as you write it, such as White(2700) or HS(230, 70).
+func (c LightColor) String() string { return c.internal().String() }
+
+// MarshalText is String, which a decision's Default is saved as.
+func (c LightColor) MarshalText() ([]byte, error) { return []byte(c.String()), nil }
+
+func (c LightColor) internal() capability.LightColor {
+	if c.white {
+		return capability.White(c.kelvin)
+	}
+	return capability.HS(c.hue, c.saturation)
+}
+
+// public is a value as a home holds it: a mode's name is a ClimateMode, and a colour a LightColor.
+func public(v any) any {
+	switch v := v.(type) {
+	case string:
+		return ClimateMode(v)
+	case capability.LightColor:
+		return publicColor(v)
+	}
+	return v
+}
+
+func publicColor(c capability.LightColor) LightColor {
+	if c.White {
+		return White(c.Kelvin)
+	}
+	return HS(c.Hue, c.Saturation)
+}
 
 // ClimateMode is what an air conditioner or heat pump does while it's on: one of ModeAuto, ModeHeat,
 // ModeCool, ModeDry and ModeFan. Off isn't one: On is.
@@ -63,6 +113,10 @@ const (
 	Illuminance Capability[float64] = contract.Illuminance
 )
 
+// colorCapability is a light's Color's capability. A light reports its parts, colour temperature,
+// hue and saturation, and a home writes them as one.
+const colorCapability Capability[LightColor] = capability.Color
+
 // Bool is one capability of one device that's true or false, such as PorchLight.On. oikade types
 // writes one for each such capability each of your devices has, so that naming a capability the
 // device doesn't have, or a value of the wrong type, doesn't compile. A Bool is a condition, true
@@ -100,6 +154,32 @@ type Choice struct {
 	Capability Capability[ClimateMode]
 	g          *group
 }
+
+// Color is a light's colour, such as LoungeLamp.Color, which is a white or a colour: White(2700) or
+// HS(230, 70). oikade types writes one for a light with a colour temperature, a hue or both, which it
+// is written as. A decision, a flow's Set, a look and a scene take it, as one value, so a white and a
+// colour never fight:
+//
+//	home.Decide(LoungeLamp.Color).
+//		Case("evening", oikade.White(2700), oikade.Daily("19:00", "07:00")).
+//		Default(oikade.White(4000))
+//
+// A room's or group's HS leaves out a light with no hue.
+type Color struct {
+	// Device is the device's key, such as hue/0x2, or the group's or room's name for a group's
+	// colour.
+	Device     string
+	Capability Capability[LightColor]
+	g          *group
+}
+
+// String is its ref, such as hardware/hue/0x2/color, or room/lounge/color for a room's.
+func (c Color) String() string { return c.handle().ref() }
+
+// To is a write of v to the light, or to the group's lights: a flow's Set.
+func (c Color) To(v LightColor) Write { return c.handle().set(v) }
+
+func (c Color) handle() handle { return handle{c.Device, string(c.Capability), c.g} }
 
 // String is its ref, such as hardware/hue/0x2/on, or group/radiators/setpoint for a group's.
 func (b Bool) String() string { return b.handle().ref() }
@@ -168,8 +248,11 @@ func (c Choice) checkChange() error { return checkGroup(c.handle()) }
 
 // raw is a value as the engine holds it: a ClimateMode is its name.
 func raw(v any) any {
-	if m, ok := v.(ClimateMode); ok {
-		return string(m)
+	switch v := v.(type) {
+	case ClimateMode:
+		return string(v)
+	case LightColor:
+		return v.internal()
 	}
 	return v
 }
@@ -204,8 +287,8 @@ type Kind struct {
 
 // The kinds a room's devices fall into, by device type.
 var (
-	// Lights are the on/off and dimmable lights.
-	Lights = Kinds(OnOffLight{}, DimmableLight{})
+	// Lights are the on/off, dimmable and colour lights.
+	Lights = Kinds(OnOffLight{}, DimmableLight{}, ColorTemperatureLight{}, ExtendedColorLight{})
 	// Plugs are the plug-in units and the mounted controls: whatever is wired to a relay or an outlet.
 	Plugs = Kinds(OnOffPlugInUnit{}, DimmablePlugInUnit{}, MountedOnOffControl{}, MountedDimmableLoadControl{})
 	// Heaters are the heaters and thermostats.

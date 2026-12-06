@@ -332,6 +332,7 @@ func importName(f *ast.File) (string, bool) {
 func goKind(k capability.Kind) string {
 	return map[capability.Kind]string{
 		capability.KindBool: "Bool", capability.KindNumber: "Number", capability.KindName: "Choice",
+		capability.KindColor: "Color",
 	}[k]
 }
 

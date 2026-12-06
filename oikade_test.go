@@ -1022,7 +1022,6 @@ func TestMetaHasTheLimitsOfTheHomesDecision(t *testing.T) {
 
 // A room's setting is a device's there of its kinds, and not a plug's beside it.
 func TestMetaHasTheRoomsSettingForItsKinds(t *testing.T) {
-	lights := []devicetype.Type{devicetype.OnOffLight, devicetype.DimmableLight}
 	dusk := control.Entry{Capability: "on", Lines: []string{"Rule/hall on dusk"}}
 	settings := []wire.DeviceControl{{Room: "hall", DeviceTypes: lights, Entry: dusk}}
 	device := func(name string, t devicetype.Type) wire.Device {

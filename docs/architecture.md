@@ -219,12 +219,13 @@ A device is its key, its hardware (OIK-395): a plugin's device is `<plugin>/<id>
 - **A home's `Control` arrives in the process's `hello`,** and overlays them by capability. It's saved first, in its own namespace, so a host that restarts arbitrates what the last code said before any process attaches.
 - **A process only adds and changes settings** (`inventory.takeHome`), and a process turned away has no say. Dropping one ends its claims, so that waits for the version to settle (`deployer.removals`), and a deploy that would end a Safety claim that way is refused without `--allow-safety`.
 - **A deploy refuses declarations that take a device out of a Safety case's room write,** by its room or type (`inventory.leavingSafety`), comparing each case with the same one in the old version.
+- **A light's colour is one arbiter,** `color` (`capability.Color`), over three capabilities. Its claims hold a `capability.LightColor` packed into the claim's one number (`LightColor.Float`), so claims and saved state keep their shape. Its known value is what the light's parts show (`capability.Shown`): a white while `color-temperature` has a value, else its hue and saturation. A report that changes any part is one report of the colour (`Engine.colorShown`), and `Engine.set` writes a colour as its parts, as one set. `colorFit` brings a white within the light's range of colour temperature, as `Arbiter.Covers` does a number.
 
 ### `oikade types`
 
 `oikade types` appends to the home's devices file (`cmd/oikade/devicesfile.go`) a line for each device on record that the home's code doesn't name, as the home's declarations would make it (`registry.Declaring`), and never changes what's there. The hardware named is what an `oikade.Device` call in the package names, read from its source, and what the manifest of the home it builds declares, or its source when it doesn't build. Names are the app's, made Go names (`ident.GoName`), and one that's taken ends with a hash of the hardware's ref.
 
-Each line's type is a device type's Go type, with the capabilities it always has (`devicetype.Has`), or a struct of one and an `oikade.Bool`, `oikade.Number` or `oikade.Choice` for each other capability, named by the capability registry's `Go` name, so the compiler checks what a home names. `oikade dev` and `oikadetest` simulate the lines the home's inventory carries (`simhome.Declared`), by key, as the host does.
+Each line's type is a device type's Go type, with the capabilities it always has (`devicetype.Has`), or a struct of one and an `oikade.Bool`, `oikade.Number`, `oikade.Choice` or `oikade.Color` for each other capability, named by the capability registry's `Go` name, so the compiler checks what a home names. `oikade dev` and `oikadetest` simulate the lines the home's inventory carries (`simhome.Declared`), by key, as the host does.
 
 ## Plugins
 

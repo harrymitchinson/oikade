@@ -10,6 +10,8 @@ import (
 
 func TestOf(t *testing.T) {
 	on, dim := []string{capability.On}, []string{capability.On, capability.Brightness}
+	white := []string{capability.On, capability.Brightness, capability.ColorTemperature}
+	colour := []string{capability.On, capability.Brightness, capability.ColorTemperature, capability.Hue, capability.Saturation}
 	for name, tc := range map[string]struct {
 		yours, drivers Type
 		caps           []string
@@ -37,6 +39,12 @@ func TestOf(t *testing.T) {
 		"a mode alone is no air conditioner": {"", "", []string{capability.On, capability.Mode}, []Type{OnOffPlugInUnit}},
 		"an air conditioner needs an on":     {"", "", []string{capability.Mode, capability.Setpoint}, []Type{Thermostat}},
 		"a lock":                             {"", "", []string{capability.Locked, capability.Battery}, []Type{DoorLock}},
+		"a colour light":                     {"", ExtendedColorLight, colour, []Type{ExtendedColorLight}},
+		"a colour light with only white":     {"", ExtendedColorLight, white, []Type{ColorTemperatureLight}},
+		"a white light without its white":    {ColorTemperatureLight, "", dim, []Type{DimmableLight}},
+		"a colour light without brightness":  {"", ExtendedColorLight, append([]string{capability.On}, colour[2:]...), []Type{OnOffLight}},
+		"a colour light without white":       {"", ExtendedColorLight, []string{capability.On, capability.Brightness, capability.Hue, capability.Saturation}, []Type{DimmableLight}},
+		"yours stays dimmable with colour":   {DimmableLight, ExtendedColorLight, colour, []Type{DimmableLight}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := Of(tc.yours, tc.drivers, tc.caps); !slices.Equal(got, tc.want) {
@@ -51,8 +59,8 @@ func TestChoosable(t *testing.T) {
 		if !Choosable(typ) {
 			t.Errorf("%s isn't choosable", typ)
 		}
-		if sibling, ok := dimmed[typ]; ok && (!Choosable(sibling) || Dimmable(sibling)) {
-			t.Errorf("%s dims down to %s", typ, sibling)
+		if next, ok := fallback[typ]; ok && (!Choosable(next) || len(Lacks(next, Has(typ))) > 0 || len(Has(next)) >= len(Has(typ))) {
+			t.Errorf("%s falls back to %s", typ, next)
 		}
 	}
 	for _, typ := range []Type{"", OccupancySensor, "onofflight"} {

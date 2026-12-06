@@ -408,7 +408,7 @@ func (i *Instance) handleDevices(topic string, payload []byte) {
 		info := driver.Info{Found: d.Found, Error: d.Error, Product: ReportProduct(d)}
 		if d.Found {
 			for _, c := range d.Capabilities {
-				if _, ok := capability.Lookup(c); !ok {
+				if !capability.Reportable(c) {
 					i.rejectLocked(ReasonUnknownCapability, d.ID, topic)
 					continue
 				}
@@ -496,7 +496,7 @@ func (i *Instance) applyStateLocked(id string, state contract.State, at time.Tim
 	}
 	var updates []driver.Update
 	for _, name := range slices.Sorted(maps.Keys(state)) {
-		if _, ok := capability.Lookup(name); !ok {
+		if !capability.Reportable(name) {
 			i.rejectLocked(ReasonUnknownCapability, id, topic)
 			continue
 		}
@@ -604,7 +604,7 @@ func (i *Instance) validDiscoveredLocked(discovered []contract.DiscoveredDevice,
 		seen[d.ID] = true
 		var caps []string
 		for _, c := range d.Capabilities {
-			if _, ok := capability.Lookup(c); !ok {
+			if !capability.Reportable(c) {
 				i.rejectLocked(ReasonUnknownCapability, d.ID, topic)
 				continue
 			}

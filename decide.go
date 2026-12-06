@@ -404,6 +404,18 @@ func (d *Decision[T]) ends(h handle, entry *control.Entry) []error {
 	return nil
 }
 
+// values are the values the decision's lines and Default set, as the engine holds them.
+func (d *Decision[T]) values() []any {
+	var out []any
+	for _, l := range d.lines {
+		out = append(out, l.value)
+	}
+	if d.def != nil {
+		out = append(out, raw(*d.def))
+	}
+	return out
+}
+
 func (d *Decision[T]) compile(o Options) compiledDecision {
 	out := compiledDecision{errs: slices.Clone(d.mistakes)}
 	if d.ref == nil {
@@ -417,6 +429,9 @@ func (d *Decision[T]) compile(o Options) compiledDecision {
 		return out
 	}
 	if err := checkGroup(h); err != nil {
+		bad(err)
+	}
+	if err := checkColors(h, d.values()); err != nil {
 		bad(err)
 	}
 	entry := control.Entry{Capability: h.capability}

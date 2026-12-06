@@ -1063,8 +1063,14 @@ func limited(c api.Capability) string {
 	case "MaximumStartsPerDay":
 		return "out of starts for the day" + until
 	case control.RangeMin.String():
+		if c.Name == capability.Color {
+			return "the device goes no warmer"
+		}
 		return "the device goes no lower"
 	case control.RangeMax.String():
+		if c.Name == capability.Color {
+			return "the device goes no cooler"
+		}
 		return "the device goes no higher"
 	}
 	return "held by " + c.Limit + until

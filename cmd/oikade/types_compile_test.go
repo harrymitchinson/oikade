@@ -18,6 +18,8 @@ var homeDevices = []newDevice{
 	{name: "hallway", key: "hue/0x4", typ: devicetype.DimmableLight},
 	{name: "garden-door", key: "hue/0x5", typ: devicetype.ContactSensor, more: []string{"battery"}},
 	{name: "bedroom-ac", key: "toshibaac/ac1", room: "bedroom", typ: devicetype.RoomAirConditioner},
+	{name: "lounge-lamp", key: "hue/0x6", room: "lounge", typ: devicetype.ExtendedColorLight},
+	{name: "desk-strip", key: "hue/0x7", typ: devicetype.DimmableLight, more: []string{"color"}},
 }
 
 // homeWith is a home whose rules are body, which adds them to home.
@@ -72,6 +74,22 @@ func TestAHomeCompilesOnlyWithItsDevicesCapabilities(t *testing.T) {
 			}
 			r.Set(home.Room(oikade.Room("bedroom")).Mode.To(oikade.ModeFan))
 		}).At(oikade.Clock("14:00"))`},
+		"colours": {body: `
+		home.Decide(LoungeLamp.Color).
+			Case("evening", oikade.White(2700), oikade.Daily("19:00", "07:00")).
+			Default(oikade.White(4000))
+		home.Flow("party", func(r *oikade.FlowRun) {
+			r.Set(home.Room(oikade.Room("lounge"), oikade.Lights).Color.To(oikade.HS(300, 80)).UntilNext())
+			r.Set(DeskStrip.Color.To(oikade.HS(120, 100)))
+		}).At(oikade.Clock("21:00"))`},
+		"a colour as a number": {
+			body: `home.Flow("a", func(r *oikade.FlowRun) { r.Set(LoungeLamp.Color.To(2700)) })`,
+			want: "cannot use 2700",
+		},
+		"a colour temperature as a number": {
+			body: `home.Decide(LoungeLamp.ColorTemperature).Default(2700)`,
+			want: "LoungeLamp.ColorTemperature undefined",
+		},
 		"a misspelt mode": {
 			body: `home.Decide(BedroomAc.Mode).Default(oikade.ModeDyr)`,
 			want: "undefined: oikade.ModeDyr",

@@ -104,6 +104,8 @@ func (s *apiServer) status() api.Response {
 			c := api.Capability{Name: capName, Ref: ident.CapabilityRef(dev.Name, capName).String()}
 			if v, ok := snap.Values[capName]; ok {
 				c.Value = v
+			} else if shown, ok := capability.Shown(snap.Values); ok && capName == capability.Color {
+				c.Value = shown
 			}
 			if i := slices.IndexFunc(held, func(o control.Status) bool { return o.Capability == capName }); i >= 0 {
 				withControl(dev.Name, &c, held[i])

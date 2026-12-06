@@ -119,9 +119,7 @@ func (s Snapshot) Is(c Condition) bool {
 }
 
 func as[T Value](device, capability string, v any) T {
-	if name, ok := v.(string); ok {
-		v = ClimateMode(name)
-	}
+	v = public(v)
 	t, ok := v.(T)
 	if !ok {
 		panic(fmt.Sprintf("%s %s isn't a %T", device, capability, t))

@@ -220,10 +220,17 @@ func (h *Home) Value[T oikade.Value](c oikade.Ref[T]) (T, bool) {
 	return t, ok
 }
 
-// public is a value the simulated home holds as a home writes it: a mode's name is a ClimateMode.
+// public is a value the simulated home holds as a home writes it: a mode's name is a ClimateMode,
+// and a colour a LightColor.
 func public(v any) any {
-	if mode, ok := v.(string); ok {
-		return oikade.ClimateMode(mode)
+	switch v := v.(type) {
+	case string:
+		return oikade.ClimateMode(v)
+	case capability.LightColor:
+		if v.White {
+			return oikade.White(v.Kelvin)
+		}
+		return oikade.HS(v.Hue, v.Saturation)
 	}
 	return v
 }
@@ -237,11 +244,23 @@ func as[T oikade.Value](name string, v any) (T, bool) {
 	return t, ok
 }
 
-// Writes are what your automations have written, oldest first.
+// Writes are what your automations have written, oldest first. A colour, which a light takes as its
+// colour temperature, or its hue and saturation, is one write of its Color.
 func (h *Home) Writes() []Write {
 	writes := h.sim.Writes()
 	out := make([]Write, 0, len(writes))
-	for _, w := range writes {
+	for i := 0; i < len(writes); i++ {
+		w := writes[i]
+		switch w.Capability {
+		case capability.ColorTemperature:
+			w.Capability, w.Value = capability.Color, capability.White(w.Value.(float64))
+		case capability.Hue:
+			if i+1 < len(writes) && writes[i+1].Capability == capability.Saturation && writes[i+1].Device == w.Device &&
+				writes[i+1].Time.Equal(w.Time) {
+				w.Capability, w.Value = capability.Color, capability.HS(w.Value.(float64), writes[i+1].Value.(float64))
+				i++
+			}
+		}
 		w.Value = public(w.Value)
 		out = append(out, Write(w))
 	}

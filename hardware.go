@@ -73,6 +73,21 @@ type (
 		On         Bool
 		Brightness Number
 	}
+	// ColorTemperatureLight is a light that dims and shows whites, warm to cool. Its Color takes only
+	// a White: oikade check refuses an HS.
+	ColorTemperatureLight struct {
+		Hardware
+		On         Bool
+		Brightness Number
+		Color      Color
+	}
+	// ExtendedColorLight is a light that dims and shows whites and colours.
+	ExtendedColorLight struct {
+		Hardware
+		On         Bool
+		Brightness Number
+		Color      Color
+	}
 )
 
 // The types that follow from a device's capabilities.
@@ -133,6 +148,10 @@ func (DimmableLight) deviceType() devicetype.Type       { return devicetype.Dimm
 func (OnOffPlugInUnit) deviceType() devicetype.Type     { return devicetype.OnOffPlugInUnit }
 func (DimmablePlugInUnit) deviceType() devicetype.Type  { return devicetype.DimmablePlugInUnit }
 func (MountedOnOffControl) deviceType() devicetype.Type { return devicetype.MountedOnOffControl }
+func (ColorTemperatureLight) deviceType() devicetype.Type {
+	return devicetype.ColorTemperatureLight
+}
+func (ExtendedColorLight) deviceType() devicetype.Type { return devicetype.ExtendedColorLight }
 func (MountedDimmableLoadControl) deviceType() devicetype.Type {
 	return devicetype.MountedDimmableLoadControl
 }
@@ -265,6 +284,8 @@ func fill(v reflect.Value, key string, errs []error) ([]string, []error) {
 			*h = Number{Device: key, Capability: Capability[float64](c)}
 		case *Choice:
 			*h = Choice{Device: key, Capability: Capability[ClimateMode](c)}
+		case *Color:
+			*h = Color{Device: key, Capability: colorCapability}
 		}
 		caps = append(caps, c)
 	}
@@ -272,21 +293,24 @@ func fill(v reflect.Value, key string, errs []error) ([]string, []error) {
 	return slices.Compact(caps), errs
 }
 
-// capabilityOfField is the capability a field of a device's struct is: a Bool, Number or Choice
-// named as the capability is in Go.
+// capabilityOfField is the capability a field of a device's struct is: a Bool, Number, Choice or
+// Color named as the capability is in Go.
 func capabilityOfField(field reflect.StructField) (string, error) {
 	kinds := map[reflect.Type]capability.Kind{
 		reflect.TypeFor[Bool](): capability.KindBool, reflect.TypeFor[Number](): capability.KindNumber,
-		reflect.TypeFor[Choice](): capability.KindName,
+		reflect.TypeFor[Choice](): capability.KindName, reflect.TypeFor[Color](): capability.KindColor,
 	}
 	kind, ok := kinds[field.Type]
 	if !ok || !field.IsExported() {
-		return "", fmt.Errorf("its field %s isn't a capability: a capability is an oikade.Bool, Number or Choice", field.Name)
+		return "", fmt.Errorf("its field %s isn't a capability: a capability is an oikade.Bool, Number, Choice or Color",
+			field.Name)
 	}
 	for _, name := range capability.Names() {
 		spec, _ := capability.Lookup(name)
 		switch {
 		case spec.Go != field.Name:
+		case capability.PartOf(name) != "":
+			return "", fmt.Errorf("its field %s is part of a light's Color: give it an oikade.Color", field.Name)
 		case spec.Kind != kind:
 			return "", fmt.Errorf("its field %s is an oikade.%s, and %s is an oikade.%s", field.Name,
 				field.Type.Name(), name, kindType(spec.Kind))
@@ -300,6 +324,7 @@ func capabilityOfField(field reflect.StructField) (string, error) {
 func kindType(k capability.Kind) string {
 	return map[capability.Kind]string{
 		capability.KindBool: "Bool", capability.KindNumber: "Number", capability.KindName: "Choice",
+		capability.KindColor: "Color",
 	}[k]
 }
 
@@ -409,6 +434,25 @@ func declaredDevices() ([]*declaredDevice, []error) {
 	declared.mu.Lock()
 	defer declared.mu.Unlock()
 	return slices.Clone(declared.devices), slices.Clone(declared.mistakes)
+}
+
+// checkColors refuses an HS on a device declared a ColorTemperatureLight, which shows only whites.
+func checkColors(h handle, values []any) error {
+	if h.g != nil || h.capability != capability.Color || !declaredA(h.device, devicetype.ColorTemperatureLight) {
+		return nil
+	}
+	for _, v := range values {
+		if c, ok := v.(capability.LightColor); ok && !c.White {
+			return fmt.Errorf("%s is a ColorTemperatureLight, which shows whites, not %v", h.device, c)
+		}
+	}
+	return nil
+}
+
+// declaredA says the device of key is declared a t, or a struct of one.
+func declaredA(key string, t devicetype.Type) bool {
+	devices, _ := declaredDevices()
+	return slices.ContainsFunc(devices, func(d *declaredDevice) bool { return d.key == key && d.typ == t })
 }
 
 // inventory is the devices from Device, for the host, by their hardware.

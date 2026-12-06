@@ -71,6 +71,13 @@ const (
 	Mode = "mode"
 	// Illuminance is the light level in lux, from 0 to 3,576,000, Matter's most.
 	Illuminance = "illuminance"
+	// ColorTemperature is the white a light shows, in kelvin from 1000 to 20000. It's null while the
+	// light shows a colour rather than a white.
+	ColorTemperature = "color-temperature"
+	// Hue is a light's colour's hue, in degrees from 0 to 360.
+	Hue = "hue"
+	// Saturation is a light's colour's saturation, in percent.
+	Saturation = "saturation"
 )
 
 // The names Mode takes.
@@ -92,12 +99,17 @@ const (
 	DimmablePlugInUnit         = "DimmablePlugInUnit"
 	MountedOnOffControl        = "MountedOnOffControl"
 	MountedDimmableLoadControl = "MountedDimmableLoadControl"
+	// ColorTemperatureLight is a light with a brightness and a colour temperature.
+	ColorTemperatureLight = "ColorTemperatureLight"
+	// ExtendedColorLight is a light with a brightness, a colour temperature, a hue and a saturation.
+	ExtendedColorLight = "ExtendedColorLight"
 )
 
 // DeviceTypes lists the device types a plugin may report.
 func DeviceTypes() []string {
 	return []string{
 		OnOffLight, DimmableLight, OnOffPlugInUnit, DimmablePlugInUnit, MountedOnOffControl, MountedDimmableLoadControl,
+		ColorTemperatureLight, ExtendedColorLight,
 	}
 }
 
@@ -106,7 +118,7 @@ func DeviceTypes() []string {
 func ValidDeviceType(t string) bool {
 	switch t {
 	case "", OnOffLight, DimmableLight, OnOffPlugInUnit, DimmablePlugInUnit,
-		MountedOnOffControl, MountedDimmableLoadControl:
+		MountedOnOffControl, MountedDimmableLoadControl, ColorTemperatureLight, ExtendedColorLight:
 		return true
 	}
 	return false
