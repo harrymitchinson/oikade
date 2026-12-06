@@ -561,7 +561,10 @@ Issues (agents use these, never raw writes)
   state ID STATE        Move an issue. Never out of Design Review, and never into Todo once it has
                         been in Design Review: those are the user's decision
   approve ID [STATE]    The user's own: move a design out of Design Review (default Todo), which
-                        approves it. Agents never run it
+                        approves it
+  comment ID TEXT       The user's own: comment on ID as the user, such as an answer to a question
+                        Agents run approve and comment only when the user asks in their own words,
+                        and Claude Code asks the user to allow each
   label ID|PR +L|-L...  Add (+) or remove (-) labels. Never removes needs-review or agent-merged
   block ID BLOCKER      Record that ID is blocked by BLOCKER
 
@@ -1585,9 +1588,9 @@ cmd_promote() {
 	cmd_state "$n" "$st"
 }
 
-# approve ID [STATE]: the user's approval of a design, which agents never run
-# (.claude/settings.json denies it): move it out of Design Review, saying the
-# user did.
+# approve ID [STATE]: the user's approval of a design, which an agent runs only
+# when the user asks, and .claude/settings.json asks the user to allow: move it
+# out of Design Review, saying the user did.
 cmd_approve() {
 	local n st="${2:-Todo}"
 	n=$(id "${1:?usage: plan approve ID [STATE]}")
@@ -1595,6 +1598,17 @@ cmd_approve() {
 	[[ "$(status "$st" | cut -d'|' -f1)" != "$DESIGN_REVIEW" ]] || die "approving moves $n out of $DESIGN_REVIEW: name where to, such as Todo"
 	set_state "$n" "$st" "$USER_NAME"
 	echo "$n: $(status "$st" | cut -d'|' -f1), approved by the user"
+}
+
+# comment ID TEXT: the user's comment, which, like approve, an agent runs only
+# when the user asks. The factory counts it as the answer to a job's question.
+cmd_comment() {
+	local n
+	n=$(id "${1:?usage: plan comment ID TEXT}")
+	shift
+	[[ -n "$*" ]] || die "usage: plan comment ID TEXT"
+	comment "$n" "$*" "$USER_NAME"
+	echo "Commented on $n as the user"
 }
 
 cmd="${1:-help}"
@@ -1609,7 +1623,7 @@ case "$cmd" in
 		"cmd_$cmd" "$@"
 		;;
 	digest) "cmd_$cmd" "$@" ;;
-	ready | show | claims | issue | edit | title | state | approve | block | projects | project | ideas | idea | promote)
+	ready | show | claims | issue | edit | title | state | approve | comment | block | projects | project | ideas | idea | promote)
 		HOME_REPO=$(repo) REPO="$HOME_REPO"
 		export GH_REPO="$HOME_REPO"
 		"cmd_$cmd" "$@"
