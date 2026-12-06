@@ -92,7 +92,9 @@ crash) echo boom >&2; exit 1 ;;
 esac
 STUB
 
-# issue files OIK-90, or the ID $MODES/issue-id names, keeping its body.
+# issue files OIK-90, or the ID $MODES/issue-id names, keeping its body; state
+# moves an issue; and sync lets the job $MODES/sync-release names end, and
+# waits for it, as one can between a tick's reap and its fixes.
 cat >"$tmp/plan-stub" <<'STUB'
 #!/usr/bin/env bash
 echo "plan|$*" >>"$STUB_LOG"
@@ -101,8 +103,21 @@ ready) cat "$MODES/ready" 2>/dev/null || true ;;
 issue)
 	id=$(cat "$MODES/issue-id" 2>/dev/null || echo OIK-90)
 	mkdir -p "$PLAN_DIR/todo/$id-main-is-red"
+	printf -- '---\ntitle: "%s"\n---\n' "$2" >"$PLAN_DIR/todo/$id-main-is-red/issue.md"
 	cp "$3" "$MODES/issue-body"
 	echo "$id"
+	;;
+state)
+	d=$(tr '[:upper:]' '[:lower:]' <<<"$3")
+	mkdir -p "$PLAN_DIR/$d"
+	mv "$PLAN_DIR"/*/"$2"-* "$PLAN_DIR/$d/"
+	;;
+sync)
+	if [[ -s "$MODES/sync-release" ]]; then
+		i=$(cat "$MODES/sync-release")
+		touch "$MODES/release-$i"
+		while pgrep -f "/bin/claude -p .*/work $i --factory" >/dev/null; do sleep 0.05; done
+	fi
 	;;
 esac
 STUB
@@ -658,6 +673,74 @@ factory retry main >/dev/null
 tick
 [[ "$(started OIK-91)" == 3 ]] || fail "retry main should let the factory fix main again, got $(started OIK-91)"
 
+# Failed fix jobs that stop main's Bug leave main waiting on the user, until
+# retry main.
+fresh
+mode OIK-90 fail
+runs Tests 101:failure
+tick
+gone OIK-90
+tick
+gone OIK-90
+tick
+[[ "$(started OIK-90)" == 2 ]] || fail "a failed fix of main should be tried once more, got $(started OIK-90)"
+[[ -e "$FACTORY_STATE/stopped/OIK-90" ]] || fail "two failed fixes should stop main's Bug"
+[[ -e "$FACTORY_STATE/main-stuck" ]] || fail "main should wait on the user once failed jobs stop its Bug"
+grep -q "Main is red, and the factory has stopped fixing it" <<<"$(factory inbox)" || fail "inbox should say main waits on the user, got: $(factory inbox)"
+factory retry main >/dev/null
+[[ ! -e "$FACTORY_STATE/stopped/OIK-90" ]] || fail "retry main should clear its Bug's stop"
+tick
+[[ "$(started OIK-90)" == 3 ]] || fail "retry main should let the factory fix main again, got $(started OIK-90)"
+
+# A Bug closed as a duplicate is closed, so a new red run gets a new one.
+fresh
+mode OIK-90 nothing
+runs Tests 101:failure
+tick
+gone OIK-90
+mkdir -p "$PLAN_DIR/duplicate"
+mv "$PLAN_DIR/todo/OIK-90-main-is-red" "$PLAN_DIR/duplicate/"
+echo OIK-91 >"$MODES/issue-id"
+mode OIK-91 nothing
+runs Tests 102:failure 101:failure
+tick
+[[ "$(started OIK-90)$(started OIK-91)" == 11 ]] || fail "a new red run should get a new Bug once the last is a duplicate, got $(started OIK-90) on OIK-90 and $(started OIK-91) on OIK-91"
+
+# A fix job that ends after the tick has recorded the finished ones still
+# counts, so no second fix starts beside it.
+fresh
+mode OIK-90 hang
+runs Tests 101:failure
+tick
+echo OIK-90 >"$MODES/sync-release"
+tick
+[[ "$(started OIK-90)" == 1 ]] || fail "a fix of main that ends during a tick should still count, got $(started OIK-90)"
+
+# Main's Bug is cancelled once main is green and no job is on it, unless a job
+# has made it a flake's Bug.
+fresh
+mode OIK-90 hang
+runs Tests 101:failure
+tick
+runs Tests 102:success 101:failure
+tick
+logged "plan|state OIK-90" && fail "main's Bug shouldn't be cancelled under the job on it"
+release OIK-90
+tick
+logged "plan|state OIK-90 Canceled" || fail "main's Bug should be cancelled once main is green and no job is on it"
+logged "plan|note OIK-90 Main is green again" || fail "main's Bug should say why the factory cancelled it"
+[[ ! -e "$FACTORY_STATE/main-fix" ]] || fail "a green main should forget its Bug once it's settled"
+fresh
+mode OIK-90 nothing
+runs Tests 101:failure
+tick
+gone OIK-90
+printf -- '---\ntitle: "Tests flake"\n---\n' >"$PLAN_DIR/todo/OIK-90-main-is-red/issue.md"
+runs Tests 101:success:2
+tick
+logged "plan|state OIK-90" && fail "a Bug a job made a flake's shouldn't be cancelled"
+[[ ! -e "$FACTORY_STATE/main-fix" ]] || fail "a green main should forget a flake's Bug"
+
 # Whether main waits on the user stays true while no slot is free.
 fresh
 ready OIK-40
@@ -727,14 +810,18 @@ grep -qF "Started a job on OIK-42 to fix #51, which conflicts with its base" "$t
 [[ "$(started OIK-46)" == 0 ]] || fail "a draft PR should be left alone"
 [[ "$(started OIK-47)" == 0 ]] || fail "a PR that isn't a step's should be left alone"
 [[ "$(started OIK-45)" == 1 ]] || fail "the slot the fixes leave should go to a build"
-# A fix that ended leaves that head alone, and a new head gets another.
+# A PR still red on a head a fix ended on stops its feature, until retry.
 release OIK-42
 tick
 [[ "$(started OIK-42)" == 1 ]] || fail "a PR head a fix has ended on shouldn't get another, got $(started OIK-42)"
+grep -qF "PR #51 is still red on h51, which a fix job has ended on: it conflicts with its base" "$FACTORY_STATE/stopped/OIK-42" 2>/dev/null ||
+	fail "a PR still red on a head a fix ended on should stop its feature"
+logged "notify|Stopped OIK-42: PR #51 is still red on h51" || fail "the user should hear that a PR's feature stopped"
 grep -q "OIK-42 fixing #51  merged" <<<"$(factory report)" || fail "report should say which PR a job fixed"
+factory retry OIK-42 >/dev/null
 pr 51 "Plan: OIK-42" work/OIK-42 CONFLICTING h51b
 tick
-[[ "$(started OIK-42)" == 2 ]] || fail "a new head that's still red should get another fix, got $(started OIK-42)"
+[[ "$(started OIK-42)" == 2 ]] || fail "retry should let the factory fix the PR again, got $(started OIK-42)"
 
 # A PR still red after 3 fix jobs stops its feature, until retry, though its
 # checks ran between them.
@@ -753,8 +840,9 @@ factory retry OIK-41 >/dev/null
 tick
 [[ "$(started OIK-41)" == 4 ]] || fail "retry should let the factory fix the PR again, got $(started OIK-41)"
 
-# A rerun that fails on a head a fix ended on gets no other fix, and a PR
-# that's green, but for the user's review, forgets its fixes.
+# A rerun that fails on a head a fix ended on gets no other fix, but stops
+# the feature, and a PR that's green, but for the user's review, forgets its
+# fixes and that stop.
 fresh
 mode OIK-41 merged
 pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE h1 "Tests/Run on Ubuntu:FAILURE"
@@ -766,9 +854,21 @@ tick
 pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE h1 "Tests/Run on Ubuntu:FAILURE"
 tick
 [[ "$(started OIK-41)" == 1 ]] || fail "a rerun that fails on a head a fix ended on shouldn't get another fix, got $(started OIK-41)"
+[[ -e "$FACTORY_STATE/stopped/OIK-41" ]] || fail "a rerun that fails on a head a fix ended on should stop the feature"
 pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE h1 "Tests/Run on Ubuntu:SUCCESS" "Review gate/Approved by the owner:FAILURE"
+FACTORY_JOBS=0 tick
+[[ ! -e "$FACTORY_STATE/fixes/OIK-41-50" ]] || fail "a green PR should forget its fixes, slot or not"
+[[ ! -e "$FACTORY_STATE/stopped/OIK-41" ]] || fail "a green PR should end the stop it caused"
+
+# A PR fix job that ends during a tick still counts, so no second fix starts
+# on the same head.
+fresh
+pr 50 "Plan: part of OIK-41, step 1" work/OIK41-step1 MERGEABLE h50 "Tests/Run on Ubuntu:FAILURE"
+mode OIK-41 hang
 tick
-[[ ! -e "$FACTORY_STATE/fixes/OIK-41-50" ]] || fail "a green PR should forget its fixes"
+echo OIK-41 >"$MODES/sync-release"
+tick
+[[ "$(started OIK-41)" == 1 ]] || fail "a PR fix that ends during a tick should still count, got $(started OIK-41)"
 
 # A fix job that stop --now ends, or that hits a usage limit, doesn't count.
 fresh
