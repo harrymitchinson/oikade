@@ -2,8 +2,8 @@
 # plan-writes: check that hack/plan's writes to plan/ each commit what they
 # changed under the plan's lock: new issues get IDs nobody else gets, even
 # when created at once, and never one used before; changes made by hand are
-# committed apart; and titles, labels, blockers, releases and ideas land where
-# docs/planning.md says. The plan is a scratch plan/, and gh a stub. Run by
+# committed apart; titles, labels, blockers, releases and ideas land where
+# docs/planning.md says; and comment writes as the user. The plan is a scratch plan/, and gh a stub. Run by
 # make test-hack.
 set -euo pipefail
 
@@ -200,6 +200,18 @@ if PLAN_LOCK_WAIT=1 "$plan" note OIK-8 five 2>"$tmp/err"; then fail "a write wen
 grep -q "was taking it over. If nothing holds it: rm -r $lock $lock.stale" "$tmp/err" ||
 	fail "the write didn't name the takeover's lock: $(cat "$tmp/err")"
 rm -f "$lock" "$lock.stale"
+
+# comment writes as the user, which the factory counts as an answer, as note writes as the agent.
+"$plan" comment OIK-8 "Go with (a)." >/dev/null
+c=/dev/null
+for f in "$(dirname "$(plan_file OIK-8)")"/comments/*-the-user.md; do [[ ! -e "$f" ]] || c=$f; done
+grep -qx 'author: "the user"' "$c" || fail "comment should write as the user: $(cat "$c")"
+grep -qx 'Go with (a).' "$c" || fail "comment should write its text: $(cat "$c")"
+[[ "$(git -C "$PLAN_DIR" log -1 --format=%s)" == "OIK-8: comment" ]] || fail "comment should be one commit: $(git -C "$PLAN_DIR" log -1 --format=%s)"
+if "$plan" comment OIK-8 >/dev/null 2>&1; then fail "comment with no text should fail"; fi
+if OIKADE_FACTORY_JOB=1 "$plan" comment OIK-8 "Go with (b)." >/dev/null 2>&1; then fail "a factory job shouldn't comment as the user"; fi
+if OIKADE_FACTORY_JOB=1 "$plan" approve OIK-8 >/dev/null 2>&1; then fail "a factory job shouldn't approve"; fi
+grep -rq 'Go with (b)' "$(dirname "$(plan_file OIK-8)")/comments" && fail "a factory job's comment as the user was written"
 
 (( failed == 0 )) && echo "ok: plan writes"
 exit "$failed"

@@ -242,6 +242,23 @@ answered() {
 	return 1
 }
 
+closed() {
+	local s
+	for s in "done" canceled duplicate; do
+		if [[ -d "$PLAN_DIR/$s/$1" ]] || compgen -G "$PLAN_DIR/$s/$1-*" >/dev/null; then return 0; fi
+	done
+	return 1
+}
+
+# prune: forget the questions and stops of issues that have since closed.
+prune() {
+	local f
+	for f in "$STATE"/waiting/* "$STATE"/stopped/*; do
+		[[ -e "$f" ]] || continue
+		if closed "${f##*/}"; then rm -f "$f" "$STATE/failures/${f##*/}"; fi
+	done
+}
+
 # busy ISSUE: the factory mustn't start a job on the feature now.
 busy() {
 	local f
@@ -274,9 +291,11 @@ start_job() {
 	job="$(date -u +%Y%m%dT%H%M%SZ)-$issue"
 	session=$(uuid)
 	[[ -d "$dir" ]] || dir="$ROOT"
-	(cd "$dir" && exec nohup claude -p --permission-mode auto --max-budget-usd "$JOB_BUDGET" \
+	(cd "$dir" && export OIKADE_FACTORY_JOB=1 && exec nohup claude -p --permission-mode auto --max-budget-usd "$JOB_BUDGET" \
 		--output-format stream-json --verbose --json-schema "$SCHEMA" --session-id "$session" --name "factory $issue" \
-		"/work $issue --factory" >"$STATE/logs/$job.out" 2>"$STATE/logs/$job.err" </dev/null) &
+		--disallowedTools "Bash(hack/plan approve*)" "Bash(*/hack/plan approve*)" "Bash(* hack/plan approve*)" \
+		"Bash(hack/plan comment*)" "Bash(*/hack/plan comment*)" "Bash(* hack/plan comment*)" \
+		-- "/work $issue --factory" >"$STATE/logs/$job.out" 2>"$STATE/logs/$job.err" </dev/null) &
 	pid=$!
 	# Written whole, so stream never reads it half-written.
 	jq -n --arg job "$job" --arg issue "$issue" --argjson pid "$pid" --arg session "$session" --arg started "$(now)" \
@@ -317,6 +336,7 @@ cmd_tick() {
 	lock || { echo "Another tick is running"; return 0; }
 	now >"$STATE/last-tick"
 	reap
+	prune
 	if [[ -e "$STATE/stopping" ]]; then
 		[[ -z "$(live)" ]] || return 0
 		rm -f "$STATE/stopping"
@@ -442,6 +462,7 @@ cmd_status() {
 	local jobs n
 	dirs
 	reap
+	prune
 	jobs=$(live)
 	n=$(count "$jobs")
 	if [[ -e "$STATE/stopping" ]]; then
@@ -477,6 +498,7 @@ cmd_report() {
 	reap
 	since=$(cat "$STATE/report-read" 2>/dev/null || echo 1970-01-01T00:00:00Z)
 	((all == 0)) || since=1970-01-01T00:00:00Z
+	prune
 	if [[ ! -s "$STATE/runs.jsonl" ]] || ! jq -se --arg s "$since" 'map(select(.ended > $s)) | length > 0' "$STATE/runs.jsonl" >/dev/null; then
 		echo "No jobs have finished since you last looked. hack/factory report --all shows every one."
 	else
@@ -553,9 +575,10 @@ listed() {
 cmd_inbox() {
 	local out n
 	dirs
+	prune
 	out=$(
-		section "Designs in Design Review, for you to approve or comment on" "$(designs)"
-		section "Questions, which a comment on the issue answers" "$(listed waiting 2)"
+		section "Designs in Design Review: tell a Claude session \"approve OIK-N\" or \"comment on OIK-N: …\"" "$(designs)"
+		section "Questions: tell a Claude session your answer, or hack/factory retry ID if it needs none" "$(listed waiting 2)"
 		section "Features the factory stopped after their jobs failed (hack/factory retry ID)" "$(listed stopped 1)"
 		section "PRs held for your review" "$(held_prs)"
 		n=$(ideas)

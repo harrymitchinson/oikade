@@ -62,7 +62,7 @@ The design lives in the feature's issue, where the user reviews it in comments. 
 - **The length:** about one page, so the user can disagree with it in five minutes. Add an API sketch only when the names are the decision.
 - **If the user asks to review it in a Claude Doc,** write it there instead, and put the link in the issue.
 
-Then stop, and tell the user it's ready for review. Update the design from their comments: edit the description (`hack/plan edit`), and reply to say what changed (`hack/plan note`). **Only the user decides.** They do it by moving the issue out of Design Review to Todo. Never move it yourself, and never write "accepted", however clear the discussion looks. Moving it back to Backlog means "not now".
+Then stop, and tell the user it's ready for review: they can tell any session "comment on OIK-N: …" or "approve OIK-N". Update the design from their comments: edit the description (`hack/plan edit`), and reply to say what changed (`hack/plan note`). **Only the user decides.** They do it by moving the issue out of Design Review to Todo, by asking a session to run `hack/plan approve` or by hand. Never move it or run `approve` unasked, and never write "accepted", however clear the discussion looks. Moving it back to Backlog means "not now".
 
 ## 5. Write the steps
 
