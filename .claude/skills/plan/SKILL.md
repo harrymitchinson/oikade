@@ -31,13 +31,14 @@ Read the plan with your file tools: `plan/*/OIK-N-*/issue.md`, its `comments/`, 
    - `hack/plan ready` lists what an agent can start now
    - `hack/plan claims` lists what's in flight, and what's stale
    - issues in Design Review, and `gh pr list`, show what's waiting on the user
+   - `hack/factory report` says what the factory's jobs did, decided and asked since the user last looked, and marks them read, so pass on what it says. `hack/factory inbox` lists what waits on the user
    - `git log --oneline -20`, and the releases with `hack/plan projects`
 2. **Reconcile it:**
    - Flag stale claims. Release one only if the user agrees.
    - Flag any release whose exit criteria no feature covers.
 3. **Answer in this order:**
    - what's waiting on the user (designs in Design Review, `needs-review` PR stacks to merge bottom first, questions in comments), since that unblocks the most
-   - what agents merged that the user hasn't looked at yet: `gh pr list --state merged --label agent-merged`
+   - what agents merged, planned and decided that the user hasn't looked at yet: `hack/factory report`, and `gh pr list --state merged --label agent-merged`
    - what's ready, with the first item and a one-line reason
    - what's in flight
 
