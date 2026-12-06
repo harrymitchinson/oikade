@@ -1066,9 +1066,9 @@ func limited(c api.Capability) string {
 		return "resting after its MaximumOn" + until
 	case "MaximumStartsPerDay":
 		return "out of starts for the day" + until
-	case "RangeMin":
+	case control.RangeMin.String():
 		return "the device goes no lower"
-	case "RangeMax":
+	case control.RangeMax.String():
 		return "the device goes no higher"
 	}
 	return "held by " + c.Limit + until

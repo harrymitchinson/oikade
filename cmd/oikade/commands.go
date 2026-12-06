@@ -400,7 +400,11 @@ func outcome(device, name string, asked any, c *api.Capability) string {
 			return is
 		}
 	}
-	return is + ": no line applies, so its Default wins"
+	is += ": no line applies, so its Default wins"
+	if l := limited(*c); l != "" {
+		is += ", " + l
+	}
+	return is
 }
 
 // rounded reports whether a number the device reported is the one asked for, as a driver rounds it:

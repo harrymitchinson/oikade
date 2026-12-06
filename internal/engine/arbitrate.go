@@ -421,10 +421,14 @@ func (e *Engine) decide(dev ident.ID, name string, ar *arb) {
 			e.recordOutside(dev, name, ar, f)
 		}
 	}
-	d := ar.a.Decide()
+	// The engine writes only to a device its driver has reported, so it reads the range from that
+	// report, not the registry's copy.
 	if r, ranged := snap.Info.Ranges[name]; ranged {
-		d = fit(d, r, ar.a.State())
+		ar.a.Covers(&r)
+	} else {
+		ar.a.Covers(nil)
 	}
+	d := ar.a.Decide()
 	ar.d, ar.next = d, d.Next
 	if ar.dropped {
 		ar.next = earliestOf(ar.next, e.settles(dev, name, ar))
@@ -450,28 +454,6 @@ func (e *Engine) decide(dev ident.ID, name string, ar *arb) {
 	e.writesDue[dev] = true
 	// Run sends it, should whatever decided not.
 	e.signal()
-}
-
-// fit holds a decision within the range its device covers, as the last thing before it's written.
-// The arbiter takes what's sent as what it wrote, so the device's report of it isn't an outside
-// change, and it doesn't write again. A limit holding the winner back has already chosen what the
-// device is, so it's left alone.
-func fit(d control.Decision, r capability.Range, st control.State) control.Decision {
-	if d.None || d.Limit != control.NoLimit {
-		return d
-	}
-	v := r.Fit(d.Value)
-	switch {
-	case v < d.Value:
-		d.Limit = control.RangeMax
-	case v > d.Value:
-		d.Limit = control.RangeMin
-	default:
-		return d
-	}
-	d.Value = v
-	d.Write = !st.Known || st.Value != v
-	return d
 }
 
 // writer is whose write a decision is: a rule's, when its claim won. A decision no rule's claim

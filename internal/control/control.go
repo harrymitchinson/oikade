@@ -17,6 +17,8 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	"oikade.dev/internal/capability"
 )
 
 type Kind int
@@ -72,8 +74,8 @@ const (
 	MaximumOn
 	MinimumOff
 	MaximumStartsPerDay
-	// RangeMin and RangeMax are the ends of the range the device covers, which the engine holds a
-	// winner within. They don't end at a time.
+	// RangeMin and RangeMax are the ends of the range the device covers (Arbiter.Covers), which hold
+	// a winner within it. They don't end at a time.
 	RangeMin
 	RangeMax
 )
@@ -256,6 +258,9 @@ type Arbiter struct {
 	settings Settings
 	clock    Clock
 	st       State
+	// covers is the part of a number's range the device covers, or nil for all of it. It's the
+	// driver's to say, so it isn't saved.
+	covers *capability.Range
 }
 
 // New returns an arbiter that continues from st, which may be the zero State.
@@ -271,6 +276,32 @@ func New(s Settings, c Clock, st State) (*Arbiter, error) {
 
 // State returns a copy of what the arbiter remembers, for persisting.
 func (a *Arbiter) State() State { return a.st.clone() }
+
+// Covers says what part of a number's range the device covers, so that what the arbiter decides
+// is a value the device can be, and the device's report of it is no outside change. Nil is the
+// whole range.
+func (a *Arbiter) Covers(r *capability.Range) {
+	if r == nil {
+		a.covers = nil
+		return
+	}
+	c := *r
+	a.covers = &c
+}
+
+// fit is v within the range the device covers, and the end that holds it, if one does.
+func (a *Arbiter) fit(v float64) (float64, Limit) {
+	if a.covers == nil {
+		return v, NoLimit
+	}
+	switch f := a.covers.Fit(v); {
+	case f < v:
+		return f, RangeMax
+	case f > v:
+		return f, RangeMin
+	}
+	return v, NoLimit
+}
 
 func (a *Arbiter) checkValue(v float64) error {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
@@ -424,7 +455,8 @@ func (a *Arbiter) Decide() Decision {
 	a.rollDay(now)
 	wanted, level, source, set := a.winner(-1)
 	d := Decision{Wanted: wanted, Level: level, Source: source, None: !set}
-	if r := a.st.Reverting; r != nil && (!set || wanted != r.From) {
+	fitted, end := a.fit(wanted)
+	if r := a.st.Reverting; r != nil && (!set || fitted != r.From) {
 		// The winner has moved on from the value the change undid, or nothing sets the capability,
 		// so there is nothing to restore: the change stands and counts, and the limits apply as usual.
 		a.st.Reverting, a.st.Value = nil, r.From
@@ -435,13 +467,20 @@ func (a *Arbiter) Decide() Decision {
 		d.Wanted = a.st.Value
 		if a.st.Known {
 			d.Value, d.Limit, d.Next = a.limit(now, a.st.Value)
+			d.Value, _ = a.fit(d.Value)
 		}
 	} else if r := a.st.Reverting; r != nil {
 		// Writing the earlier value back restores the device, so it is exempt from the limits.
-		d.Value = wanted
+		d.Value = fitted
 		a.st.Reverted = cloneRevert(r)
 	} else {
-		d.Value, d.Limit, d.Next = a.limit(now, wanted)
+		d.Value, d.Limit, d.Next = a.limit(now, fitted)
+		if d.Limit == NoLimit {
+			d.Limit = end
+		} else {
+			// What a limit holds the device at may be past its range, as off is for a heater.
+			d.Value, _ = a.fit(d.Value)
+		}
 	}
 	for _, c := range a.st.Claims {
 		if !c.Expires.IsZero() && (d.Next.IsZero() || c.Expires.Before(d.Next)) {

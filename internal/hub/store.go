@@ -188,7 +188,7 @@ func cloneApp(devices []driver.AppDevice) []driver.AppDevice {
 	}
 	out := make([]driver.AppDevice, len(devices))
 	for i, d := range devices {
-		d.Capabilities = slices.Clone(d.Capabilities)
+		d.Capabilities, d.Ranges = slices.Clone(d.Capabilities), maps.Clone(d.Ranges)
 		out[i] = d
 	}
 	return out
