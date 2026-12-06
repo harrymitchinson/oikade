@@ -209,6 +209,9 @@ grep -qx 'author: "the user"' "$c" || fail "comment should write as the user: $(
 grep -qx 'Go with (a).' "$c" || fail "comment should write its text: $(cat "$c")"
 [[ "$(git -C "$PLAN_DIR" log -1 --format=%s)" == "OIK-8: comment" ]] || fail "comment should be one commit: $(git -C "$PLAN_DIR" log -1 --format=%s)"
 if "$plan" comment OIK-8 >/dev/null 2>&1; then fail "comment with no text should fail"; fi
+if OIKADE_FACTORY_JOB=1 "$plan" comment OIK-8 "Go with (b)." >/dev/null 2>&1; then fail "a factory job shouldn't comment as the user"; fi
+if OIKADE_FACTORY_JOB=1 "$plan" approve OIK-8 >/dev/null 2>&1; then fail "a factory job shouldn't approve"; fi
+grep -rq 'Go with (b)' "$(dirname "$(plan_file OIK-8)")/comments" && fail "a factory job's comment as the user was written"
 
 (( failed == 0 )) && echo "ok: plan writes"
 exit "$failed"

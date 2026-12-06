@@ -242,7 +242,13 @@ answered() {
 	return 1
 }
 
-closed() { compgen -G "$PLAN_DIR/done/$1-*" >/dev/null || compgen -G "$PLAN_DIR/canceled/$1-*" >/dev/null; }
+closed() {
+	local s
+	for s in "done" canceled duplicate; do
+		if [[ -d "$PLAN_DIR/$s/$1" ]] || compgen -G "$PLAN_DIR/$s/$1-*" >/dev/null; then return 0; fi
+	done
+	return 1
+}
 
 # prune: forget the questions and stops of issues that have since closed.
 prune() {
@@ -285,9 +291,10 @@ start_job() {
 	job="$(date -u +%Y%m%dT%H%M%SZ)-$issue"
 	session=$(uuid)
 	[[ -d "$dir" ]] || dir="$ROOT"
-	(cd "$dir" && exec nohup claude -p --permission-mode auto --max-budget-usd "$JOB_BUDGET" \
+	(cd "$dir" && export OIKADE_FACTORY_JOB=1 && exec nohup claude -p --permission-mode auto --max-budget-usd "$JOB_BUDGET" \
 		--output-format stream-json --verbose --json-schema "$SCHEMA" --session-id "$session" --name "factory $issue" \
-		--disallowedTools "Bash(hack/plan approve*)" "Bash(*/hack/plan approve*)" "Bash(hack/plan comment*)" "Bash(*/hack/plan comment*)" \
+		--disallowedTools "Bash(hack/plan approve*)" "Bash(*/hack/plan approve*)" "Bash(* hack/plan approve*)" \
+		"Bash(hack/plan comment*)" "Bash(*/hack/plan comment*)" "Bash(* hack/plan comment*)" \
 		-- "/work $issue --factory" >"$STATE/logs/$job.out" 2>"$STATE/logs/$job.err" </dev/null) &
 	pid=$!
 	# Written whole, so stream never reads it half-written.

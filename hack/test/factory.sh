@@ -36,6 +36,7 @@ for last; do :; done
 issue=${last#/work }
 issue=${issue%% *}
 echo "$issue|$*" >>"$STUB_LOG"
+echo "env|${OIKADE_FACTORY_JOB:-}" >>"$STUB_LOG"
 mode=$(cat "$MODES/$issue" 2>/dev/null || echo merged)
 ok() { echo '{"type":"result","is_error":false,"total_cost_usd":'"$1"',"structured_output":'"$2"'}'; }
 claim() {
@@ -166,9 +167,10 @@ done
 [[ "$(started OIK-4)" == 0 ]] || fail "tick started a 4th job, past FACTORY_JOBS=3"
 logged "OIK-1|-p --permission-mode auto --max-budget-usd 30 --output-format stream-json --verbose" || fail "a job should be claude -p in auto mode with a budget, logging as it goes"
 logged "/work OIK-1 --factory" || fail "a job should run the work skill in factory mode"
-logged '--disallowedTools Bash(hack/plan approve*) Bash(*/hack/plan approve*) Bash(hack/plan comment*) Bash(*/hack/plan comment*) -- /work OIK-1' || fail "a job should start with the user's own hack/plan commands denied, since nobody is there to ask"
+logged '--disallowedTools Bash(hack/plan approve*) Bash(*/hack/plan approve*) Bash(* hack/plan approve*) Bash(hack/plan comment*) Bash(*/hack/plan comment*) Bash(* hack/plan comment*) -- /work OIK-1' || fail "a job should start with the user's own hack/plan commands denied, since nobody is there to ask"
 logged "--session-id" || fail "a job should have a session ID, so the user can resume it"
 grep -q '"session"' "$FACTORY_STATE"/jobs/*OIK-1.json || fail "the job's file should name its session"
+logged "env|1" || fail "a job should run with OIKADE_FACTORY_JOB set, so hack/plan refuses the user's own commands"
 
 # A job that ends frees its slot for the next ready feature.
 ready OIK-2 OIK-3 OIK-4
@@ -301,6 +303,18 @@ printf -- '---\nauthor: "the user"\ncreated: "2099-01-01T00:00:01Z"\n---\n\nThe 
 tick
 [[ "$(started OIK-8)" == 2 ]] || fail "the user's comment, as hack/plan comment writes it, should let the feature go on"
 
+# A comment the user writes by hand, under their own name, answers too.
+fresh
+ready OIK-28
+mode OIK-28 asked
+tick
+gone OIK-28
+tick
+mode OIK-28 hang
+printf -- '---\nauthor: "Harry"\ncreated: "2099-01-01T00:00:01Z"\n---\n\nThe short one.\n' >"$PLAN_DIR/todo/OIK-28-a-feature/comments/2099-01-01T00-00-01Z-harry.md"
+tick
+[[ "$(started OIK-28)" == 2 ]] || fail "a comment the user wrote by hand should let the feature go on, got $(started OIK-28) jobs"
+
 # A question or a stop on an issue that has since closed leaves the inbox.
 fresh
 ready OIK-26
@@ -308,14 +322,15 @@ mode OIK-26 asked
 tick
 gone OIK-26
 tick
-mkdir -p "$FACTORY_STATE/stopped" "$PLAN_DIR/canceled/OIK-27-gone"
+mkdir -p "$FACTORY_STATE/stopped" "$PLAN_DIR/canceled/OIK-27-gone" "$PLAN_DIR/duplicate/OIK-29"
 echo "it failed" >"$FACTORY_STATE/stopped/OIK-27"
+echo "it failed" >"$FACTORY_STATE/stopped/OIK-29"
 grep -q "OIK-26" <<<"$(factory inbox)" || fail "inbox should list OIK-26's question while it's open"
 mkdir -p "$PLAN_DIR/done"
 mv "$PLAN_DIR/todo/OIK-26-a-feature" "$PLAN_DIR/done/"
 out=$(factory inbox)
-grep -q "OIK-2[67]" <<<"$out" && fail "a closed issue's question or stop should leave the inbox, got: $out"
-[[ ! -e "$FACTORY_STATE/waiting/OIK-26" && ! -e "$FACTORY_STATE/stopped/OIK-27" ]] || fail "the factory should forget a closed issue's question and stop"
+grep -q "OIK-2[679]" <<<"$out" && fail "a closed issue's question or stop should leave the inbox, a duplicate's and a bare folder's too, got: $out"
+[[ ! -e "$FACTORY_STATE/waiting/OIK-26" && ! -e "$FACTORY_STATE/stopped/OIK-27" && ! -e "$FACTORY_STATE/stopped/OIK-29" ]] || fail "the factory should forget a closed issue's question and stop"
 
 # An answer that comes before the tick notices the question still counts.
 fresh

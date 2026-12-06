@@ -1588,11 +1588,16 @@ cmd_promote() {
 	cmd_state "$n" "$st"
 }
 
+# A factory job has nobody to ask, so it never runs the user's own commands,
+# whichever way it spells them.
+users_own() { [[ -z "${OIKADE_FACTORY_JOB:-}" ]] || die "$1 is the user's own, and a factory job has nobody to ask: ask on the issue with hack/plan note"; }
+
 # approve ID [STATE]: the user's approval of a design, which an agent runs only
 # when the user asks, and .claude/settings.json asks the user to allow: move it
 # out of Design Review, saying the user did.
 cmd_approve() {
 	local n st="${2:-Todo}"
+	users_own approve
 	n=$(id "${1:?usage: plan approve ID [STATE]}")
 	[[ "$(issue "$n" | jq -r .state.name)" == "$DESIGN_REVIEW" ]] || die "$n isn't in $DESIGN_REVIEW"
 	[[ "$(status "$st" | cut -d'|' -f1)" != "$DESIGN_REVIEW" ]] || die "approving moves $n out of $DESIGN_REVIEW: name where to, such as Todo"
@@ -1604,6 +1609,7 @@ cmd_approve() {
 # when the user asks. The factory counts it as the answer to a job's question.
 cmd_comment() {
 	local n
+	users_own comment
 	n=$(id "${1:?usage: plan comment ID TEXT}")
 	shift
 	[[ -n "$*" ]] || die "usage: plan comment ID TEXT"
