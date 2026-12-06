@@ -24,13 +24,18 @@
 // 0x7cc6b6fffecb1814, so it survives a new bridge and a device that moves to Zigbee2MQTT. A device
 // is online while its zigbee_connectivity is connected. build skips a device with no MAC, or with
 // more than one light or motion sensor, and the log names it once. A light is on and, if it dims,
-// brightness, in percent as the bridge has it. A motion sensor is occupied, temperature and battery.
-// A value its sensor hasn't got yet is left out, and one turned off in the Hue app isn't occupied.
-// A value its capability doesn't take is left out and logged once, rather than refused by the SDK.
+// brightness, in percent as the bridge has it. One with color_temperature has color-temperature, in
+// kelvin from its mirek, null while mirek_valid is false, and a range from its mirek_schema. One with
+// color has hue and saturation, from its xy (internal/color), and its gamut, or its gamut_type's. A
+// motion sensor is occupied, temperature, illuminance and battery. Illuminance is in lux from the
+// light level, 10000·log10(lux)+1, and null while it isn't valid or the sensor is turned off. A
+// value its sensor hasn't got yet is left out, and one turned off in the Hue app isn't occupied. A
+// value its capability doesn't take is left out and logged once, rather than refused by the SDK.
 //
-// Set sends a light PUT /clip/v2/resource/light/<id> with on or dimming. writer sends a session's
-// writes in order, at most one every pace, as the bridge asks of light commands, and a newer write
-// to a light's capability takes the place of one waiting. Set returns once the bridge has taken its
+// Set sends a light PUT /clip/v2/resource/light/<id> with on, dimming, and color_temperature's mirek
+// or color's xy. writer sends a session's writes in order, at most one every pace, as the bridge asks
+// of light commands, and a newer write to a light's capability takes the place of one waiting, as a
+// white does a colour's and a colour a white's. Set returns once the bridge has taken its
 // write, or after timing's set while it still waits, and logs only a write its Set didn't wait for.
 // The event stream then shows the light's change. A write the bridge doesn't answer within timing's
 // write ends the session, as the bridge is gone. A write still waiting when the session ends is

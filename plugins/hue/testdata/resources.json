@@ -39,9 +39,9 @@
       "type": "device",
       "metadata": {"name": "Desk lamp", "archetype": "sultan_bulb"},
       "product_data": {
-        "model_id": "LCA006",
+        "model_id": "LWA001",
         "manufacturer_name": "Signify Netherlands B.V.",
-        "product_name": "Hue color lamp",
+        "product_name": "Hue white lamp",
         "product_archetype": "sultan_bulb",
         "certified": true,
         "software_version": "1.163.1",
@@ -58,9 +58,7 @@
       "type": "light",
       "owner": {"rid": "8c440e94-deb0-4864-98cb-cc8a1a45acae", "rtype": "device"},
       "on": {"on": true},
-      "dimming": {"brightness": 100.0, "min_dim_level": 2.0},
-      "color_temperature": {"mirek": 233, "mirek_valid": true, "mirek_schema": {"mirek_minimum": 153, "mirek_maximum": 447}},
-      "color": {"xy": {"x": 0.3691, "y": 0.3719}, "gamut_type": "C"}
+      "dimming": {"brightness": 100.0, "min_dim_level": 2.0}
     },
     {
       "id": "a1e0c7a2-5b2f-4f0e-9d7e-0c2b9f4e1a01",
@@ -100,6 +98,75 @@
       "on": {"on": true}
     },
     {
+      "id": "e5e5e5e5-6666-4a4a-9b9b-111111111101",
+      "type": "device",
+      "metadata": {"name": "Bureau light bar", "archetype": "hue_play"},
+      "product_data": {
+        "model_id": "LCT024",
+        "manufacturer_name": "Signify Netherlands B.V.",
+        "product_name": "Hue play",
+        "product_archetype": "hue_play",
+        "certified": true,
+        "software_version": "1.122.8"
+      },
+      "services": [
+        {"rid": "e5e5e5e5-6666-4a4a-9b9b-111111111102", "rtype": "zigbee_connectivity"},
+        {"rid": "e5e5e5e5-6666-4a4a-9b9b-111111111103", "rtype": "light"}
+      ]
+    },
+    {
+      "id": "e5e5e5e5-6666-4a4a-9b9b-111111111102",
+      "owner": {"rid": "e5e5e5e5-6666-4a4a-9b9b-111111111101", "rtype": "device"},
+      "status": "connected",
+      "mac_address": "00:17:88:01:0d:44:55:66",
+      "type": "zigbee_connectivity"
+    },
+    {
+      "id": "e5e5e5e5-6666-4a4a-9b9b-111111111103",
+      "type": "light",
+      "owner": {"rid": "e5e5e5e5-6666-4a4a-9b9b-111111111101", "rtype": "device"},
+      "on": {"on": true},
+      "dimming": {"brightness": 50.2, "min_dim_level": 0.2},
+      "color_temperature": {"mirek": null, "mirek_valid": false, "mirek_schema": {"mirek_minimum": 153, "mirek_maximum": 500}},
+      "color": {
+        "xy": {"x": 0.2, "y": 0.1},
+        "gamut": {"red": {"x": 0.6915, "y": 0.3083}, "green": {"x": 0.17, "y": 0.7}, "blue": {"x": 0.1532, "y": 0.0475}},
+        "gamut_type": "C"
+      }
+    },
+    {
+      "id": "f7f7f7f7-7777-4b4b-8c8c-121212121201",
+      "type": "device",
+      "metadata": {"name": "Landing spot", "archetype": "spot_bulb"},
+      "product_data": {
+        "model_id": "LTG002",
+        "manufacturer_name": "Signify Netherlands B.V.",
+        "product_name": "Hue ambiance spot",
+        "product_archetype": "spot_bulb",
+        "certified": true,
+        "software_version": "1.122.8"
+      },
+      "services": [
+        {"rid": "f7f7f7f7-7777-4b4b-8c8c-121212121202", "rtype": "zigbee_connectivity"},
+        {"rid": "f7f7f7f7-7777-4b4b-8c8c-121212121203", "rtype": "light"}
+      ]
+    },
+    {
+      "id": "f7f7f7f7-7777-4b4b-8c8c-121212121202",
+      "owner": {"rid": "f7f7f7f7-7777-4b4b-8c8c-121212121201", "rtype": "device"},
+      "status": "connected",
+      "mac_address": "00:17:88:01:0e:77:88:99",
+      "type": "zigbee_connectivity"
+    },
+    {
+      "id": "f7f7f7f7-7777-4b4b-8c8c-121212121203",
+      "type": "light",
+      "owner": {"rid": "f7f7f7f7-7777-4b4b-8c8c-121212121201", "rtype": "device"},
+      "on": {"on": false},
+      "dimming": {"brightness": 80.0, "min_dim_level": 0.2},
+      "color_temperature": {"mirek": 400, "mirek_valid": true, "mirek_schema": {"mirek_minimum": 153, "mirek_maximum": 454}}
+    },
+    {
       "id": "05ccb499-ef88-470e-8800-6daef2c4deea",
       "type": "device",
       "metadata": {"name": "Hall sensor", "archetype": "unknown_archetype"},
@@ -137,9 +204,9 @@
       "owner": {"rid": "05ccb499-ef88-470e-8800-6daef2c4deea", "rtype": "device"},
       "enabled": true,
       "light": {
-        "light_level": 33968,
+        "light_level": 20001,
         "light_level_valid": true,
-        "light_level_report": {"changed": "2026-11-24T10:04:24.992Z", "light_level": 33968}
+        "light_level_report": {"changed": "2026-11-24T10:04:24.992Z", "light_level": 20001}
       },
       "type": "light_level"
     },

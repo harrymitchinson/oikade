@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
 	"oikade.dev/contract/v1"
+	"oikade.dev/internal/capability"
+	"oikade.dev/internal/color"
 )
 
 // The resource types the plugin reads. The bridge has many more, such as scenes, which it skips.
@@ -19,11 +22,12 @@ const (
 	typeConnectivity = "zigbee_connectivity"
 	typeMotion       = "motion"
 	typeTemperature  = "temperature"
+	typeLightLevel   = "light_level"
 	typePower        = "device_power"
 	typeBridge       = "bridge"
 )
 
-var read = []string{typeDevice, typeRoom, typeLight, typeConnectivity, typeMotion, typeTemperature, typePower}
+var read = []string{typeDevice, typeRoom, typeLight, typeConnectivity, typeMotion, typeTemperature, typeLightLevel, typePower}
 
 // structural are the types a change to which can change what devices there are, or their names
 // and rooms, so the plugin reads everything again.
@@ -62,10 +66,25 @@ type resource struct {
 	Dimming *struct {
 		Brightness float64 `json:"brightness"`
 	} `json:"dimming,omitempty"`
+	// Mirek is null, and Valid false, while the light shows a colour.
+	ColorTemperature *struct {
+		Mirek  *float64 `json:"mirek"`
+		Valid  bool     `json:"mirek_valid"`
+		Schema *struct {
+			Min float64 `json:"mirek_minimum"`
+			Max float64 `json:"mirek_maximum"`
+		} `json:"mirek_schema,omitempty"`
+	} `json:"color_temperature,omitempty"`
+	// XY is the colour the light shows, a white included.
+	Color *struct {
+		XY        color.XY     `json:"xy"`
+		Gamut     *color.Gamut `json:"gamut,omitempty"`
+		GamutType string       `json:"gamut_type,omitempty"`
+	} `json:"color,omitempty"`
 	// A zigbee_connectivity's.
 	Status string `json:"status,omitempty"`
 	MAC    string `json:"mac_address,omitempty"`
-	// A sensor's: motion, temperature, and device_power.
+	// A sensor's: motion, temperature, light_level and device_power.
 	Enabled *bool `json:"enabled,omitempty"`
 	Motion  *struct {
 		Motion bool `json:"motion"`
@@ -81,6 +100,14 @@ type resource struct {
 			Temperature float64 `json:"temperature"`
 		} `json:"temperature_report,omitempty"`
 	} `json:"temperature,omitempty"`
+	// Level is 10000·log10(lux)+1.
+	LightLevel *struct {
+		Level  float64 `json:"light_level"`
+		Valid  bool    `json:"light_level_valid"`
+		Report *struct {
+			Level float64 `json:"light_level"`
+		} `json:"light_level_report,omitempty"`
+	} `json:"light,omitempty"`
 	PowerState *struct {
 		BatteryLevel *float64 `json:"battery_level"`
 	} `json:"power_state,omitempty"`
@@ -96,8 +123,8 @@ type kind struct {
 type device struct {
 	id string
 	// hue is the Hue device's own resource ID, and the others its services', "" if it has none.
-	hue, light, connectivity, motion, temperature, power string
-	info                                                 contract.DiscoveredDevice
+	hue, light, connectivity, motion, temperature, lightLevel, power string
+	info                                                             contract.DiscoveredDevice
 	// online and values are what was last published, and published whether anything has been.
 	online    bool
 	values    contract.State
@@ -167,7 +194,7 @@ func build(raw []json.RawMessage) (*home, []skip, error) {
 		}
 		d.info.Room = rooms[r.ID]
 		h.devices[d.id] = d
-		for _, rid := range []string{d.hue, d.light, d.connectivity, d.motion, d.temperature, d.power} {
+		for _, rid := range []string{d.hue, d.light, d.connectivity, d.motion, d.temperature, d.lightLevel, d.power} {
 			if rid != "" {
 				h.owner[rid] = d
 			}
@@ -209,18 +236,34 @@ func (h *home) device(r *resource) (*device, string) {
 	}
 	var caps []string
 	deviceType := ""
+	var ranges map[string]contract.Range
+	var gamut *contract.Gamut
 	if d.light = first(typeLight); d.light != "" {
+		l := h.resources[d.light]
 		caps = append(caps, contract.On)
-		dimmable := h.resources[d.light].Dimming != nil
+		dimmable, white, colour := l.Dimming != nil, l.ColorTemperature != nil, l.Color != nil
 		if dimmable {
 			caps = append(caps, contract.Brightness)
 		}
-		deviceType = lightType(r.archetype(), dimmable)
+		if white {
+			caps = append(caps, contract.ColorTemperature)
+			if wr, ok := whiteRange(l); ok {
+				ranges = map[string]contract.Range{contract.ColorTemperature: wr}
+			}
+		}
+		if colour {
+			caps = append(caps, contract.Hue, contract.Saturation)
+			gamut = lightGamut(l)
+		}
+		deviceType = lightType(r.archetype(), dimmable, white, colour)
 	}
 	if d.motion = first(typeMotion); d.motion != "" {
 		caps = append(caps, contract.Occupied)
 		if d.temperature = first(typeTemperature); d.temperature != "" {
 			caps = append(caps, contract.Temperature)
+		}
+		if d.lightLevel = first(typeLightLevel); d.lightLevel != "" {
+			caps = append(caps, contract.Illuminance)
 		}
 		if d.power = first(typePower); d.power != "" {
 			caps = append(caps, contract.Battery)
@@ -228,7 +271,7 @@ func (h *home) device(r *resource) (*device, string) {
 	}
 	slices.Sort(caps)
 	d.info = contract.DiscoveredDevice{
-		ID: id, Capabilities: caps, DeviceType: deviceType, Name: r.name(),
+		ID: id, Capabilities: caps, Ranges: ranges, Gamut: gamut, DeviceType: deviceType, Name: r.name(),
 	}
 	if p := r.ProductData; p != nil {
 		d.info.Manufacturer, d.info.Model, d.info.FirmwareVersion = p.Manufacturer, p.ModelID, p.Software
@@ -237,17 +280,61 @@ func (h *home) device(r *resource) (*device, string) {
 }
 
 // lightType is what a light is, by its archetype in the Hue app: a plug is a plug, and anything
-// else a light.
-func lightType(archetype string, dimmable bool) string {
+// else a light. A colour light without a colour temperature, as the first Hue colour lights were,
+// is a DimmableLight with a hue and saturation.
+func lightType(archetype string, dimmable, white, colour bool) string {
 	switch {
 	case archetype == "plug" && dimmable:
 		return contract.DimmablePlugInUnit
 	case archetype == "plug":
 		return contract.OnOffPlugInUnit
+	case dimmable && white && colour:
+		return contract.ExtendedColorLight
+	case dimmable && white:
+		return contract.ColorTemperatureLight
 	case dimmable:
 		return contract.DimmableLight
 	}
 	return contract.OnOffLight
+}
+
+// whiteRange is the colour temperatures a light shows, from its mirek_schema, to the kelvin. A light
+// that shows every one Oikade takes has none, as has one whose schema makes no range.
+func whiteRange(l *resource) (contract.Range, bool) {
+	s := l.ColorTemperature.Schema
+	if s == nil || s.Min <= 0 || s.Max <= 0 {
+		return contract.Range{}, false
+	}
+	spec, _ := capability.Lookup(contract.ColorTemperature)
+	r := capability.Range{
+		Min: max(math.Round(color.Mireds(s.Max)), spec.Min),
+		Max: min(math.Round(color.Mireds(s.Min)), spec.Max),
+	}
+	if capability.CheckRange(contract.ColorTemperature, r) != nil || (r.Min == spec.Min && r.Max == spec.Max) {
+		return contract.Range{}, false
+	}
+	return contract.Range(r), true
+}
+
+// gamuts are the gamuts Philips Hue publishes for each gamut_type, for a bulb that gives its type
+// and not its gamut.
+var gamuts = map[string]color.Gamut{
+	"A": {Red: color.XY{X: 0.704, Y: 0.296}, Green: color.XY{X: 0.2151, Y: 0.7106}, Blue: color.XY{X: 0.138, Y: 0.08}},
+	"B": {Red: color.XY{X: 0.675, Y: 0.322}, Green: color.XY{X: 0.409, Y: 0.518}, Blue: color.XY{X: 0.167, Y: 0.04}},
+	"C": {Red: color.XY{X: 0.6915, Y: 0.3083}, Green: color.XY{X: 0.17, Y: 0.7}, Blue: color.XY{X: 0.1532, Y: 0.0475}},
+}
+
+// lightGamut is a colour light's gamut, or its gamut_type's, nil if the bridge gives neither or
+// one the SDK would refuse.
+func lightGamut(l *resource) *contract.Gamut {
+	g, ok := gamuts[l.Color.GamutType]
+	if l.Color.Gamut != nil {
+		g, ok = *l.Color.Gamut, true
+	}
+	if !ok || capability.CheckGamut(g) != nil {
+		return nil
+	}
+	return &contract.Gamut{Red: contract.XY(g.Red), Green: contract.XY(g.Green), Blue: contract.XY(g.Blue)}
 }
 
 // macID is a device's ID from its Zigbee MAC, such as 7c:c6:b6:ff:fe:cb:18:14, as Zigbee2MQTT
@@ -289,7 +376,9 @@ func (h *home) online(d *device) bool {
 
 // values are the device's values, leaving out any its sensor hasn't got yet. The SDK keeps a
 // sensor's last value over one left out, so a motion sensor turned off in the Hue app, which
-// detects nothing, isn't occupied.
+// detects nothing, isn't occupied. A colour temperature is nil while the light shows a colour, and
+// a light level while it isn't valid or its sensor is turned off, rather than left out, so a rule
+// doesn't act on one the light or sensor no longer has.
 func (h *home) values(d *device) contract.State {
 	s := contract.State{}
 	if l := h.resources[d.light]; l != nil {
@@ -298,6 +387,16 @@ func (h *home) values(d *device) contract.State {
 		}
 		if l.Dimming != nil {
 			s[contract.Brightness] = l.Dimming.Brightness
+		}
+		if ct := l.ColorTemperature; ct != nil {
+			s[contract.ColorTemperature] = nil
+			if ct.Valid && ct.Mirek != nil && *ct.Mirek > 0 {
+				s[contract.ColorTemperature] = color.Mireds(*ct.Mirek)
+			}
+		}
+		if l.Color != nil {
+			hs := l.Color.XY.HS()
+			s[contract.Hue], s[contract.Saturation] = hundredths(hs.Hue), hundredths(hs.Saturation)
 		}
 	}
 	switch m := h.resources[d.motion]; {
@@ -316,6 +415,16 @@ func (h *home) values(d *device) contract.State {
 			s[contract.Temperature] = t.Temperature.Report.Temperature
 		}
 	}
+	if l := h.resources[d.lightLevel]; l != nil && l.LightLevel != nil {
+		s[contract.Illuminance] = nil
+		if l.LightLevel.Valid && enabled(l) {
+			level := l.LightLevel.Level
+			if l.LightLevel.Report != nil {
+				level = l.LightLevel.Report.Level
+			}
+			s[contract.Illuminance] = lux(level)
+		}
+	}
 	if p := h.resources[d.power]; p != nil && p.PowerState != nil && p.PowerState.BatteryLevel != nil {
 		s[contract.Battery] = *p.PowerState.BatteryLevel
 	}
@@ -323,6 +432,17 @@ func (h *home) values(d *device) contract.State {
 }
 
 func enabled(r *resource) bool { return r.Enabled == nil || *r.Enabled }
+
+// lux is a light level, 10000·log10(lux)+1, in lux. Zero is too dark to measure. A level past any a
+// sensor gives is capped short of infinity, which JSON can't carry, so illuminance's range refuses it.
+func lux(level float64) float64 {
+	if level <= 0 {
+		return 0
+	}
+	return hundredths(math.Pow(10, min(level-1, 1e6)/10000))
+}
+
+func hundredths(v float64) float64 { return math.Round(v*100) / 100 }
 
 // apply decodes a resource's change into it, and returns the device it's part of, nil if none. A
 // change to a resource the plugin doesn't follow changes nothing.
