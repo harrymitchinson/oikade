@@ -12,6 +12,7 @@ const (
 	IDLevelControl                uint32 = 0x0008
 	IDPowerSource                 uint32 = 0x002F
 	IDBooleanState                uint32 = 0x0045
+	IDIlluminanceMeasurement      uint32 = 0x0400
 	IDTemperatureMeasurement      uint32 = 0x0402
 	IDRelativeHumidityMeasurement uint32 = 0x0405
 	IDOccupancySensing            uint32 = 0x0406
@@ -28,6 +29,12 @@ var (
 	DeviceTemperatureSensor   = im.DeviceType{ID: 0x0302, Revision: 2}
 	DeviceHumiditySensor      = im.DeviceType{ID: 0x0307, Revision: 2}
 	DevicePowerSource         = im.DeviceType{ID: 0x0011, Revision: 1}
+	DeviceLightSensor         = im.DeviceType{ID: 0x0106, Revision: 3}
+	// A Color Temperature Light needs Color Control with CT, and an Extended Color Light with CT
+	// and XY, both with RemainingTime. Groups is only for a device that starts things itself, and
+	// Scenes Management is provisional in 1.3.
+	DeviceColorTemperatureLight = im.DeviceType{ID: 0x010C, Revision: 4}
+	DeviceExtendedColorLight    = im.DeviceType{ID: 0x010D, Revision: 4}
 )
 
 // NewLightOnOff returns an On/Off cluster with the Lighting feature, which the light device
@@ -323,6 +330,61 @@ func (m *Measurement) Set(v float64) {
 	if m.value == nil || *m.value != h {
 		m.value = &h
 		m.cluster.Changed(0x0000)
+	}
+}
+
+// Illuminance is an Illuminance Measurement cluster. Its MeasuredValue is 10000·log10(lux)+1, from
+// 1 lux to 3.576 million, 0 for less than it can measure, and null while it isn't known.
+type Illuminance struct {
+	cluster *im.Cluster
+	value   *uint16
+}
+
+const (
+	minIlluminance = 1
+	maxIlluminance = 0xFFFE
+)
+
+func NewIlluminance() *Illuminance {
+	i := &Illuminance{}
+	i.cluster = &im.Cluster{
+		ID: IDIlluminanceMeasurement, Revision: 3,
+		Attributes: []im.Attribute{
+			readOnly(0x0000, func(w *tlv.Writer, tag tlv.Tag) { // MeasuredValue
+				if i.value == nil {
+					w.PutNull(tag)
+				} else {
+					w.PutUint(tag, uint64(*i.value))
+				}
+			}),
+			uintAttr(0x0001, minIlluminance), // MinMeasuredValue
+			uintAttr(0x0002, maxIlluminance), // MaxMeasuredValue
+		},
+	}
+	return i
+}
+
+// Cluster returns the cluster to add to an endpoint.
+func (i *Illuminance) Cluster() *im.Cluster { return i.cluster }
+
+// Set records the illuminance in lux. Call it inside Node.Update.
+func (i *Illuminance) Set(lux float64) {
+	var v uint16
+	if lux >= 1 {
+		v = uint16(min(math.Round(10000*math.Log10(lux)+1), maxIlluminance))
+	}
+	if i.value == nil || *i.value != v {
+		i.value = &v
+		i.cluster.Changed(0x0000)
+	}
+}
+
+// Clear records that the illuminance isn't known: MeasuredValue is null. Call it inside
+// Node.Update.
+func (i *Illuminance) Clear() {
+	if i.value != nil {
+		i.value = nil
+		i.cluster.Changed(0x0000)
 	}
 }
 

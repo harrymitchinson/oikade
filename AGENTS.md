@@ -31,7 +31,7 @@ internal/cli/                  What both binaries share as commands, and their l
 internal/install/              oikade-host install, under systemd
 internal/ident/                Names and refs
 internal/apicheck/, discardcheck/, flowcheck/, sourcecheck/   Checks of the public API and of a home's code
-internal/clock/, envfile/, fault/, logging/, metrics/, qr/, series/, sun/   One job each, in its package doc
+internal/clock/, color/, envfile/, fault/, logging/, metrics/, qr/, series/, sun/   One job each, in its package doc
 internal/testkit/              What more than one package's tests need
 test/host/                     A real host, with simulated devices
 test/cli/                      The binaries, driven as a person would
