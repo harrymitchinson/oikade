@@ -133,10 +133,10 @@ func TestFitAColourThatGoesOnAsAHueAndSaturation(t *testing.T) {
 			}
 		}
 	}
-	// A gamut the RGB doesn't reach is fitted to as a whole.
+	// A gamut the RGB doesn't reach has no colour a hue and saturation can say.
 	far := Gamut{Red: XY{0.9, 0.05}, Green: XY{0.95, 0.04}, Blue: XY{0.92, 0.01}}
-	if got, want := far.FitHS(XY{0.3, 0.3}), far.Fit(XY{0.3, 0.3}); got != want {
-		t.Errorf("a gamut the RGB doesn't reach fits to %v, want %v", got, want)
+	if got := far.FitHS(XY{0.3, 0.3}); got != (XY{0.3, 0.3}) {
+		t.Errorf("a gamut the RGB doesn't reach fits (0.3, 0.3) to %v, want it as it is", got)
 	}
 }
 

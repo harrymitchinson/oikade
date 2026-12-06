@@ -104,13 +104,13 @@ func (g Gamut) Fit(c XY) XY { return nearest(g.corners(), c) }
 // FitHS is the colour nearest c that the light can show and a hue and saturation can say: c, or the
 // nearest point of the part of the gamut inside the RGB's. The reddest a bulb shows lies past the
 // RGB, so a colour fitted to the whole gamut would move again on its way through a hue and
-// saturation.
+// saturation. A gamut wholly past the RGB has no such colour, so c stays as it is.
 func (g Gamut) FitHS(c XY) XY {
 	overlap := g.corners()
 	side := cross(rgbGamut.Red, rgbGamut.Green, rgbGamut.Blue)
 	for _, e := range edges(rgbGamut.corners()) {
 		if overlap = clip(overlap, e[0], e[1], side); len(overlap) < 3 {
-			return g.Fit(c)
+			return c
 		}
 	}
 	return nearest(overlap, c)

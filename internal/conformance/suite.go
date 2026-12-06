@@ -350,8 +350,10 @@ func (s *Suite) announces(t T) {
 				t.Errorf("device %s reports %v", id, err)
 			}
 		}
-		if _, err := plugin.CheckGamut(info.Capabilities, gamut); hasGamut && err != nil {
-			t.Errorf("device %s reports %v", id, err)
+		if hasGamut {
+			if _, err := plugin.CheckGamut(info.Capabilities, gamut); err != nil {
+				t.Errorf("device %s reports %v", id, err)
+			}
 		}
 		if info.Error != "" {
 			// Found and can't be used, such as one waiting for its key: it may have no state yet.

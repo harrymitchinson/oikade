@@ -219,7 +219,8 @@ func newClientID() string {
 // any other it finds. Values a device no longer announces are dropped from its state, and that
 // state is republished. It refuses an invalid or repeated ID, a capability or a device type Oikade
 // doesn't know, a range that isn't a number's the device announces, within its capability's range,
-// and a gamut on a device without hue or with a point outside 0 to 1, and publishes nothing.
+// and a gamut on a device without hue, with a point outside 0 to 1 or whose points make no
+// triangle, and publishes nothing.
 func (p *Plugin) SetDevices(ctx context.Context, devices []contract.DeviceReport, undeclared int) error {
 	seen := map[string]bool{}
 	for _, d := range devices {

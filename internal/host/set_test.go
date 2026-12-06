@@ -11,6 +11,7 @@ import (
 
 	"oikade.dev/internal/capability"
 	"oikade.dev/internal/clock"
+	"oikade.dev/internal/color"
 	"oikade.dev/internal/control"
 	"oikade.dev/internal/driver"
 	"oikade.dev/internal/engine"
@@ -320,6 +321,66 @@ func TestASetOfALampsColourIsOneSetOfItsParts(t *testing.T) {
 	}
 	if len(lamp.sets) != 3 {
 		t.Errorf("the refused sets wrote %v", lamp.sets[3:])
+	}
+}
+
+// An oikade set of a colour past a lamp's gamut writes the nearest colour it shows, so the lamp's
+// report of it is the command's override, nothing writes again, and the outcome says so.
+func TestASetOfAColourPastALampsGamutWritesTheNearestItShows(t *testing.T) {
+	data := openStore(t, t.TempDir())
+	t.Cleanup(func() { _ = data.Close() })
+	now := clock.NewFake(time.Date(2026, 12, 6, 21, 0, 0, 0, time.UTC))
+	eng := &engine.Engine{
+		Log: logging.Discard(), Clock: now,
+		Controls: &engine.Stored[engine.ControlState]{Values: data.Namespace(engine.ControlStatesNamespace), Log: logging.Discard()},
+	}
+	devices := hub.NewStore(logging.Discard(), eng)
+	arbiter := &writes{}
+	eng.Store, eng.Setter = devices, arbiter
+	eng.Init()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { eng.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	dev := key("den-lamp")
+	entry := control.Entry{
+		Capability: capability.Color, Default: []byte(`"White(4000)"`), External: control.NameOverride, OverrideHold: "1h",
+	}
+	devices.SetDevices(simInstance, map[ident.ID]hub.Meta{dev: {Instance: simInstance, Control: []control.Entry{entry}}})
+	devices.Changed(
+		driver.Update{Device: dev, Capability: capability.ColorTemperature, Value: 4000.0, Time: now.Now()},
+		driver.Update{Device: dev, Capability: capability.Hue, Value: 40.0, Time: now.Now()},
+		driver.Update{Device: dev, Capability: capability.Saturation, Value: 20.0, Time: now.Now()},
+	)
+	gamut := color.Gamut{Red: color.XY{X: 0.6915, Y: 0.3083}, Green: color.XY{X: 0.17, Y: 0.7}, Blue: color.XY{X: 0.1532, Y: 0.0475}}
+	devices.Discovered(dev, driver.Info{Found: true, Capabilities: lampParts, Gamut: gamut})
+	idle(t, eng)
+
+	lamp := &lighting{devices: devices, now: now.Now}
+	s := &apiServer{srv: &server{engine: eng, devices: devices, setter: lamp, feed: newFeed()}}
+	resp := s.set(ctx, api.Request{Type: api.TypeSet, Device: "den-lamp", Capability: capability.Color, Value: "HS(120, 100)"})
+	want, _ := capability.InGamut(gamut, capability.HS(120, 100))
+	if got := fmt.Sprint(lamp.sets); got != fmt.Sprintf("[[{hue %v Command} {saturation %v Command}]]", want.Hue, want.Saturation) {
+		t.Errorf("the set wrote %s, want %v", got, want)
+	}
+	if o := resp.Outcome; resp.Error != "" || o == nil || o.Value != want || o.Limit != control.Gamut.String() {
+		t.Errorf("the set of HS(120, 100) answered %+v, %q, want %v held by Gamut", resp.Outcome, resp.Error, want)
+	}
+	idle(t, eng)
+	var by string
+	for _, c := range eng.ControlOf(dev) {
+		for _, claim := range c.Claims {
+			if claim.Winner {
+				by = claim.Source
+			}
+		}
+	}
+	if by != engine.SourceCommand {
+		t.Errorf("the lamp's colour is %q's, want the command's: %+v", by, eng.ControlOf(dev))
+	}
+	if arbiter.calls != 0 {
+		t.Errorf("the arbiter wrote %d times after the set", arbiter.calls)
 	}
 }
 

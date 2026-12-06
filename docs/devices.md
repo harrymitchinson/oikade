@@ -43,7 +43,7 @@ The table keeps to the terminal's width, and is whole when piped. The endpoint, 
 `--json` is an array of devices, each with its `ref`:
 
 - **What the plugin says it is:** its `manufacturer`, `model`, `serialNumber`, `firmwareVersion` and `hardwareVersion`. Each is kept while the plugin says nothing of it, so a device that's offline still has them, and the Home app shows them on the bridged device too.
-- **What it can do:** its `capabilities`, and `ranges`, the part of a number's range it covers, by capability, for each its plugin says it can't cover in full, such as `{"setpoint":{"min":16,"max":28}}` (OIK-22). A decision past one is written as the nearest end. A colour light's `gamut` is the colours it shows, as its plugin says, and a colour outside it is written as the nearest inside.
+- **What it can do:** its `capabilities`, and `ranges`, the part of a number's range it covers, by capability, for each its plugin says it can't cover in full, such as `{"setpoint":{"min":16,"max":28}}` (OIK-22). A decision past one is written as the nearest end. A colour light's `gamut` is the colours it shows, as its plugin says, and a colour a decision or `oikade set` asks for outside it is written as the nearest inside.
 - **Where it came from:** its app's name and room as `appName` and `appRoom`, its hardware's ID as `id`, and its hardware as your code names it as `hardware`, such as `hue/0x2`, whose ref is its `ref`.
 - **Its room, type and label,** as `room`, `deviceType` and `label`, which are your code's for a device it declares, as `"declared": true` says. `oikade status --json` has `"undeclared": true` for one it doesn't.
 

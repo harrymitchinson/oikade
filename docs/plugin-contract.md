@@ -255,7 +255,7 @@ The conformance suite is a fake hub: an in-process broker and Oikade's own decod
 
 - `status` goes online with contract 1, and `devices` lists every declared device
 - every found device with no `error` has availability, state and a value, or `null`, for each capability it announced, and one with a `deviceType` has `on`. One found with an `error` needs none of them, and the suite doesn't set it
-- each range a found device reports is of a number it announced, within that capability's range, and a gamut is on a device with `hue`, each point from 0 to 1
+- each range a found device reports is of a number it announced, within that capability's range, and a gamut is on a device with `hue`, each point from 0 to 1, making a triangle
 - `status`, `devices`, `<id>/state` and `<id>/availability` are retained, and nothing is retained on `<id>/set`
 - a `/set` for each writable capability is applied and reported back as state: the opposite bool, a number in the device's range, or the next of `mode`'s names
 - a `/set` of all of a device's writable capabilities at once is applied and reported back, and one with a value out of range or a `mode` that isn't one changes nothing
