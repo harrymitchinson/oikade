@@ -222,7 +222,7 @@ func TestEndlessSetsSkipArbitratedDevices(t *testing.T) {
 	for dev := range metas {
 		r.store.Discovered(dev, driver.Info{Found: true, Capabilities: []string{capability.On, capability.Occupied}})
 	}
-	// Let the bath rail's default write land before the run, so the order below is fixed.
+	// Let the bath rail's default write land before the run, so it's the rail's first below.
 	r.settle()
 	c := flowRule(t, "bathroom-on", steps{Changes: []Change{{Device: "hall-motion", Capability: capability.Occupied}}, Do: []Action{Set{Room: "bathroom", Capability: capability.On, Value: true}, Set{Device: "towel-rail", Capability: capability.On, Value: true}, Set{Room: "bathroom", Capability: capability.On, Value: true, For: 10 * time.Minute}}})
 	r.e.Load(c)
@@ -231,8 +231,8 @@ func TestEndlessSetsSkipArbitratedDevices(t *testing.T) {
 	r.settle()
 	// The bath rail gets its default when it's discovered with no value. Then the endless sets
 	// write the fan and skip both rails, each an error for the flow, and the timed one claims the
-	// bath rail.
-	r.expect(call{"bath-rail", capability.On, false}, call{"bath-fan", capability.On, true},
+	// bath rail. The claim's write and the fan's go separately, in either order.
+	r.expectEach(call{"bath-rail", capability.On, false}, call{"bath-fan", capability.On, true},
 		call{"bath-fan", capability.On, true}, call{"bath-rail", capability.On, true})
 	for _, want := range []string{"left out bath-rail (arbitrates on", "towel-rail on is arbitrated"} {
 		if !r.logs.Has("Failed step of flow run", want) {
