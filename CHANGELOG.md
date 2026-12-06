@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.2.0-alpha.8](https://github.com/harrymitchinson/oikade/compare/v0.2.0-alpha.7...v0.2.0-alpha.8) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **oikadetest:** oikadetest.Device's Name is Hardware: write {Hardware: PoolPump.Key, ...} where a test wrote {Name: PoolPump.Key, ...}.
+* **host:** log each capability change at Debug, and take --log-level ([#467](https://github.com/harrymitchinson/oikade/issues/467))
+* oikade check refuses a Daily that crosses midnight on some days of the year and not others, such as Daily(Clock("06:30"), Sunrise(0)). Write one that should be empty on some days as two conditions.
+
+### Features
+
+* a time can have a limit: sunset+2h, but never after 22:00 ([#465](https://github.com/harrymitchinson/oikade/issues/465)) ([7227df8](https://github.com/harrymitchinson/oikade/commit/7227df86fb13cc899b7909fc55be3c4a15b04b6d))
+* **cli:** oikade history folds a run of changes to one reading into one line ([#468](https://github.com/harrymitchinson/oikade/issues/468)) ([7e1f24c](https://github.com/harrymitchinson/oikade/commit/7e1f24c58707ef6d2bb81116eee4e339fe3d66a4))
+* **cli:** oikade use context/NAME switches contexts, and oikade remove context/NAME removes one ([#471](https://github.com/harrymitchinson/oikade/issues/471)) ([21b3ae7](https://github.com/harrymitchinson/oikade/commit/21b3ae7c833ce7794f9eb8e34ba41f7c9c3f4cb4))
+* **hack:** hack/factory runs each ready step as a fresh claude -p session ([#469](https://github.com/harrymitchinson/oikade/issues/469)) ([419b062](https://github.com/harrymitchinson/oikade/commit/419b062ab291e910a328e558b31c8a6d5b004bc9))
+* **hack:** hack/factory stream follows the jobs as they work ([#472](https://github.com/harrymitchinson/oikade/issues/472)) ([526ebc3](https://github.com/harrymitchinson/oikade/commit/526ebc3d07bf943eab333f785bad3332a43708a8))
+* **host:** log each capability change at Debug, and take --log-level ([#467](https://github.com/harrymitchinson/oikade/issues/467)) ([bf97263](https://github.com/harrymitchinson/oikade/commit/bf9726328a9f6903bc7da4442100566d1dcace24))
+* **oikadetest:** oikadetest.Device names a device by its Hardware, not a Name ([#477](https://github.com/harrymitchinson/oikade/issues/477)) ([615cc2d](https://github.com/harrymitchinson/oikade/commit/615cc2d5d0ed5ecd638b784fd5fcbff6627685e9))
+
+
+### Bug Fixes
+
+* **ci:** a docs-only PR runs the tests that read the docs ([#482](https://github.com/harrymitchinson/oikade/issues/482)) ([529676a](https://github.com/harrymitchinson/oikade/commit/529676aac1c440f59a05d0ff82f1a9eb12ea2043))
+* **cli:** oikade check says "1 rule, 1 plugin", not "1 rules, 1 plugins" ([#470](https://github.com/harrymitchinson/oikade/issues/470)) ([297dea2](https://github.com/harrymitchinson/oikade/commit/297dea2d320415afac6fad37f30b32aead52908f))
+* **engine:** a report queued before a write starts isn't held back as the device catching up ([#479](https://github.com/harrymitchinson/oikade/issues/479)) ([8078637](https://github.com/harrymitchinson/oikade/commit/807863709f105b7c9a1192abdb7d2717fa70016d))
+* **engine:** an arbitrated write waits for its plugin to find the device ([#478](https://github.com/harrymitchinson/oikade/issues/478)) ([efb915a](https://github.com/harrymitchinson/oikade/commit/efb915a7e2f5aa7aed1dab9527ff1bed43bf002a))
+* **hack:** a job's summary survives its session taking another turn ([#481](https://github.com/harrymitchinson/oikade/issues/481)) ([82b62ee](https://github.com/harrymitchinson/oikade/commit/82b62eeb06b52d8fbe079088af3499db5685814e))
+* **host:** a connect is stamped as the attach begins, so a slow attach doesn't hide the process's start from a replay ([#480](https://github.com/harrymitchinson/oikade/issues/480)) ([e64b202](https://github.com/harrymitchinson/oikade/commit/e64b202bcd01b120211d8a7a6c284ca2ca630e73))
+* **host:** serve oikade_plugin_up and oikade_plugin_rejected_messages_total ([#473](https://github.com/harrymitchinson/oikade/issues/473)) ([0ae4940](https://github.com/harrymitchinson/oikade/commit/0ae49403efecca54aee1d401807c7e989cb5da96))
+* **simhome:** oikade dev prints a moment's lines in one order each run ([#475](https://github.com/harrymitchinson/oikade/issues/475)) ([4c056be](https://github.com/harrymitchinson/oikade/commit/4c056bee13ed2d2019efa289a7d2267ce5f43108))
+* **simhome:** replay applies the event log's availability, so a signal leaves out a device that was offline ([#476](https://github.com/harrymitchinson/oikade/issues/476)) ([b7cb1b3](https://github.com/harrymitchinson/oikade/commit/b7cb1b3b20906c43214ef86047c7788c1441cf74))
+
 ## [0.2.0-alpha.7](https://github.com/harrymitchinson/oikade/compare/v0.2.0-alpha.6...v0.2.0-alpha.7) (2026-12-01)
 
 
