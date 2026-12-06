@@ -477,9 +477,9 @@ func TestTwoDecisionsOnOneDeviceReachItAsOneSet(t *testing.T) {
 	r := start(t)
 	r.sync()
 	lamp := simRef("reading-lamp")
-	// A case still saving its last look looks again once that's saved, and its decision goes as a
-	// set of its own, as when the chair changes while your process saves each case's first look.
-	// So the lamp's two cases start and end once, until both have saved the end, before the count.
+	// A case still saving looks again once it's saved, and its decision goes as a set of its own, as
+	// at first, while your process saves each case's first look. A case saves its start before it
+	// claims, so once the lamp has been on at 40, one inactive in status has saved its end.
 	r.change("reading-chair", "occupied", true)
 	r.awaitCount(1, wrote, "device", lamp, "value", true)
 	r.awaitCount(1, wrote, "device", lamp, "value", 40.0)
@@ -489,7 +489,7 @@ func TestTwoDecisionsOnOneDeviceReachItAsOneSet(t *testing.T) {
 	r.until("the reading lamp's cases to save their end", func() bool {
 		ended := 0
 		for _, rule := range r.status().Rules {
-			if rule.Device == "simulator/reading-lamp" && rule.Active != nil && !*rule.Active {
+			if rule.Device == "simulator/reading-lamp" && rule.Case == "reading" && rule.Active != nil && !*rule.Active {
 				ended++
 			}
 		}
