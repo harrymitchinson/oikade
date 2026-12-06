@@ -302,12 +302,52 @@ func TestASetOfALampsColourIsOneSetOfItsParts(t *testing.T) {
 	}
 	byCommand()
 
-	resp = s.set(ctx, api.Request{Type: api.TypeSet, Device: "lounge-lamp", Capability: capability.Hue, Value: 200.0})
-	if want := "oikade set device/lounge-lamp/color 'HS(200, saturation)'"; !strings.Contains(resp.Error, want) {
-		t.Errorf("a set of hue answered %q, want a refusal naming %s", resp.Error, want)
+	resp = s.set(ctx, api.Request{Type: api.TypeSet, Device: "lounge-lamp", Capability: capability.Color, Value: "HS(230, 70)"})
+	byCommand()
+	for _, tc := range []struct {
+		capability string
+		value      float64
+		want       string
+	}{
+		{capability.Hue, 200, "oikade set device/lounge-lamp/color 'HS(200, 70)'"},
+		{capability.Saturation, 40, "oikade set device/lounge-lamp/color 'HS(230, 40)'"},
+		{capability.ColorTemperature, 2700, "oikade set device/lounge-lamp/color 'White(2700)'"},
+	} {
+		resp = s.set(ctx, api.Request{Type: api.TypeSet, Device: "lounge-lamp", Capability: tc.capability, Value: tc.value})
+		if !strings.Contains(resp.Error, "is part of its color") || !strings.HasSuffix(resp.Error, tc.want) {
+			t.Errorf("a set of %s answered %q, want a refusal ending %s", tc.capability, resp.Error, tc.want)
+		}
 	}
-	if len(lamp.sets) != 2 {
-		t.Errorf("the refused set wrote %v", lamp.sets[2:])
+	if len(lamp.sets) != 3 {
+		t.Errorf("the refused sets wrote %v", lamp.sets[3:])
+	}
+}
+
+// A colour a light can't show, or a part of one on a device with no colour, says what it has.
+func TestASetOfAColourTheDeviceCantShowSaysWhatItHas(t *testing.T) {
+	devices := hub.NewStore(logging.Discard())
+	white, plug := key("hall-lamp"), key("kettle")
+	devices.SetDevices(simInstance, map[ident.ID]hub.Meta{white: {Instance: simInstance}, plug: {Instance: simInstance}})
+	devices.Discovered(white, driver.Info{Found: true, Capabilities: []string{capability.ColorTemperature}})
+	devices.Discovered(plug, driver.Info{Found: true, Capabilities: []string{capability.On}})
+	lamp := &lighting{devices: devices, now: time.Now}
+	s := &apiServer{srv: &server{engine: &engine.Engine{}, devices: devices, setter: lamp, feed: newFeed()}}
+	for _, tc := range []struct {
+		device, capability string
+		value              any
+		want               string
+	}{
+		{"hall-lamp", capability.Color, "HS(230, 70)", "device/hall-lamp has no hue, so it shows no HS(230, 70): it takes a white, such as 'White(2700)'"},
+		{"kettle", capability.Color, "White(2700)", "device/kettle has no color: oikade status kettle lists what it has"},
+		{"kettle", capability.Hue, 200.0, "device/kettle has no hue: oikade status kettle lists what it has"},
+	} {
+		resp := s.set(t.Context(), api.Request{Type: api.TypeSet, Device: tc.device, Capability: tc.capability, Value: tc.value})
+		if resp.Error != tc.want {
+			t.Errorf("a set of %s/%s answered %q, want %q", tc.device, tc.capability, resp.Error, tc.want)
+		}
+	}
+	if len(lamp.sets) != 0 {
+		t.Errorf("the refused sets wrote %v", lamp.sets)
 	}
 }
 

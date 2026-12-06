@@ -336,7 +336,7 @@ func (s *apiServer) set(ctx context.Context, req api.Request) api.Response {
 	}
 	if whole := capability.PartOf(req.Capability); whole != "" {
 		return api.Response{Error: fmt.Sprintf("%s is part of its %s, which is set as one: oikade set %s '%s'",
-			what, whole, ident.CapabilityRef(req.Device, whole), capability.ColorOfPart(req.Capability, req.Value))}
+			what, whole, ident.CapabilityRef(req.Device, whole), capability.ColorOfPart(req.Capability, req.Value, snap.Values))}
 	}
 	if spec, ok := capability.Lookup(req.Capability); !ok || !spec.Writable {
 		return api.Response{Error: fmt.Sprintf("%s is read-only", req.Capability)}
@@ -344,6 +344,10 @@ func (s *apiServer) set(ctx context.Context, req api.Request) api.Response {
 	value, err := capability.Validate(req.Capability, req.Value)
 	if err != nil {
 		return api.Response{Error: err.Error()}
+	}
+	if !capability.Takes(snap.Info.Capabilities, req.Capability, value) {
+		return api.Response{Error: fmt.Sprintf("%s has no hue, so it shows no %v: it takes a white, such as 'White(2700)'",
+			ident.DeviceRef(req.Device), value)}
 	}
 	end := control.NoLimit
 	var fit control.Fit
