@@ -11,7 +11,7 @@ Use a decision when something should stay true, and a flow when something should
 
 ## Devices in your code
 
-Each device is a value your home [declares with `oikade.Device`](devices.md#declaring-devices-in-code), in `devices.go`, which [`oikade types`](devices.md#devices-in-your-code) adds your real devices to. `PorchLight.Key` is the device's hardware, and each of its capabilities is a field: `PorchLight.On` is an `oikade.Bool`, `Bathroom.Humidity` an `oikade.Number`, and an air conditioner's `BedroomAC.Mode` an `oikade.Choice`. Your editor lists what each device can do, and a capability the device doesn't have, or a value of the wrong type, doesn't compile.
+Each device is a value your home [declares with `oikade.Device`](devices.md#declaring-devices-in-code), in `devices.go`, which [`oikade types`](devices.md#devices-in-your-code) adds your real devices to. `PorchLight.Key` is the device's hardware, and each of its capabilities is a field: `PorchLight.On` is an `oikade.Bool`, `Bathroom.Humidity` an `oikade.Number`, an air conditioner's `BedroomAC.Mode` an `oikade.Choice`, and a light's colour, `LoungeLamp.Color`, an `oikade.Color`. Your editor lists what each device can do, and a capability the device doesn't have, or a value of the wrong type, doesn't compile.
 
 - **A `Bool` is a [condition](#conditions),** true while the capability is, and a `Number` makes one, as `Bathroom.Humidity.Above(70)` does.
 - **`To` makes a `Write`,** such as `BedroomAC.Mode.To(oikade.ModeDry)`, and its `For`, `UntilReleased` or `UntilNext` makes it a [`Claim`](#claims-from-flows). A flow's `r.Set` takes them, several at once.
@@ -398,9 +398,29 @@ A budget's conditions come after it, as a case's do: `Budget("summer-extra", tru
 - **Automations that start with no plan for today** plan from then, so the hours already gone are lost to the day.
 - **A run due in the slot under way,** a minute or more into it, counts its `MinimumOn` from then, not from the slot's start. It starts there only if the slot is longer than `MinimumOn`, and otherwise at a later slot, so `MinimumOn` doesn't hold it on past its block.
 
+## A light's colour
+
+A light's colour is one value, its `Color`: a white, `oikade.White(kelvin)`, or a colour, `oikade.HS(hue, saturation)`, in degrees from 0 to 360 and percent. One decision owns both, so a flow's colour over a decided white hands back to the white when its claim ends, and the white is written again:
+
+```go
+home.Decide(LoungeLamp.Color).
+	Flows().
+	Case("evening", oikade.White(2700), oikade.Daily("19:00", "07:00")).
+	Default(oikade.White(4000))
+
+home.Flow("party", func(r *oikade.FlowRun) {
+	r.Set(home.Room(Lounge, oikade.Lights).Color.To(oikade.HS(300, 80)).UntilNext())
+})
+```
+
+- **A colour is written as one set:** a white as the light's `color-temperature`, and a colour as its `hue` and `saturation`. A tap on a colour in an app is one [outside change](#arbitration) of the light's colour, not of half of it.
+- **A light shows what it can.** A white warmer or cooler than the light goes is written as the nearest it goes, which `oikade status` says, and its report of that isn't an outside change. A light with no colour temperature shows a white as that white's colour.
+- **A light with no hue takes no `HS`.** `oikade check` refuses one in a decision, a look or a scene of a light your code declares a `ColorTemperatureLight`, and a flow that writes one to it fails its run. A room's or group's `HS` leaves such a light out, so its colour stays with whatever sets it below.
+- **`s.Get(LoungeLamp.Color)` is the colour the light shows:** a white while it has a colour temperature, and otherwise its hue and saturation, as it reports them, so compare it with care. Its colour temperature, hue and saturation have no fields of their own.
+
 ## Groups and rooms
 
-A group is some devices together, under a name of its own, and a room, from `oikade.Room`, is the devices in a room now. Each has a field for every capability, a `Bool`, a `Number` or a `Choice` as a device does, which a decision, a flow's `Set` and a trigger take. A `Bool`'s `Any()` and `All()` are [conditions](#conditions):
+A group is some devices together, under a name of its own, and a room, from `oikade.Room`, is the devices in a room now. Each has a field for every capability, a `Bool`, a `Number`, a `Choice` or a `Color` as a device does, which a decision and a flow's `Set` take, and all but a `Color` a trigger. A `Bool`'s `Any()` and `All()` are [conditions](#conditions):
 
 ```go
 radiators := home.Group("radiators", BedroomRadiator, StudyRadiator, KitchenRadiator)
@@ -432,7 +452,7 @@ A room's devices are the ones the host has in it: those your code places in it w
 
 | Kind | Device types |
 |---|---|
-| `oikade.Lights` | `OnOffLight`, `DimmableLight` |
+| `oikade.Lights` | `OnOffLight`, `DimmableLight`, `ColorTemperatureLight`, `ExtendedColorLight` |
 | `oikade.Plugs` | `OnOffPlugInUnit`, `DimmablePlugInUnit`, `MountedOnOffControl`, `MountedDimmableLoadControl` |
 | `oikade.Heaters` | `Thermostat`: any other device with a setpoint |
 | `oikade.Kinds(oikade.RoomAirConditioner{})` | The air conditioners: any device with a setpoint, a mode and an on |

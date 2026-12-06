@@ -42,6 +42,8 @@ var holdDevices = map[string][]string{
 	"back-door":       {capability.Locked},
 	"bay-blind":       {capability.Position},
 	"study-radiator":  {capability.Setpoint},
+	"lounge-lamp":     {capability.On, capability.ColorTemperature, capability.Hue, capability.Saturation},
+	"lounge-strip":    {capability.On, capability.Hue, capability.Saturation},
 }
 
 // rig is an engine running holds against a fake clock, as one run of the host.

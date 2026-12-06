@@ -161,7 +161,8 @@ func TestARoomsKindsAndADeviceACallNames(t *testing.T) {
 	for _, r := range rules {
 		keys = append(keys, r.Name)
 	}
-	if !strings.Contains(strings.Join(keys, " "), "scene/night/rank/room/hall/OnOffLight+DimmableLight/on") {
+	lights := "scene/night/rank/room/hall/OnOffLight+DimmableLight+ColorTemperatureLight+ExtendedColorLight/on"
+	if !strings.Contains(strings.Join(keys, " "), lights) {
 		t.Errorf("the rules are %v", keys)
 	}
 	settings, err := h.settings()

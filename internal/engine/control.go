@@ -36,6 +36,8 @@ func controlSettings(c control.Entry, loc *time.Location) (control.Settings, err
 		s.Kind = control.Bool
 	case capability.KindName:
 		s.Kind, s.Names = control.Name, len(spec.Names)
+	case capability.KindColor:
+		s.Kind = control.Color
 	default:
 		s.Kind = control.Number
 	}

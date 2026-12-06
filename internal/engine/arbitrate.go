@@ -224,9 +224,73 @@ func (e *Engine) DriverReturned(instance driver.InstanceKey) {
 // wrong. Call with e.mu held.
 func (ar *arb) lose(snap hub.Snapshot, name string) {
 	ar.unconfirmed, ar.lost, ar.dropped = false, true, false
-	if v, reported := snap.Values[name]; reported {
+	if v, reported := valueOf(snap, name); reported {
 		ar.a.Wrote(capability.Float(v))
 	}
+}
+
+// valueOf is what a device last reported of a capability: for a colour, what its parts show.
+func valueOf(snap hub.Snapshot, name string) (any, bool) {
+	if name == capability.Color {
+		return capability.Shown(snap.Values)
+	}
+	v, ok := snap.Values[name]
+	return v, ok
+}
+
+// colorShown is a report of the colour a light shows, from a report that changed any of its parts.
+// Its parts aren't arbitrated: its colour is.
+func (e *Engine) colorShown(dev ident.ID, changes []driver.Update) (driver.Update, bool) {
+	if !slices.ContainsFunc(changes, func(u driver.Update) bool { return capability.PartOf(u.Capability) == capability.Color }) {
+		return driver.Update{}, false
+	}
+	snap, ok := e.Store.Get(dev)
+	if !ok {
+		return driver.Update{}, false
+	}
+	c, ok := capability.Shown(snap.Values)
+	return driver.Update{Device: dev, Capability: capability.Color, Value: c}, ok
+}
+
+// colorFit is what a light can show of a colour: a white within its range of colour temperature,
+// and on a light without one, that white's colour.
+func colorFit(info driver.Info) control.Fit {
+	return func(v float64) (float64, control.Limit) {
+		c, ok := capability.ColorOf(v)
+		if !ok {
+			return v, control.NoLimit
+		}
+		c = capability.ForLight(info.Capabilities, c)
+		r, ranged := info.Ranges[capability.ColorTemperature]
+		if !c.White || !ranged {
+			return c.Float(), control.NoLimit
+		}
+		k, limit := control.Within(r)(c.Kelvin)
+		return capability.White(k).Float(), limit
+	}
+}
+
+// set writes a device's set, a colour as what the device takes it as (capability.Parts).
+func (e *Engine) set(ctx context.Context, dev ident.ID, writes ...driver.Write) error {
+	if !slices.ContainsFunc(writes, func(w driver.Write) bool { return w.Capability == capability.Color }) {
+		return e.Setter.Set(ctx, dev, writes...)
+	}
+	snap, _ := e.Store.Get(dev)
+	out := make([]driver.Write, 0, len(writes)+1)
+	for _, w := range writes {
+		c, ok := w.Value.(capability.LightColor)
+		switch {
+		case w.Capability != capability.Color || !ok:
+			out = append(out, w)
+			continue
+		case !capability.Takes(snap.Info.Capabilities, capability.Color, c):
+			return fmt.Errorf("%s has no hue, so it shows no %v", dev.Name, c)
+		}
+		for _, p := range capability.Parts(snap.Info.Capabilities, c) {
+			out = append(out, driver.Write{Capability: p.Capability, Value: p.Value, By: w.By})
+		}
+	}
+	return e.Setter.Set(ctx, dev, out...)
 }
 
 // offline says the device's driver has said it can't reach it. A driver that never says counts as
@@ -336,7 +400,7 @@ func (e *Engine) ensure(dev ident.ID) {
 			// Started from what was saved, as after the host starts: the device may have changed
 			// meanwhile, so its first report is what it is now, not an outside change, as when its
 			// driver returns (DriverReturned). The arbiter writes again if that's wrong.
-			if v, reported := snap.Values[c.Capability]; reported {
+			if v, reported := valueOf(snap, c.Capability); reported {
 				a.Wrote(capability.Float(v))
 			} else {
 				ar.lost = true
@@ -409,7 +473,7 @@ func (e *Engine) decide(dev ident.ID, name string, ar *arb) {
 	ar.due = false
 	now := e.Clock.Now()
 	snap, ok := e.Store.Get(dev)
-	v, reported := snap.Values[name]
+	v, reported := valueOf(snap, name)
 	switch st := ar.a.State(); {
 	case ok && reported && !st.Known:
 		// The device reported before the arbiter knew it, as on a first start.
@@ -423,8 +487,15 @@ func (e *Engine) decide(dev ident.ID, name string, ar *arb) {
 	}
 	// The engine writes only to a device its driver has reported, so it reads the range from that
 	// report, not the registry's copy.
+	ar.a.Takes(nil)
 	if r, ranged := snap.Info.Ranges[name]; ranged {
 		ar.a.Covers(&r)
+	} else if name == capability.Color {
+		ar.a.Fits(colorFit(snap.Info))
+		ar.a.Takes(func(v float64) bool {
+			c, _ := capability.ColorOf(v)
+			return capability.Takes(snap.Info.Capabilities, capability.Color, c)
+		})
 	} else {
 		ar.a.Covers(nil)
 	}
@@ -511,7 +582,7 @@ func (e *Engine) flushWrites() {
 // records them, and decides again. Only the write is the winners': the next decision may be
 // anyone's.
 func (e *Engine) writeControl(ctx context.Context, dev ident.ID, set []driver.Write, writes []controlWrite) {
-	err := e.Setter.Set(ctx, dev, set...)
+	err := e.set(ctx, dev, set...)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err != nil && ctx.Err() == nil {
@@ -563,6 +634,10 @@ func ValueOf(name string, v float64) any {
 	case capability.KindName:
 		if n, ok := capability.NameOf(name, v); ok {
 			return n
+		}
+	case capability.KindColor:
+		if c, ok := capability.ColorOf(v); ok {
+			return c
 		}
 	}
 	return v
@@ -915,7 +990,7 @@ func (e *Engine) send(ctx context.Context, d deviceWrites, failed func(dev ident
 			return ok
 		}
 		s := d[dev]
-		err := e.Setter.Set(ctx, dev, s.writes...)
+		err := e.set(ctx, dev, s.writes...)
 		if err == nil || ctx.Err() != nil {
 			continue
 		}

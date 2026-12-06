@@ -328,6 +328,9 @@ func (s *Sim) set(_ context.Context, dev ident.ID, writes ...driver.Write) error
 		s.note(wrote, "Wrote "+ident.CapabilityRef(dev.Name, w.Capability).String(), fmt.Sprintf(" = %v", v))
 	}
 	s.mu.Unlock()
+	if snap, ok := s.store.Get(dev); ok {
+		values, _ = capability.LightReport(snap.Info.Capabilities, values)
+	}
 	return s.report(dev, values)
 }
 
@@ -341,7 +344,7 @@ func (s *Sim) report(dev ident.ID, values map[string]any) error {
 	s.store.Seen(dev, now)
 	var changes []driver.Update
 	for _, name := range slices.Sorted(maps.Keys(values)) {
-		if previous, known := snap.Values[name]; !known || previous != values[name] {
+		if previous, known := snap.Values[name]; driver.Differs(previous, known, values[name]) {
 			changes = append(changes, driver.Update{Device: dev, Capability: name, Value: values[name], Previous: snap.Values[name], Time: now})
 		}
 	}
@@ -415,6 +418,10 @@ func (s *Sim) Report(device string, values map[string]any) error {
 		return fmt.Errorf("no device %s", device)
 	}
 	now := s.clock.Now()
+	values, err := capability.LightReport(snap.Info.Capabilities, values)
+	if err != nil {
+		return err
+	}
 	var changes []driver.Update
 	for _, name := range slices.Sorted(maps.Keys(values)) {
 		if !slices.Contains(snap.Info.Capabilities, name) {
@@ -520,6 +527,9 @@ func (s *Sim) Value(device, name string) (any, bool) {
 	if !ok {
 		return nil, false
 	}
+	if name == capability.Color {
+		return capability.Shown(snap.Values)
+	}
 	v, known := snap.Values[name]
 	return v, known
 }
@@ -542,6 +552,9 @@ func (s *Sim) Claims(device, name string) []Claim {
 			var v any
 			if err := json.Unmarshal(o.Value, &v); err != nil {
 				continue
+			}
+			if name == capability.Color {
+				v, _ = capability.Validate(name, v)
 			}
 			out = append(out, Claim{Source: control.SourceRef(o.Source).String(), Level: o.Level, Value: v, Winner: o.Winner, Latched: o.Latched})
 		}

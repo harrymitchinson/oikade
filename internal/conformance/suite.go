@@ -333,8 +333,8 @@ func (s *Suite) announces(t T) {
 		if info.DeviceType != "" && !slices.Contains(info.Capabilities, capability.On) {
 			t.Errorf("device %s says it's %s, but has no %s for that to describe", id, info.DeviceType, capability.On)
 		}
-		if devicetype.Dimmable(info.DeviceType) && !slices.Contains(info.Capabilities, capability.Brightness) {
-			t.Errorf("device %s says it's %s, but has no %s to dim", id, info.DeviceType, capability.Brightness)
+		if lacks := devicetype.Lacks(info.DeviceType, info.Capabilities); slices.Contains(info.Capabilities, capability.On) && len(lacks) > 0 {
+			t.Errorf("device %s says it's %s, but has no %s", id, info.DeviceType, strings.Join(lacks, " or "))
 		}
 		s.mu.Lock()
 		ranges := s.ranges[id]

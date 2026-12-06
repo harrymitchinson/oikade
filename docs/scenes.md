@@ -12,6 +12,7 @@ warm := home.Look("warm-living").Set(living.On.To(true), living.Brightness.To(40
 `home.Look` takes a name, and its `Set` takes writes and other looks: a device's, a [group's or a room's](automations.md#groups-and-rooms). A look does nothing on its own: it's used in scenes and in the list's `Default`.
 
 - **A room's write reaches each device in the room that has the capability,** of the kinds `home.Room` names, with one set to each device.
+- **A light's colour is one write,** `living.Color.To(oikade.White(2700))` or `oikade.HS(30, 60)`, as in a [decision](automations.md#a-lights-colour).
 - **The first part that writes a capability wins,** so to tweak a look, write the tweak before it. A room's lights and its plugs are different writes, so a look can turn off one and on the other.
 
 ## Scenes

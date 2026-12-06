@@ -442,3 +442,34 @@ func TestStatusSaysWhenADevicesRangeHoldsAValueBack(t *testing.T) {
 		}
 	}
 }
+
+// A white warmer than a lamp goes says so, in the lamp's view and in its case's.
+func TestStatusSaysWhenALampGoesNoWarmer(t *testing.T) {
+	now := time.Date(2026, 11, 18, 20, 0, 0, 0, time.Local)
+	on := true
+	evening := "case/hue/0x6/color/evening"
+	st := &api.Status{
+		Home: api.Home{Version: "f113018fb81c06e4d5fa3500102bfbc4", Process: true},
+		Devices: []api.Device{{
+			Hardware: "hue/0x6", Ref: "hardware/hue/0x6", Room: "lounge", Online: &on, Plugin: "hue",
+			Capabilities: []api.Capability{
+				{
+					Name: "color", Value: "White(2237)", Level: "Normal", Wanted: "White(2237)", Case: "evening", Limit: "RangeMin",
+					Claims: []api.Claim{{Source: evening, Case: "evening", Level: "Normal", Value: "White(2000)", Winner: true}},
+				},
+				{Name: "color-temperature", Value: 2237.0},
+				{Name: "on", Value: true},
+			},
+		}},
+		Rules: []api.Rule{{
+			Name: "hue/0x6 color evening", Ref: evening, Kind: "case", Device: "hue/0x6", Capability: "color", Case: "evening",
+		}},
+	}
+	refs, err := statusRefs([]string{"hardware/hue/0x6", evening})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	printNamed(cli.Plain(&out, 120), cli.Plain(&stderr, 120), st, refs, noEvents, false, now)
+	testkit.Golden(t, "status-range-color", out.Bytes())
+}

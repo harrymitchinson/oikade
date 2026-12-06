@@ -630,6 +630,11 @@ type home struct {
 // home reads the devices, and the signals as last worked out. Call with e.mu held.
 func (e *Engine) home() *home {
 	devices := e.Store.Values()
+	for _, values := range devices {
+		if c, ok := capability.Shown(values); ok {
+			values[capability.Color] = c
+		}
+	}
 	e.addAverages(devices, e.Clock.Now())
 	h := &home{devices: devices, members: e.Store.Members(), signals: maps.Clone(e.signals.values)}
 	if len(e.signals.list) > 0 {
@@ -670,6 +675,9 @@ func (e *Engine) handle(ctx context.Context, r report) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, u := range changes {
+		e.outside(u, r.seq)
+	}
+	if u, ok := e.colorShown(dev, changes); ok {
 		e.outside(u, r.seq)
 	}
 	now := e.Clock.Now()
@@ -933,7 +941,7 @@ func (e *Engine) actSets(ctx context.Context, key ident.ID, sets []action) (ok b
 		for _, dev := range e.Store.Room(a.room) {
 			snap, found := e.Store.Get(dev)
 			switch {
-			case !found || !snap.Discovered || !slices.Contains(snap.Info.Capabilities, a.capability):
+			case !found || !snap.Discovered || !capability.Takes(snap.Info.Capabilities, a.capability, a.value):
 			case !snap.OfTypes(a.types):
 				others = append(others, otherType(dev, snap))
 			case !snap.Ranks(a.capability, ruleSource(key.Name)):

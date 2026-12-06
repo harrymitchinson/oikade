@@ -124,25 +124,33 @@ func (s *simulator) read(r io.Reader) {
 
 // report is the device reporting values, as one report. One that's invalid refuses them all.
 func (s *simulator) report(dev ident.ID, values map[string]any) error {
-	valid := make(map[string]any, len(values))
-	for name, value := range values {
-		v, err := capability.Validate(name, value)
-		if err != nil {
-			return err
-		}
-		valid[name] = v
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snap, ok := s.store.Get(dev)
 	if !ok {
 		return fmt.Errorf("unknown device %s", ident.DeviceRef(dev.Name))
 	}
+	values, err := capability.LightReport(snap.Info.Capabilities, values)
+	if err != nil {
+		return err
+	}
+	valid := make(map[string]any, len(values))
+	for name, value := range values {
+		if value == nil {
+			valid[name] = nil
+			continue
+		}
+		v, err := capability.Validate(name, value)
+		if err != nil {
+			return err
+		}
+		valid[name] = v
+	}
 	now := time.Now()
 	s.store.Seen(dev, now)
 	var changes []driver.Update
 	for _, name := range slices.Sorted(maps.Keys(valid)) {
-		if previous, known := snap.Values[name]; !known || previous != valid[name] {
+		if previous, known := snap.Values[name]; driver.Differs(previous, known, valid[name]) {
 			changes = append(changes, driver.Update{Device: dev, Capability: name, Value: valid[name], Previous: snap.Values[name], Time: now})
 		}
 	}

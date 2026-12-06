@@ -34,6 +34,9 @@ var onOffTypes = map[devicetype.Type]im.DeviceType{
 	devicetype.DimmablePlugInUnit:         clusters.DeviceDimmablePlug,
 	devicetype.MountedOnOffControl:        clusters.DeviceMountedOnOffControl,
 	devicetype.MountedDimmableLoadControl: clusters.DeviceMountedDimmableLoad,
+	// The bridge has no Color Control for them yet.
+	devicetype.ColorTemperatureLight: clusters.DeviceDimmableLight,
+	devicetype.ExtendedColorLight:    clusters.DeviceDimmableLight,
 }
 
 // Device is everything needed to map a device to a bridged endpoint.

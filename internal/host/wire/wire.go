@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"oikade.dev/contract/v1"
+	"oikade.dev/internal/capability"
 	"oikade.dev/internal/control"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/driver"
@@ -385,7 +386,7 @@ func SettingsFor(settings []DeviceControl, key, room string, types []devicetype.
 		}
 	}
 	for _, c := range settings {
-		if c.Room == "" || c.Room != room || !slices.Contains(capabilities, c.Entry.Capability) ||
+		if c.Room == "" || c.Room != room || !capability.Takes(capabilities, c.Entry.Capability, nil) ||
 			len(c.DeviceTypes) > 0 && !devicetype.Any(types, c.DeviceTypes) ||
 			slices.ContainsFunc(out, func(e control.Entry) bool { return e.Capability == c.Entry.Capability }) {
 			continue

@@ -24,6 +24,8 @@ const (
 	DimmablePlugInUnit         Type = contract.DimmablePlugInUnit
 	MountedOnOffControl        Type = contract.MountedOnOffControl
 	MountedDimmableLoadControl Type = contract.MountedDimmableLoadControl
+	ColorTemperatureLight      Type = contract.ColorTemperatureLight
+	ExtendedColorLight         Type = contract.ExtendedColorLight
 )
 
 // The device types that follow from a sensor's or a lock's capabilities.
@@ -49,7 +51,9 @@ const RoomAirConditioner Type = "RoomAirConditioner"
 // has are the capabilities a device of each type always has.
 var has = map[Type][]string{
 	OnOffLight: {capability.On}, DimmableLight: {capability.On, capability.Brightness},
-	OnOffPlugInUnit: {capability.On}, DimmablePlugInUnit: {capability.On, capability.Brightness},
+	ColorTemperatureLight: {capability.On, capability.Brightness, capability.ColorTemperature},
+	ExtendedColorLight:    {capability.On, capability.Brightness, capability.ColorTemperature, capability.Hue, capability.Saturation},
+	OnOffPlugInUnit:       {capability.On}, DimmablePlugInUnit: {capability.On, capability.Brightness},
 	MountedOnOffControl: {capability.On}, MountedDimmableLoadControl: {capability.On, capability.Brightness},
 	OccupancySensor: {capability.Occupied}, ContactSensor: {capability.Open},
 	TemperatureSensor: {capability.Temperature}, HumiditySensor: {capability.Humidity},
@@ -61,10 +65,17 @@ var has = map[Type][]string{
 func Has(t Type) []string { return slices.Clone(has[t]) }
 
 // OnOff are the types a device that's on or off can be, in the order an error lists them.
-var OnOff = []Type{OnOffLight, DimmableLight, OnOffPlugInUnit, DimmablePlugInUnit, MountedOnOffControl, MountedDimmableLoadControl}
+var OnOff = []Type{
+	OnOffLight, DimmableLight, OnOffPlugInUnit, DimmablePlugInUnit, MountedOnOffControl, MountedDimmableLoadControl,
+	ColorTemperatureLight, ExtendedColorLight,
+}
 
-// dimmed is each dimmable type's on/off sibling, for a device that has no brightness to dim.
-var dimmed = map[Type]Type{
+// fallback is the type a device of each is instead when it lacks a capability the type needs: a
+// colour light without its colours is the light it can be, and a dimmable type with no brightness
+// its on/off sibling.
+var fallback = map[Type]Type{
+	ExtendedColorLight:         ColorTemperatureLight,
+	ColorTemperatureLight:      DimmableLight,
 	DimmableLight:              OnOffLight,
 	DimmablePlugInUnit:         OnOffPlugInUnit,
 	MountedDimmableLoadControl: MountedOnOffControl,
@@ -113,17 +124,28 @@ func ForRooms(t Type) bool { return slices.Contains(Rooms, t) }
 func Choosable(t Type) bool { return slices.Contains(OnOff, t) }
 
 // Dimmable says t dims, so it needs a brightness.
-func Dimmable(t Type) bool {
-	_, ok := dimmed[t]
-	return ok
+func Dimmable(t Type) bool { return slices.Contains(has[t], capability.Brightness) && Choosable(t) }
+
+func Light(t Type) bool {
+	return t == OnOffLight || t == DimmableLight || t == ColorTemperatureLight || t == ExtendedColorLight
 }
 
-func Light(t Type) bool { return t == OnOffLight || t == DimmableLight }
+// Lacks are the capabilities a device of type t always has that capabilities doesn't.
+func Lacks(t Type, capabilities []string) []string {
+	var out []string
+	for _, c := range has[t] {
+		if !slices.Contains(capabilities, c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
 
 // OnOffOf is the type of a device that's on or off: yours, else its driver's, else a dimmable light
-// with a brightness and a plug without, since a bare relay could be driving anything. A dimmable type
-// on a device with no brightness is its on/off sibling, as there's nothing to dim. It's empty for a
-// device that isn't on or off, and for a thermostat or an air conditioner, whose on is its own.
+// with a brightness and a plug without, since a bare relay could be driving anything. A type on a
+// device without a capability it needs falls back: a colour light to the light it can be, and a
+// dimmable type to its on/off sibling, as there's nothing to dim. It's empty for a device that isn't
+// on or off, and for a thermostat or an air conditioner, whose on is its own.
 func OnOffOf(yours, drivers Type, capabilities []string) Type {
 	if !slices.Contains(capabilities, capability.On) || slices.Contains(capabilities, capability.Setpoint) {
 		return ""
@@ -139,8 +161,8 @@ func OnOffOf(yours, drivers Type, capabilities []string) Type {
 			t = DimmableLight
 		}
 	}
-	if sibling, ok := dimmed[t]; ok && !brightness {
-		t = sibling
+	for len(Lacks(t, capabilities)) > 0 && fallback[t] != "" {
+		t = fallback[t]
 	}
 	return t
 }

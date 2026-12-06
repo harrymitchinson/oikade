@@ -1,0 +1,11 @@
+hardware/hue/0x6 in lounge
+
+CAPABILITY         VALUE        WHY
+color              White(2237)  case/hue/0x6/color/evening wants White(2000), the device goes no warmer
+color-temperature  2237 K
+on                 true
+
+No events of hardware/hue/0x6 in the host's event log.
+
+case/hue/0x6/color/evening  case
+hardware/hue/0x6/color is White(2237): case/hue/0x6/color/evening wants White(2000), the device goes no warmer

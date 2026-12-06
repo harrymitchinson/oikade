@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"oikade.dev/contract/v1"
+	"oikade.dev/internal/capability"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/host/wire"
 	"oikade.dev/internal/ident"
@@ -103,12 +104,12 @@ func TestHomeRoomIsTheRoomOrSomeKindsOfIt(t *testing.T) {
 	if h.Room(salon).On != salon.On || h.Room(salon, Everything).On != salon.On {
 		t.Error("the whole room isn't the room")
 	}
-	lights := h.Room(salon, Lights)
-	want := []devicetype.Type{devicetype.OnOffLight, devicetype.DimmableLight}
-	if g := lights.On.g; g == salon.On.g || g.room != "salon" || !slices.Equal(g.types, want) {
-		t.Errorf("the lights are %+v", lights.On.g)
+	got := h.Room(salon, Lights)
+	want := lights
+	if g := got.On.g; g == salon.On.g || g.room != "salon" || !slices.Equal(g.types, want) {
+		t.Errorf("the lights are %+v", got.On.g)
 	}
-	if h.Room(salon, Lights).On != lights.On {
+	if h.Room(salon, Lights).On != got.On {
 		t.Error("the lights made twice are two groups")
 	}
 }
@@ -154,6 +155,16 @@ func TestDevicesAreChecked(t *testing.T) {
 			func(*Home) { Device[struct{ *OnOffLight }]("relays/a") }, "it embeds OnOffLight by pointer or interface",
 		},
 		"a nil kind": {func(h *Home) { h.Room(Room("salon"), Kinds(nil)) }, "oikade.Kinds has a nil device type"},
+		"a colour's part as a number": {func(*Home) {
+			Device[struct {
+				DimmableLight
+				Hue Number
+			}]("relays/a")
+		}, "its field Hue is part of a light's Color: give it an oikade.Color"},
+		"a colour on a white light": {func(h *Home) {
+			lamp := Device[ColorTemperatureLight]("relays/a")
+			h.Decide(lamp.Color).Case("party", HS(300, 80), lamp.On).Default(White(4000))
+		}, "relays/a is a ColorTemperatureLight, which shows whites, not HS(300, 80)"},
 		"a bad room": {func(*Home) { Device[OnOffLight]("relays/a", Room("Le Salon")) }, `"Le Salon" isn't a room name`},
 		"not a struct": {func(*Home) { Device[DeviceType]("relays/a") },
 			"its type, oikade.DeviceType, isn't a device type"},
@@ -202,6 +213,7 @@ func TestADeviceCanEmbedAStructThatIsntExported(t *testing.T) {
 // Each device type is one of devicetype's, under its name, and every one there has one.
 func TestEveryDeviceTypeIsInGo(t *testing.T) {
 	types := []DeviceType{
+		ColorTemperatureLight{}, ExtendedColorLight{},
 		OnOffLight{}, DimmableLight{}, OnOffPlugInUnit{}, DimmablePlugInUnit{}, MountedOnOffControl{},
 		MountedDimmableLoadControl{}, OccupancySensor{}, ContactSensor{}, TemperatureSensor{}, HumiditySensor{},
 		LightSensor{}, DoorLock{}, WindowCovering{}, Thermostat{}, RoomAirConditioner{},
@@ -217,7 +229,11 @@ func TestEveryDeviceTypeIsInGo(t *testing.T) {
 				fields = append(fields, c)
 			}
 		}
-		has := devicetype.Has(typ.deviceType())
+		// A colour light's Color is its colour's parts.
+		has := slices.DeleteFunc(devicetype.Has(typ.deviceType()), func(c string) bool { return capability.PartOf(c) != "" })
+		if len(has) < len(devicetype.Has(typ.deviceType())) {
+			has = append(has, capability.Color)
+		}
 		if !slices.Equal(slices.Sorted(slices.Values(fields)), slices.Sorted(slices.Values(has))) {
 			t.Errorf("oikade.%s has %v, and devicetype says %v", typ.deviceType(), fields, has)
 		}
@@ -232,3 +248,8 @@ func TestEveryDeviceTypeIsInGo(t *testing.T) {
 }
 
 var aPlugin = func(plugin.Environment, []contract.DeclaredDevice) (plugin.Handler, error) { return nil, nil }
+
+// lights are the types of Lights.
+var lights = []devicetype.Type{
+	devicetype.OnOffLight, devicetype.DimmableLight, devicetype.ColorTemperatureLight, devicetype.ExtendedColorLight,
+}

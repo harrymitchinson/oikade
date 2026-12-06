@@ -53,3 +53,23 @@ func TestALimitsValuePastTheRangeIsHeldWithinIt(t *testing.T) {
 	h.want("claim", h.claim(Claim{Source: "Rule/warm", Level: Normal, Value: 22}), 22, Normal, "Rule/warm", NoLimit)
 	h.want("past its MaximumOn", h.to("11:01"), 16, Normal, "Rule/warm", MaximumOn)
 }
+
+// A claim of a value the device can't be, as a colour is to a light with no hue, doesn't count: the
+// claim below it wins, and a default it can't be is none.
+func TestAClaimTheDeviceCantTakeDoesntCount(t *testing.T) {
+	white, colour := capability.White(2700).Float(), capability.HS(300, 80).Float()
+	h := newHarness(t, Settings{Kind: Color, Default: white, External: ExternalOverride, OverrideHold: time.Hour}, "10:00")
+	h.a.Takes(func(v float64) bool { c, _ := capability.ColorOf(v); return c.White })
+	h.want("default", h.apply(), white, LevelDefault, "", NoLimit)
+	h.want("a colour above it", h.claim(Claim{Source: "Rule/party", Level: Safety, Value: colour}), white, LevelDefault, "", NoLimit)
+	h.want("a white below that", h.claim(Claim{Source: "Rule/calm", Level: Normal, Value: capability.White(3000).Float()}),
+		capability.White(3000).Float(), Normal, "Rule/calm", NoLimit)
+	h.a.Takes(nil)
+	h.want("once it takes colours", h.a.Decide(), colour, Safety, "Rule/party", NoLimit)
+
+	h = newHarness(t, Settings{Kind: Color, Default: colour, External: ExternalOverride, OverrideHold: time.Hour}, "10:00")
+	h.a.Takes(func(v float64) bool { c, _ := capability.ColorOf(v); return c.White })
+	if d := h.apply(); !d.None || d.Write {
+		t.Errorf("a default the device can't be is %+v, want none", d)
+	}
+}

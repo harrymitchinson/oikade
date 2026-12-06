@@ -248,7 +248,10 @@ func toAdd(list registry.Snapshot) ([]newDevice, []registry.Device) {
 		typ := d.DeviceTypes()[i]
 		var more []string
 		for _, c := range d.Capabilities {
-			if _, ok := capability.Lookup(c); ok && !slices.Contains(devicetype.Has(typ), c) && !slices.Contains(more, c) {
+			if part := capability.PartOf(c); part != "" {
+				c = part
+			}
+			if _, ok := capability.Lookup(c); ok && !slices.Contains(typeFields(typ), c) && !slices.Contains(more, c) {
 				more = append(more, c)
 			}
 		}
@@ -260,6 +263,20 @@ func toAdd(list registry.Snapshot) ([]newDevice, []registry.Device) {
 		devices = append(devices, newDevice{name: cmp.Or(d.AppName, d.ID), key: d.Key(), room: d.Room, typ: typ, more: more})
 	}
 	return devices, unknown
+}
+
+// typeFields are the capabilities a type's struct has a field for: a colour's parts are its Color.
+func typeFields(t devicetype.Type) []string {
+	var out []string
+	for _, c := range devicetype.Has(t) {
+		if part := capability.PartOf(c); part != "" {
+			c = part
+		}
+		if !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // count is n things, as 1 device or 2 devices.

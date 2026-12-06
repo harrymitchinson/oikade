@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"oikade.dev/internal/capability"
 	"oikade.dev/internal/control"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/host/wire"
@@ -185,7 +186,7 @@ func (i *inventory) membersOf(snap registry.Snapshot) map[string]hub.Member {
 func keptDecisions(settings []wire.DeviceControl, d registry.Device) []string {
 	var kept []string
 	for _, c := range settings {
-		if c.Room == "" || c.Room != d.Room || !slices.Contains(d.Capabilities, c.Entry.Capability) ||
+		if c.Room == "" || c.Room != d.Room || !capability.Takes(d.Capabilities, c.Entry.Capability, nil) ||
 			len(c.DeviceTypes) > 0 && !devicetype.Any(d.DeviceTypes(), c.DeviceTypes) {
 			continue
 		}
