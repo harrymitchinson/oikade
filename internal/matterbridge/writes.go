@@ -268,7 +268,7 @@ func (c *Coalescer) flush(dev ident.ID) {
 		k := writeKey{dev, w.name}
 		// A device on its way, as a blind travels, isn't at what it reports, so writing that stops
 		// it.
-		if !travels(w.name) && reflect.DeepEqual(c.baseline(k), w.value) {
+		if !travels(w.name) && same(c.baseline(k), w.value) {
 			log.Debug("Skipped Matter write that changes nothing", "device", name, "capability", w.name)
 			continue
 		}
@@ -311,6 +311,17 @@ func (c *Coalescer) flush(dev ident.ID) {
 		delete(c.sent, writeKey{dev, n})
 	}
 	c.mu.Unlock()
+}
+
+// same says a write asks for what the device has: for a colour, within the rounding a light reports
+// it with.
+func same(has, asked any) bool {
+	a, ok := has.(capability.LightColor)
+	b, ok2 := asked.(capability.LightColor)
+	if ok && ok2 {
+		return capability.NearColor(a, b)
+	}
+	return reflect.DeepEqual(has, asked)
 }
 
 // refusals are the writes in err that arbitration turned away, by capability, or all of them under

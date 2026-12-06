@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"slices"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"oikade.dev/internal/capability"
+	"oikade.dev/internal/clock"
 	"oikade.dev/internal/control"
 	"oikade.dev/internal/driver"
 	"oikade.dev/internal/engine"
@@ -201,6 +203,66 @@ func TestAClaimOnWhatsNoLongerArbitratedRefusesNothing(t *testing.T) {
 	}
 	if holder, _ := heldAtSafety(eng, devices, dev, capability.On, true); holder != "" {
 		t.Errorf("held by %s", holder)
+	}
+}
+
+// A controller's colour reaches a lamp as one set of its hue and saturation, and the lamp's report of
+// them is one override of its colour, by Matter, rather than a change on the lamp.
+func TestAControllersColourIsOneSetOfItsParts(t *testing.T) {
+	data := openStore(t, t.TempDir())
+	t.Cleanup(func() { _ = data.Close() })
+	now := clock.NewFake(time.Date(2026, 12, 6, 21, 0, 0, 0, time.UTC))
+	eng := &engine.Engine{
+		Log: logging.Discard(), Clock: now,
+		Controls: &engine.Stored[engine.ControlState]{Values: data.Namespace(engine.ControlStatesNamespace), Log: logging.Discard()},
+	}
+	devices := hub.NewStore(logging.Discard(), eng)
+	arbiter := &writes{}
+	eng.Store, eng.Setter = devices, arbiter
+	eng.Init()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { eng.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	dev := key("lounge-lamp")
+	entry := control.Entry{
+		Capability: capability.Color, Default: []byte(`"White(4000)"`), External: control.NameOverride, OverrideHold: "1h",
+	}
+	devices.SetDevices(simInstance, map[ident.ID]hub.Meta{dev: {Instance: simInstance, Control: []control.Entry{entry}}})
+	devices.Changed(
+		driver.Update{Device: dev, Capability: capability.ColorTemperature, Value: 4000.0, Time: now.Now()},
+		driver.Update{Device: dev, Capability: capability.Hue, Value: 40.0, Time: now.Now()},
+		driver.Update{Device: dev, Capability: capability.Saturation, Value: 20.0, Time: now.Now()},
+	)
+	devices.Discovered(dev, driver.Info{Found: true, Capabilities: lampParts})
+	idle(t, eng)
+
+	lamp := &lighting{devices: devices, now: now.Now}
+	w := &matterWrites{
+		engine: eng, devices: devices, setter: lamp,
+		restore: func(_ ident.ID, name string, _ any) { t.Errorf("%s was taken back", name) },
+	}
+	if err := w.Set(ctx, dev, driver.Write{Capability: capability.Color, Value: capability.HS(230, 70)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fmt.Sprint(lamp.sets), "[[{hue 230 Matter} {saturation 70 Matter}]]"; got != want {
+		t.Errorf("the controller's colour wrote %s, want %s", got, want)
+	}
+	idle(t, eng)
+	var winners []string
+	for _, c := range eng.ControlOf(dev) {
+		for _, claim := range c.Claims {
+			if claim.Winner {
+				winners = append(winners, c.Capability+" "+claim.Source)
+			}
+		}
+	}
+	if want := []string{capability.Color + " " + engine.SourceMatter}; !slices.Equal(winners, want) {
+		t.Errorf("winners %v, want the controller's override of the colour alone", winners)
+	}
+	if arbiter.calls != 0 {
+		t.Errorf("the arbiter wrote %d times after the controller", arbiter.calls)
 	}
 }
 

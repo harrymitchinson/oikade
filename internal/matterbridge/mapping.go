@@ -15,6 +15,7 @@ import (
 
 	"oikade.dev/contract/v1"
 	"oikade.dev/internal/capability"
+	"oikade.dev/internal/color"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/driver"
 	"oikade.dev/internal/ident"
@@ -34,9 +35,8 @@ var onOffTypes = map[devicetype.Type]im.DeviceType{
 	devicetype.DimmablePlugInUnit:         clusters.DeviceDimmablePlug,
 	devicetype.MountedOnOffControl:        clusters.DeviceMountedOnOffControl,
 	devicetype.MountedDimmableLoadControl: clusters.DeviceMountedDimmableLoad,
-	// The bridge has no Color Control for them yet.
-	devicetype.ColorTemperatureLight: clusters.DeviceDimmableLight,
-	devicetype.ExtendedColorLight:    clusters.DeviceDimmableLight,
+	devicetype.ColorTemperatureLight:      clusters.DeviceColorTemperatureLight,
+	devicetype.ExtendedColorLight:         clusters.DeviceExtendedColorLight,
 }
 
 // Device is everything needed to map a device to a bridged endpoint.
@@ -60,6 +60,12 @@ type Device struct {
 	// Product is what the device is, which the bridged device's Bridged Device Basic Information
 	// serves.
 	Product driver.Product
+	// Ranges are the part of each number's range the device covers, for those it can't cover in
+	// full: a colour light's ColorTempPhysicalMinMireds and ColorTempPhysicalMaxMireds.
+	Ranges map[string]capability.Range
+	// Gamut is the colours a colour light shows, which a controller's colour is fitted to. The zero
+	// Gamut fits nothing.
+	Gamut color.Gamut
 	// After runs f, under the Node's lock, once d has passed, for a move that settles, unless the
 	// function it returns is called first. Nil settles a move only by the device's report.
 	After func(d time.Duration, f func()) (stop func())
@@ -194,6 +200,12 @@ func Map(d Device, set SetFunc) *Mapped {
 			m.Clusters = append(m.Clusters, level.Cluster())
 			m.update[capability.Brightness] = func(v any) { level.Set(capability.Float(v)) }
 		}
+		switch typ {
+		case devicetype.ColorTemperatureLight:
+			mapColor(m, d, clusters.ColorCT, set)
+		case devicetype.ExtendedColorLight:
+			mapColor(m, d, clusters.ColorCT|clusters.ColorXY|clusters.ColorHS, set)
+		}
 	}
 
 	if has(capability.Locked) {
@@ -259,6 +271,63 @@ func Map(d Device, set SetFunc) *Mapped {
 		m.update[capability.Battery] = func(v any) { c.Set(capability.Float(v)) }
 	}
 	return m
+}
+
+// mapColor gives a colour light Color Control with features. Its physical range of colour
+// temperature is the light's, or else colour-temperature's whole range. A controller's white is
+// fitted to that range, and its colour to the light's gamut, and shown so, and written as one Color,
+// so it's one change of the light's colour, at what the light shows. A report of any of the colour's
+// parts shows the colour they make together: a white while the light has a colour temperature, else
+// its hue and saturation, which a light with only colour temperature can't show, so it keeps its
+// last white.
+func mapColor(m *Mapped, d Device, features uint32, set SetFunc) {
+	spec, _ := capability.Lookup(capability.ColorTemperature)
+	r, ok := d.Ranges[capability.ColorTemperature]
+	if !ok {
+		r = capability.Range{Min: spec.Min, Max: spec.Max}
+	}
+	c := clusters.NewColor(features, r.Min, r.Max)
+	// The cluster keeps to whole mireds, which can fall just past the range.
+	c.OnWhite = func(kelvin float64) { set(capability.Color, capability.White(r.Fit(kelvin))) }
+	c.OnColor = func(hs color.HS) {
+		want := capability.HS(hs.Hue, hs.Saturation)
+		if fitted, outside := capability.InGamut(d.Gamut, want); outside {
+			want = fitted
+			c.SetColor(color.HS{Hue: want.Hue, Saturation: want.Saturation})
+		}
+		set(capability.Color, want)
+	}
+	m.Clusters = append(m.Clusters, c.Cluster())
+
+	show := func(lc capability.LightColor) {
+		if lc.White {
+			c.SetWhite(lc.Kelvin)
+		} else {
+			c.SetColor(color.HS{Hue: lc.Hue, Saturation: lc.Saturation})
+		}
+	}
+	parts := map[string]any{}
+	reshow := func() {
+		if lc, ok := capability.Shown(parts); ok {
+			show(lc)
+		}
+	}
+	for _, p := range []string{capability.ColorTemperature, capability.Hue, capability.Saturation} {
+		m.update[p] = func(v any) {
+			parts[p] = capability.Float(v)
+			reshow()
+		}
+		m.unknown[p] = func() {
+			delete(parts, p)
+			reshow()
+		}
+	}
+	// A colour as a whole, as a write that didn't happen takes it back to.
+	m.update[capability.Color] = func(v any) {
+		if lc, err := capability.Validate(capability.Color, v); err == nil {
+			show(lc.(capability.LightColor))
+		}
+	}
 }
 
 // mapCovering makes the device a Window Covering, whose lift is its position. Both are 0 when
@@ -393,7 +462,13 @@ func UniqueID(name string) string {
 }
 
 // Signature summarises the shape controllers see of a Device. A change means its endpoint is
-// rebuilt. The name isn't part of it: a new name is set in place, as the NodeLabel.
+// rebuilt. The name isn't part of it: a new name is set in place, as the NodeLabel. A colour
+// light's range and gamut are, since its Color Control is built with them.
 func (d Device) Signature() string {
-	return fmt.Sprintf("%d|%s|%s", d.Endpoint, d.Type, strings.Join(slices.Sorted(slices.Values(d.Capabilities)), ","))
+	s := fmt.Sprintf("%d|%s|%s", d.Endpoint, d.Type, strings.Join(slices.Sorted(slices.Values(d.Capabilities)), ","))
+	switch devicetype.OnOffOf(d.Type, "", d.Capabilities) {
+	case devicetype.ColorTemperatureLight, devicetype.ExtendedColorLight:
+		s += fmt.Sprintf("|%v|%v", d.Ranges[capability.ColorTemperature], d.Gamut)
+	}
+	return s
 }

@@ -8,6 +8,8 @@ import (
 
 	"oikade.dev/internal/capability"
 	"oikade.dev/internal/clock"
+	"oikade.dev/internal/color"
+	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/driver"
 	"oikade.dev/internal/hub"
 	"oikade.dev/internal/ident"
@@ -369,4 +371,118 @@ func TestABridgedDeviceSaysWhatItIs(t *testing.T) {
 	if vendor, product := product(); vendor != "Shelly" || product != "Plug S Gen3" {
 		t.Errorf("VendorName %v and ProductName %v, want Shelly Plug S Gen3", vendor, product)
 	}
+}
+
+// A colour bulb your code turns from a DimmableLight into an ExtendedColorLight is rebuilt on its
+// endpoint, with the same unique ID, and gains Color Control.
+func TestALightWhoseTypeChangesKeepsItsEndpoint(t *testing.T) {
+	b := newBridgeRig()
+	lamp := device("lounge-lamp", 2, extendedColor...)
+	lamp.Type = devicetype.DimmableLight
+	apply(t, b, lamp)
+	unique := func() any {
+		var v any
+		b.Matter.Node.View(func() { v = readAttr(t, b.Matter.Node.Endpoint(2), clusters.IDBridgedDeviceBasicInformation, 0x12) })
+		return v
+	}
+	was := unique()
+	b.Matter.Node.View(func() {
+		if b.Matter.Node.Endpoint(2).Cluster(clusters.IDColorControl) != nil {
+			t.Error("a DimmableLight has Color Control")
+		}
+	})
+
+	lamp.Type = devicetype.ExtendedColorLight
+	apply(t, b, lamp)
+	if got := endpointIDs(b); !slices.Equal(got, []uint16{0, 1, 2}) {
+		t.Fatalf("endpoints %v, want the lamp still on 2", got)
+	}
+	b.Matter.Node.View(func() {
+		e := b.Matter.Node.Endpoint(2)
+		if !slices.ContainsFunc(e.DeviceTypes, func(d im.DeviceType) bool { return d == clusters.DeviceExtendedColorLight }) {
+			t.Errorf("device types %v, want an Extended Color Light", e.DeviceTypes)
+		}
+		if e.Cluster(clusters.IDColorControl) == nil {
+			t.Error("an ExtendedColorLight has no Color Control")
+		}
+	})
+	if got := unique(); got != was {
+		t.Errorf("unique ID %v became %v", was, got)
+	}
+
+	// A light without Color Control isn't rebuilt for a new range or gamut, and a colour light is,
+	// as its physical range is the new one.
+	dimmable := lamp
+	dimmable.Type = devicetype.DimmableLight
+	before := dimmable.Signature()
+	lamp.Ranges, lamp.Gamut = map[string]capability.Range{capability.ColorTemperature: {Min: 2000, Max: 6536}}, gamutC
+	dimmable.Ranges, dimmable.Gamut = lamp.Ranges, lamp.Gamut
+	if dimmable.Signature() != before {
+		t.Error("a DimmableLight's signature changed with its range and gamut")
+	}
+	apply(t, b, lamp)
+	b.Matter.Node.View(func() {
+		if got := readAttr(t, b.Matter.Node.Endpoint(2), clusters.IDColorControl, attrPhysicalMax); got != uint64(500) {
+			t.Errorf("ColorTempPhysicalMaxMireds %v after the range came, want 500", got)
+		}
+	})
+}
+
+// A controller's hue and saturation are one write of the light's colour, whether it sends them in
+// one command or two, and a report that turns a white into a colour shows the colour.
+func TestAControllersHueAndSaturationAreOneWrite(t *testing.T) {
+	b := newBridgeRig()
+	fake := clock.NewFake(time.Date(2026, 12, 6, 21, 0, 0, 0, time.UTC))
+	rec := &recorder{}
+	b.Writes = &Coalescer{Setter: rec, Current: func(ident.ID, string) (any, bool) { return nil, false }, Clock: fake, Window: window}
+	b.Writes.Start(t.Context())
+	lamp := device("lounge-lamp", 2, extendedColor...)
+	lamp.Type = devicetype.ExtendedColorLight
+	apply(t, b, lamp)
+	send := func(cmd uint32, fields ...uint64) {
+		b.Matter.Node.Update(func() {
+			invoke(t, b.Matter.Node.Endpoint(2).Cluster(clusters.IDColorControl), cmd, func(w *tlv.Writer) {
+				for tag, v := range fields {
+					w.PutUint(tlv.Context(uint8(tag)), v)
+				}
+			})
+		})
+	}
+	sent := func() []string {
+		t.Helper()
+		fake.Step(window)
+		b.Writes.flushes.Wait()
+		return rec.list()
+	}
+
+	written := func(hue, saturation uint8) string {
+		hs := color.FromMatter(hue, saturation)
+		return "lounge-lamp color=" + capability.HS(hs.Hue, hs.Saturation).String()
+	}
+	send(clusters.CommandMoveToHueAndSaturation, 127, 254, 0, 0, 0)
+	if got, want := sent(), []string{written(127, 254)}; !slices.Equal(got, want) {
+		t.Errorf("writes %v, want %v", got, want)
+	}
+	send(clusters.CommandMoveToHue, 21, 0, 0, 0, 0)
+	send(clusters.CommandMoveToSaturation, 127, 0, 0, 0)
+	if got, want := sent(), []string{written(127, 254), written(21, 127)}; !slices.Equal(got, want) {
+		t.Errorf("writes %v, want %v", got, want)
+	}
+
+	lampID := ident.ID{Name: "lounge-lamp"}
+	b.Changed(
+		driver.Update{Device: lampID, Capability: capability.ColorTemperature, Value: 2700.0},
+		driver.Update{Device: lampID, Capability: capability.Hue, Value: 30.0},
+		driver.Update{Device: lampID, Capability: capability.Saturation, Value: 60.0},
+	)
+	b.Changed(
+		driver.Update{Device: lampID, Capability: capability.ColorTemperature, Value: nil},
+		driver.Update{Device: lampID, Capability: capability.Hue, Value: 120.0},
+		driver.Update{Device: lampID, Capability: capability.Saturation, Value: 100.0},
+	)
+	b.Matter.Node.View(func() {
+		if got := readAttr(t, b.Matter.Node.Endpoint(2), clusters.IDColorControl, attrColorMode); got != uint64(clusters.ColorModeHS) {
+			t.Errorf("ColorMode %v after a report of a colour, want hue and saturation", got)
+		}
+	})
 }

@@ -82,17 +82,17 @@ func TestTheDocsTableIsTheRegistrys(t *testing.T) {
 }
 
 // The Matter bridge shows each capability as the attribute the registry names, so every one has one
-// but link-quality, which Matter has no attribute for. Some need another with them: a mode shows on
-// an air conditioner, with a setpoint and an on, and a brightness on a light.
-func TestEveryCapabilityButLinkQualityHasAMatterAttribute(t *testing.T) {
+// but link-quality, which Matter has no attribute for, and color, which shows as its parts. Some
+// need another with them: a mode shows on an air conditioner, with a setpoint and an on, and a
+// brightness on a light.
+func TestEveryCapabilityButLinkQualityAndColorHasAMatterAttribute(t *testing.T) {
 	for _, name := range Names() {
 		m := registry[name].Matter
+		none := name == LinkQuality || name == Color
 		switch {
-		case name == Color || PartOf(name) == Color:
-			// The bridge has no Color Control yet.
-		case name == LinkQuality && m != nil:
+		case none && m != nil:
 			t.Errorf("%s has a Matter attribute", name)
-		case name != LinkQuality && (m == nil || m.Cluster == "" || m.Attribute == "" || m.ClusterID == 0):
+		case !none && (m == nil || m.Cluster == "" || m.Attribute == "" || m.ClusterID == 0):
 			t.Errorf("%s has no Matter cluster and attribute: %+v", name, m)
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"oikade.dev/internal/capability"
 	"oikade.dev/internal/clock"
 	"oikade.dev/internal/driver"
 	"oikade.dev/internal/hub"
@@ -49,17 +50,33 @@ type Bridge struct {
 	byDevice  map[ident.ID]*endpoint
 }
 
-// Changed implements driver.Sink.
+// Changed implements driver.Sink. A device's changes in a row reach its clusters as one update, so
+// a light whose white turns to a colour never shows half of each.
 func (b *Bridge) Changed(changes ...driver.Update) {
-	for _, u := range changes {
+	for len(changes) > 0 {
+		n := 1
+		for n < len(changes) && changes[n].Device == changes[0].Device {
+			n++
+		}
+		dev, run := changes[0].Device, changes[:n]
+		changes = changes[n:]
 		if b.Writes != nil {
-			b.Writes.Reported(u.Device, u.Capability)
+			for _, u := range run {
+				b.Writes.Reported(dev, u.Capability)
+				if whole := capability.PartOf(u.Capability); whole != "" {
+					b.Writes.Reported(dev, whole)
+				}
+			}
 		}
 		b.mu.Lock()
-		e := b.byDevice[u.Device]
+		e := b.byDevice[dev]
 		b.mu.Unlock()
 		if e != nil {
-			b.Matter.Node.Update(func() { e.mapped.Update(u.Capability, u.Value) })
+			b.Matter.Node.Update(func() {
+				for _, u := range run {
+					e.mapped.Update(u.Capability, u.Value)
+				}
+			})
 		}
 	}
 }
@@ -79,7 +96,7 @@ func (b *Bridge) Availability(dev ident.ID, online bool) {
 func (b *Bridge) Restore(dev ident.ID, name string, otherwise any) {
 	v := otherwise
 	if snap, ok := b.Store.Get(dev); ok {
-		if known, has := snap.Values[name]; has {
+		if known, has := snap.Value(name); has {
 			v = known
 		}
 	}
