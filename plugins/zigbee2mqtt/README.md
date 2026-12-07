@@ -67,14 +67,19 @@ A device's capabilities come from the exposes at the root of its `bridge/devices
 
 | Zigbee2MQTT expose | Capability | Notes |
 | --- | --- | --- |
-| `light`'s `state` | `on` | Writable. A light with a `brightness` is a dimmable light, and one without an on/off light. |
+| `light`'s `state` | `on` | Writable. A light without a `brightness` is an on/off light. One with it is a dimmable light, a colour temperature light with a `color_temp` too, and an extended colour light with a `color_temp` and a colour. A colour light with no `color_temp` is a dimmable light with a `hue` and `saturation`. |
 | `light`'s `brightness` | `brightness` | Writable. Scaled from the expose's maximum, or 254 if it has none, to 0–100. |
+| `light`'s `color_temp` | `color-temperature` | Writable. In kelvin, a million over its mireds, and `null` while the light's `color_mode` says it shows a colour, since Zigbee2MQTT then works one out from the colour. A colour light's `color_temp` with no `color_mode` isn't taken. Its `value_min` and `value_max` are the light's range, such as 2000 to 6536 K for 153 to 500 mireds, so a white your home asks for past it is written as the nearest it shows, and its report isn't read as somebody changing it. |
+| `light`'s `color_xy`, or `color_hs` without it | `hue` and `saturation` | Writable. From the light's `color`: its `x` and `y` where it has them, a white's included, and otherwise its `hue` and `saturation`. |
 | `switch`'s `state` | `on` | Writable. A relay says nothing about what it switches, so it's a plug until your home says what it is with `Is`. |
 | `cover`'s `position` | `position` | Writable. Reversed both ways: Zigbee2MQTT's 100 is open, and Oikade's 100 closed, so its 30 is `position` 70. Leave Zigbee2MQTT's `invert_cover` off, or the position is reversed twice. |
 | `lock`'s `state` and `lock_state` | `locked` | Writable, with `state`'s `LOCK` and `UNLOCK`. Read from `lock_state`, where the bolt is: only `locked` is locked, and any other value, such as `not_fully_locked`, isn't. A lock with no `lock_state` is read from `state`. |
 | `contact` | `open` | Reversed: Zigbee2MQTT's `contact: true` is shut. |
 | `occupancy` | `occupied` | |
+| `illuminance` in `lx`, or Zigbee2MQTT 1's `illuminance_lux` | `illuminance` | In lux. Zigbee2MQTT 1's `illuminance`, the sensor's raw reading, isn't taken. |
 | `temperature`, `humidity`, `battery` and `linkquality` | `temperature`, `humidity`, `battery` and `link-quality` | |
+
+A light your code already declares a `DimmableLight` stays one, with no `Color`, until you change its line to `oikade.ColorTemperatureLight` or `oikade.ExtendedColorLight` ([What a device is](../../docs/devices.md#what-a-device-is)).
 
 A device with both a light and a switch at its root is switched by the first. A value Oikade can't read, such as a battery that isn't a number, is dropped, and the rest of the message is taken.
 
@@ -92,13 +97,18 @@ A write goes to the device's IEEE address, `<base>/<IEEE address>/set`, so a ren
 
 A write of several is one message, such as `{"brightness":102,"state":"ON"}`, which Zigbee2MQTT applies together, so a light comes on at that brightness. A capability the device lacks refuses all of it.
 
+A white goes as whole mireds, `{"color_temp":370}`. A colour goes as one `color`: its xy, such as `{"color":{"x":0.1532,"y":0.0475}}`, which is how Oikade reads it back, or its hue and saturation to a light without xy. A white and a colour in one write are refused, as is a hue or a saturation alone: your home writes a light's `Color`, which Oikade sends as one or the other.
+
 Writing a brightness never turns a light on, but Zigbee2MQTT turns one on for a brightness sent without an on. So the plugin doesn't send a brightness to a light that's off, or that goes off in the same write, or that it hasn't heard from yet (OIK-404). It keeps it, and reports it as the light's meanwhile. It sends it with the next on, as `{"brightness":102,"state":"ON"}`, or as soon as it hears the light come on another way, such as from a wall switch. A kept brightness is lost if the plugin restarts.
 
 ## What it can't do
 
 - Pair, remove or configure devices, or change anything in Zigbee2MQTT: that's the Zigbee2MQTT web UI's.
 - Serve an endpoint's features, such as a second gang's `state_l2`.
-- Serve exposes the table doesn't list, such as a light's colour or colour temperature, or a plug's power.
+- Serve exposes the table doesn't list, such as a plug's power.
+- Fit a colour to the light. Zigbee2MQTT gives no gamut, so a light that shows a colour short of one your home writes, and reports what it shows, reads as somebody changing it.
+- Keep a white or a colour for a light that's off, as it keeps a brightness. It's sent at once, and Zigbee2MQTT reports it as the light's, but a light that takes none while it's off, which is Zigbee's default, doesn't show it. Where Zigbee2MQTT has the light's `color_options`, turning on its `execute_if_off` has it take one.
+- Read a colour back exactly from a light without xy. Zigbee2MQTT reads its hue in whole degrees from the light's 254 steps, so when it reads the light's colour, the hue can be a degree off what was written, and that reads as somebody changing it.
 - Serve Zigbee2MQTT's groups.
 - Serve a cover with no `position`, which only opens and closes.
 - Ask a sleeping sensor for its values.

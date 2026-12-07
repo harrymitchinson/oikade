@@ -5,6 +5,7 @@
   "capabilities": [
     "occupied",
     "temperature",
+    "illuminance",
     "battery",
     "link-quality"
   ],
@@ -17,6 +18,11 @@
     {
       "capability": "temperature",
       "property": "temperature",
+      "get": false
+    },
+    {
+      "capability": "illuminance",
+      "property": "illuminance",
       "get": false
     },
     {
@@ -34,6 +40,7 @@
     {
       "changes": {
         "battery": 100,
+        "illuminance": 12,
         "link-quality": 87,
         "occupied": true,
         "temperature": 21.4
@@ -41,6 +48,7 @@
     },
     {
       "changes": {
+        "illuminance": 10,
         "link-quality": 84,
         "occupied": false,
         "temperature": 21.5
@@ -60,6 +68,7 @@
     "device_types": [
       "0x0107",
       "0x0302",
+      "0x0106",
       "0x0011"
     ],
     "attributes": {
@@ -74,6 +83,11 @@
         "0x001f": [
           3
         ]
+      },
+      "0x0400": {
+        "0x0000": 10001,
+        "0x0001": 1,
+        "0x0002": 65534
       },
       "0x0402": {
         "0x0000": 2150,

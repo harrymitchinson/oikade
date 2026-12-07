@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"oikade.dev/internal/capability"
 	"oikade.dev/internal/devicetype"
 	"oikade.dev/internal/ident"
 	"oikade.dev/internal/logging"
@@ -26,14 +27,15 @@ const goldenDir = "testdata/golden"
 // golden is what Oikade makes of a fixture: the device it reports, what each state payload
 // changes, what each command would be as Oikade sends it, and the device on the Matter bridge.
 type golden struct {
-	Manufacturer string          `json:"manufacturer"`
-	Model        string          `json:"model"`
-	DeviceType   string          `json:"device_type"`
-	Capabilities []string        `json:"capabilities"`
-	Bindings     []goldenBinding `json:"bindings"`
-	States       []goldenState   `json:"states"`
-	Commands     []goldenCommand `json:"commands"`
-	Matter       *goldenMatter   `json:"matter"`
+	Manufacturer string                      `json:"manufacturer"`
+	Model        string                      `json:"model"`
+	DeviceType   string                      `json:"device_type"`
+	Capabilities []string                    `json:"capabilities"`
+	Ranges       map[string]capability.Range `json:"ranges,omitempty"`
+	Bindings     []goldenBinding             `json:"bindings"`
+	States       []goldenState               `json:"states"`
+	Commands     []goldenCommand             `json:"commands"`
+	Matter       *goldenMatter               `json:"matter"`
 }
 
 type goldenBinding struct {
@@ -174,7 +176,7 @@ func replay(t *testing.T, f fixture) golden {
 	inv := inventory[0]
 	g := golden{
 		Manufacturer: inv.Manufacturer, Model: inv.Model, DeviceType: string(inv.DeviceType),
-		Capabilities: orEmpty(inv.Capabilities), Bindings: []goldenBinding{},
+		Capabilities: orEmpty(inv.Capabilities), Ranges: inv.Ranges, Bindings: []goldenBinding{},
 		States: []goldenState{}, Commands: []goldenCommand{},
 	}
 	bs := bindings(d.Definition.Exposes)
@@ -219,6 +221,18 @@ func replay(t *testing.T, f fixture) golden {
 				continue
 			}
 			b := bs[idx].setter()
+			if b.color != "" {
+				hs, err := b.colorOf(raw)
+				if err != nil {
+					c.Invalid = setDefault(c.Invalid)
+					c.Invalid[prop] = err.Error()
+					continue
+				}
+				sends := b.encodeColor(hs.Hue, hs.Saturation)
+				c.Values[capability.Hue] = goldenValue{Value: hs.Hue, Sends: sends}
+				c.Values[capability.Saturation] = goldenValue{Value: hs.Saturation, Sends: sends}
+				continue
+			}
 			v, err := b.decode(raw)
 			if err != nil {
 				c.Invalid = setDefault(c.Invalid)
@@ -232,7 +246,7 @@ func replay(t *testing.T, f fixture) golden {
 	}
 
 	m := matterbridge.Map(matterbridge.Device{
-		Key: device, Endpoint: 3, Name: device.Name, Capabilities: inv.Capabilities,
+		Key: device, Endpoint: 3, Name: device.Name, Capabilities: inv.Capabilities, Ranges: inv.Ranges,
 		Type: devicetype.OnOffOf("", inv.DeviceType, inv.Capabilities),
 	}, func(string, any) {})
 	if m != nil {

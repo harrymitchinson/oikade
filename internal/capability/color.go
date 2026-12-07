@@ -164,6 +164,24 @@ func nearMireds(a, b float64) bool {
 	return math.Abs(color.Mireds(a)-color.Mireds(b)) <= 0.5
 }
 
+// WhiteRange is the colour temperatures a light shows between coolest and warmest, in mireds, to
+// the kelvin. A light that shows every one Oikade takes has none, as has one whose mireds make no
+// range.
+func WhiteRange(coolest, warmest float64) (Range, bool) {
+	if !(coolest > 0 && warmest > 0) {
+		return Range{}, false
+	}
+	spec := registry[ColorTemperature]
+	r := Range{
+		Min: max(math.Round(color.Mireds(warmest)), spec.Min),
+		Max: min(math.Round(color.Mireds(coolest)), spec.Max),
+	}
+	if CheckRange(ColorTemperature, r) != nil || r == (Range{Min: spec.Min, Max: spec.Max}) {
+		return Range{}, false
+	}
+	return r, true
+}
+
 // ForLight is c as a light with these capabilities shows it: a white on a light with no colour
 // temperature is that white's colour.
 func ForLight(capabilities []string, c LightColor) LightColor {

@@ -298,22 +298,15 @@ func lightType(archetype string, dimmable, white, colour bool) string {
 	return contract.OnOffLight
 }
 
-// whiteRange is the colour temperatures a light shows, from its mirek_schema, to the kelvin. A light
-// that shows every one Oikade takes has none, as has one whose schema makes no range.
+// whiteRange is the colour temperatures a light shows, from its mirek_schema, as
+// capability.WhiteRange says.
 func whiteRange(l *resource) (contract.Range, bool) {
 	s := l.ColorTemperature.Schema
-	if s == nil || s.Min <= 0 || s.Max <= 0 {
+	if s == nil {
 		return contract.Range{}, false
 	}
-	spec, _ := capability.Lookup(contract.ColorTemperature)
-	r := capability.Range{
-		Min: max(math.Round(color.Mireds(s.Max)), spec.Min),
-		Max: min(math.Round(color.Mireds(s.Min)), spec.Max),
-	}
-	if capability.CheckRange(contract.ColorTemperature, r) != nil || (r.Min == spec.Min && r.Max == spec.Max) {
-		return contract.Range{}, false
-	}
-	return contract.Range(r), true
+	r, ok := capability.WhiteRange(s.Min, s.Max)
+	return contract.Range(r), ok
 }
 
 // gamuts are the gamuts Philips Hue publishes for each gamut_type, for a bulb that gives its type

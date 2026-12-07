@@ -293,13 +293,16 @@ func TestEveryPairedDeviceIsReportedAndCanBeSet(t *testing.T) {
 		got.Devices[i].DeviceType != "" {
 		t.Errorf("the plug: %+v", got.Devices)
 	}
-	// The light says what it is, and its firmware, in both lists, with nobody setting it.
+	// The light says what it is, its range and its firmware, in both lists, with nobody setting it.
+	whites := map[string]contract.Range{contract.ColorTemperature: {Min: 2203, Max: 4000}}
 	if i := slices.IndexFunc(got.Devices, func(d contract.DeviceReport) bool { return d.ID == lampIEEE }); i < 0 ||
-		got.Devices[i].DeviceType != contract.DimmableLight || got.Devices[i].FirmwareVersion != "2.3.087" {
+		got.Devices[i].DeviceType != contract.ColorTemperatureLight || got.Devices[i].FirmwareVersion != "2.3.087" ||
+		!maps.Equal(got.Devices[i].Ranges, whites) {
 		t.Errorf("the lamp: %+v", got.Devices)
 	}
 	if i := slices.IndexFunc(got.Discovered, func(d contract.DiscoveredDevice) bool { return d.ID == lampIEEE }); i < 0 ||
-		got.Discovered[i].DeviceType != contract.DimmableLight || got.Discovered[i].FirmwareVersion != "2.3.087" {
+		got.Discovered[i].DeviceType != contract.ColorTemperatureLight || got.Discovered[i].FirmwareVersion != "2.3.087" ||
+		!maps.Equal(got.Discovered[i].Ranges, whites) {
 		t.Errorf("the lamp: %+v", got.Discovered)
 	}
 
@@ -335,6 +338,20 @@ func TestABrightnessKeptForALightThatsOffIsItsState(t *testing.T) {
 	if sent, ok := h.copy()[base+"/"+lampIEEE+"/set"]; ok {
 		t.Errorf("the light that's off was sent %s", sent)
 	}
+}
+
+// A light's white is null in its state while Zigbee2MQTT says it isn't in color_temp mode.
+func TestAWhiteTheLightDoesntShowIsNull(t *testing.T) {
+	url := mqtttest.StartBroker(t)
+	h := hear(t, url)
+	h.publish(t, base+"/bridge/devices", bridgeDevices(t), true)
+	run(t, url)
+	h.wait(t, "devices", func(topics map[string]string) bool { return topics[root.Devices()] != "" })
+
+	h.publish(t, base+"/"+lampIEEE, `{"state":"ON","brightness":254,"color_mode":"color_temp","color_temp":250}`, false)
+	h.waitState(t, lampIEEE, contract.State{"on": true, "brightness": 100.0, "color-temperature": 4000.0})
+	h.publish(t, base+"/"+lampIEEE, `{"state":"ON","brightness":254,"color_mode":"xy","color_temp":500}`, false)
+	h.waitState(t, lampIEEE, contract.State{"on": true, "brightness": 100.0, "color-temperature": nil})
 }
 
 func TestARestartKeepsWhatZigbee2MQTTRetains(t *testing.T) {

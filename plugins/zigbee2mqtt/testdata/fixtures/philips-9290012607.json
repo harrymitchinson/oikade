@@ -27,6 +27,7 @@
           "type": "numeric",
           "name": "illuminance",
           "property": "illuminance",
+          "unit": "lx",
           "access": 1
         },
         {

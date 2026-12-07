@@ -135,7 +135,9 @@ func (i *Instance) SetDevices(declared map[string]ident.ID) {
 }
 
 // Set publishes one /set command with every value, which Zigbee2MQTT applies together, as a light's
-// state and brightness. It refuses a set of none, or one with a capability the device lacks.
+// state and brightness. It refuses a set of none, one with a capability the device lacks, a hue or a
+// saturation alone, and a white with a colour: the engine and the Matter bridge send a light's colour
+// as one or the other.
 //
 // A value Zigbee2MQTT would take as an on, such as a brightness, isn't sent to a light that's off,
 // or goes off in the set, because writing it mustn't turn the light on. Set keeps it and reports it
@@ -203,12 +205,22 @@ func (i *Instance) commandLocked(dev ident.ID, ieee string, values []contract.Se
 	off := switched && (on == false || on == nil && (i.values[ieee][capability.On] != true || i.offPendingLocked(ieee, now)))
 	command, keep := make(map[string]any, len(values)), map[string]any{}
 	properties := map[string]bool{}
+	// A light's hue and saturation are one property, its color.
+	var colour binding
+	parts := map[string]float64{}
 	for _, v := range values {
 		b, ok := p.binding(v.Capability)
 		if !ok {
 			return nil, nil, fmt.Errorf("device %s has no capability %s", dev, v.Capability)
 		}
 		b = b.setter()
+		if b.color != "" {
+			if _, twice := parts[v.Capability]; twice {
+				return nil, nil, fmt.Errorf("device %s sets %s twice", dev, v.Capability)
+			}
+			colour, parts[v.Capability] = b, capability.Float(v.Value)
+			continue
+		}
 		if properties[b.property] {
 			return nil, nil, fmt.Errorf("device %s sets %s twice", dev, b.property)
 		}
@@ -218,6 +230,18 @@ func (i *Instance) commandLocked(dev ident.ID, ieee string, values []contract.Se
 			continue
 		}
 		command[b.property] = b.encode(v.Value)
+	}
+	if len(parts) > 0 {
+		hue, ok := parts[capability.Hue]
+		saturation, ok2 := parts[capability.Saturation]
+		switch {
+		case !ok || !ok2:
+			return nil, nil, fmt.Errorf("can't set a hue or a saturation alone on device %s: a colour is both", dev)
+		case slices.ContainsFunc(values, func(v contract.SetValue) bool { return v.Capability == capability.ColorTemperature }):
+			return nil, nil, fmt.Errorf("can't set a white and a colour at once on device %s", dev)
+		}
+		properties[colour.property] = true
+		command[colour.property] = colour.encodeColor(hue, saturation)
 	}
 	if on == true {
 		for c, v := range i.unsentLocked(ieee) {
@@ -455,12 +479,18 @@ func (i *Instance) handleDevices(payload []byte) {
 		}}
 		for _, b := range bs {
 			p.info.Capabilities = append(p.info.Capabilities, b.capability)
+			if b.covers != nil {
+				if p.info.Ranges == nil {
+					p.info.Ranges = map[string]capability.Range{}
+				}
+				p.info.Ranges[b.capability] = *b.covers
+			}
 		}
 		pairedByIEEE[d.IEEEAddress] = p
 		byName[d.FriendlyName] = d.IEEEAddress
 		app := driver.AppDevice{
 			ID: d.IEEEAddress, Product: p.info.Product,
-			Capabilities: slices.Clone(p.info.Capabilities), DeviceType: p.info.DeviceType,
+			Capabilities: slices.Clone(p.info.Capabilities), Ranges: maps.Clone(p.info.Ranges), DeviceType: p.info.DeviceType,
 		}
 		// Zigbee2MQTT names a device by its IEEE address until you rename it.
 		if d.FriendlyName != d.IEEEAddress {
@@ -542,9 +572,12 @@ func (i *Instance) requestState() {
 		if _, ok := i.declared[ieee]; !ok || i.offline[ieee] {
 			continue
 		}
+		asked := map[string]bool{}
 		for _, b := range i.paired[ieee].bindings {
-			if b.get && !i.knownLocked(ieee, b.capability) {
-				requests = append(requests, request{ieee, b.setter().property, b.capability})
+			// A light's hue and saturation come in one reply.
+			if property := b.setter().property; b.get && !asked[property] && !i.knownLocked(ieee, b.capability) {
+				asked[property] = true
+				requests = append(requests, request{ieee, property, b.capability})
 			}
 		}
 	}
@@ -672,8 +705,21 @@ func (i *Instance) takeState(name string, payload []byte, now time.Time) (dev id
 	}
 	ieee := i.byName[name]
 	kept := i.kept[ieee]
+	mode, hasMode := state["color_mode"].(string)
+	_, colour := i.paired[ieee].binding(capability.Hue)
 	var on any
 	for _, b := range i.paired[ieee].bindings {
+		switch {
+		case b.mode == "" || mode == b.mode:
+		case hasMode:
+			if u, changed := i.storeLocked(dev, ieee, b.capability, nil, now); changed {
+				updates = append(updates, u)
+			}
+			continue
+		case colour:
+			// With no mode, a colour light's color_temp may be one it isn't showing.
+			continue
+		}
 		raw, ok := state[b.property]
 		if !ok {
 			continue
@@ -706,7 +752,8 @@ func (i *Instance) takeState(name string, payload []byte, now time.Time) (dev id
 	return dev, updates, on == true && len(i.unsentLocked(ieee)) > 0, true
 }
 
-// storeLocked keeps a device's value, and returns the update if it's changed.
+// storeLocked keeps a device's value, and returns the update if it's changed. A nil v is a value
+// the device doesn't have now, which is kept too, so that it isn't asked for.
 func (i *Instance) storeLocked(dev ident.ID, ieee, c string, v any, now time.Time) (driver.Update, bool) {
 	if i.values == nil {
 		i.values = map[string]map[string]any{}
@@ -715,10 +762,10 @@ func (i *Instance) storeLocked(dev ident.ID, ieee, c string, v any, now time.Tim
 		i.values[ieee] = map[string]any{}
 	}
 	prev, had := i.values[ieee][c]
-	if had && prev == v {
+	i.values[ieee][c] = v
+	if had && prev == v || !had && v == nil {
 		return driver.Update{}, false
 	}
-	i.values[ieee][c] = v
 	return driver.Update{Device: dev, Capability: c, Value: v, Previous: prev, Time: now}, true
 }
 

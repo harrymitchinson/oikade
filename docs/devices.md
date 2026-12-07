@@ -191,7 +191,7 @@ In your code, each type is a struct with the capabilities a device of it always 
 Which one a device is comes from the first of these that says:
 
 1. **Your home's code:** the type its `oikade.Device` line gives it. Delete its line, and it goes back to what its plugin says.
-2. **Its plugin, if the plugin knows.** A Zigbee2MQTT light is an `OnOffLight`, or a `DimmableLight` with a brightness, and any plugin may report one. A Zigbee2MQTT switch doesn't say, because a relay can't tell what it switches.
+2. **Its plugin, if the plugin knows.** A Zigbee2MQTT light is an `OnOffLight`, a `DimmableLight` with a brightness, a `ColorTemperatureLight` with a colour temperature too, or an `ExtendedColorLight` with a colour as well, and any plugin may report one. A Zigbee2MQTT switch doesn't say, because a relay can't tell what it switches.
 3. **Its capabilities.** A device with `brightness` is a `DimmableLight`, and one without an `OnOffPlugInUnit`, because a bare relay could be driving anything.
 
 A dimmable type needs `brightness`, a `ColorTemperatureLight` `color-temperature` too, and an `ExtendedColorLight` `hue` and `saturation` as well. A type your code gives the hardware that it can't be fails the deploy. One its plugin gives it falls back to the light it can be, and a dimmable type to its on/off sibling. An on/off type on a device that dims leaves dimming out of Matter, and a line that says `DimmableLight` for a colour bulb stays one, with no `Color` and no Color Control on the bridge, until your code says otherwise. Hardware that hasn't reported takes any of the eight.
