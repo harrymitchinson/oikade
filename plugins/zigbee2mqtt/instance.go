@@ -79,6 +79,8 @@ type Instance struct {
 
 type keptValue struct {
 	value any
+	// back is the value as the light reports it once it has it.
+	back any
 	// sent is when the value went to the light, zero until it has.
 	sent time.Time
 }
@@ -347,7 +349,7 @@ func (i *Instance) sentLocked(dev ident.ID, ieee string, values []contract.SetVa
 		if i.kept[ieee] == nil {
 			i.kept[ieee] = map[string]keptValue{}
 		}
-		i.kept[ieee][c] = keptValue{value: keep[c]}
+		i.kept[ieee][c] = keptValue{value: keep[c], back: back[c]}
 		if u, changed := i.storeLocked(dev, ieee, c, back[c], now); changed {
 			updates = append(updates, u)
 		}
@@ -766,16 +768,6 @@ func (i *Instance) takeState(name string, payload []byte, now time.Time) (dev id
 	}
 	ieee := i.byName[name]
 	p, kept := i.paired[ieee], i.kept[ieee]
-	// What the light reports once it's taken what's kept, read before any of it is taken: a colour's
-	// hue and saturation are read back together.
-	var back map[string]any
-	if len(kept) > 0 {
-		values := make(map[string]any, len(kept))
-		for c, k := range kept {
-			values[c] = k.value
-		}
-		back = p.readBack(values)
-	}
 	mode, hasMode := state["color_mode"].(string)
 	_, colour := p.binding(capability.Hue)
 	var on any
@@ -786,7 +778,14 @@ func (i *Instance) takeState(name string, payload []byte, now time.Time) (dev id
 		case !inMode && hasMode:
 			// In another mode, the light hasn't the value now.
 		case !inMode && colour:
-			// With no mode, a colour light's color_temp may be one it isn't showing.
+			// With no mode, a colour light's color_temp may be one it isn't showing, so a white kept
+			// for it is the light's only until it's sent.
+			if k, ok := kept[b.capability]; ok && !k.sent.IsZero() {
+				delete(kept, b.capability)
+				if u, changed := i.storeLocked(dev, ieee, b.capability, nil, now); changed {
+					updates = append(updates, u)
+				}
+			}
 			continue
 		default:
 			raw, ok := state[b.property]
@@ -805,7 +804,7 @@ func (i *Instance) takeState(name string, payload []byte, now time.Time) (dev id
 		}
 		// Until the light has taken a kept value, it reports the value from before.
 		if k, ok := kept[b.capability]; ok {
-			if k.sent.IsZero() || !sameValue(v, back[b.capability]) && now.Sub(k.sent) < settle {
+			if k.sent.IsZero() || !sameValue(v, k.back) && now.Sub(k.sent) < settle {
 				continue
 			}
 			delete(kept, b.capability)

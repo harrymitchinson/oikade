@@ -87,10 +87,8 @@ type binding struct {
 	setProperty string
 	// get is whether the property can be read with a /get.
 	get bool
-	// whenOn is whether the property goes to a light only while it's on. Instance.Set keeps it while
-	// the light is off: Zigbee2MQTT takes a brightness sent without a state as an on, and a light
-	// takes no white or colour while it's off, since Zigbee2MQTT leaves that to its Color Control
-	// Options, which by default say not to.
+	// whenOn is whether the property goes to a light only while it's on, and is kept while it's off:
+	// a brightness sent alone turns the light on, and a light that's off takes no white or colour.
 	whenOn bool
 	// mireds is a colour temperature Zigbee2MQTT has in mireds.
 	mireds bool
