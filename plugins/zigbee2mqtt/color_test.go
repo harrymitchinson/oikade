@@ -18,6 +18,12 @@ import (
 // and a colour temperature of 153 to 500 mireds, as lamp. It's on.
 func colourLight(t *testing.T, colors ...string) (*Instance, *mqtt.Memory, *recorder) {
 	t.Helper()
+	i, bus, rec, _ := colourLightOnClock(t, colors...)
+	return i, bus, rec
+}
+
+func colourLightOnClock(t *testing.T, colors ...string) (*Instance, *mqtt.Memory, *recorder, *clock) {
+	t.Helper()
 	features := make([]map[string]any, 0, 3+len(colors))
 	features = append(features,
 		map[string]any{"type": "binary", "name": "state", "property": "state", "value_on": "ON", "value_off": "OFF", "access": 7},
@@ -37,10 +43,10 @@ func colourLight(t *testing.T, colors ...string) (*Instance, *mqtt.Memory, *reco
 	bus := mqtt.NewMemory()
 	_ = bus.Publish(t.Context(), "z2m/bridge/devices", list, true)
 	rec := newRecorder()
-	now := time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC)
+	clk := &clock{now: time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC)}
 	i := &Instance{
 		Key: dev("z2m"), BaseTopic: "z2m", Bus: bus, Sink: rec,
-		Now: func() time.Time { return now }, Log: logging.Discard(),
+		Now: clk.Now, afterFunc: clk.afterFunc, Log: logging.Discard(),
 		// No /get goes out.
 		getInterval: time.Hour,
 	}
@@ -50,7 +56,7 @@ func colourLight(t *testing.T, colors ...string) (*Instance, *mqtt.Memory, *reco
 	}
 	t.Cleanup(i.Stop)
 	report(t, bus, `{"state":"ON"}`)
-	return i, bus, rec
+	return i, bus, rec, clk
 }
 
 // changed is what the updates since n changed, by capability.

@@ -334,7 +334,7 @@ func TestABrightnessKeptForALightThatsOffIsItsState(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.publish(t, root.Set(lampIEEE), string(cmd), false)
-	h.waitState(t, lampIEEE, contract.State{"on": false, "brightness": 40.0})
+	h.waitState(t, lampIEEE, contract.State{"on": false, "brightness": 40.2})
 	if sent, ok := h.copy()[base+"/"+lampIEEE+"/set"]; ok {
 		t.Errorf("the light that's off was sent %s", sent)
 	}

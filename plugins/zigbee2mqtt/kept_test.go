@@ -144,9 +144,10 @@ func TestABrightnessWrittenToALightThatsOffIsKept(t *testing.T) {
 	if sent := bus.Sent(lightSet); len(sent) != 0 {
 		t.Errorf("a brightness written to a light that's off sent %v, which turns it on", sent)
 	}
+	// As the light will report it, from the 102 it's sent.
 	got := rec.since(before)
-	if len(got) != 1 || got[0].Capability != capability.Brightness || got[0].Value != 40.0 || got[0].Previous != 100.0 {
-		t.Errorf("changes = %+v, want the light's brightness 40, from 100", got)
+	if len(got) != 1 || got[0].Capability != capability.Brightness || got[0].Value != 40.2 || got[0].Previous != 100.0 {
+		t.Errorf("changes = %+v, want the light's brightness 40.2, from 100", got)
 	}
 
 	// What the light says meanwhile is the brightness it had, so it isn't a change.
@@ -166,7 +167,7 @@ func TestAnOffAndABrightnessSendOnlyTheOff(t *testing.T) {
 	if sent := bus.Sent(lightSet); !slices.Equal(sent, []string{`{"state":"OFF"}`}) {
 		t.Errorf("a set of off and a brightness sent %v, want only the off", sent)
 	}
-	if got := rec.since(before); len(got) != 1 || got[0].Capability != capability.Brightness || got[0].Value != 40.0 {
+	if got := rec.since(before); len(got) != 1 || got[0].Capability != capability.Brightness || got[0].Value != 40.2 {
 		t.Errorf("changes = %+v, want the brightness kept and reported", got)
 	}
 }
@@ -213,9 +214,14 @@ func TestALightTurnedOnElsewhereGetsItsKeptBrightness(t *testing.T) {
 	if got := rec.since(before); len(got) != 0 {
 		t.Errorf("a report from before the light took the kept brightness changed %+v", got)
 	}
-	// Once it has, what the light reports is its own.
+	// Its report of the kept brightness isn't a change, and once it's taken it, what it reports is
+	// its own.
 	report(t, bus, `{"state":"ON","brightness":102}`)
-	if got := rec.since(before); len(got) != 1 || got[0].Capability != capability.Brightness || got[0].Value != 40.2 {
+	if got := rec.since(before); len(got) != 0 {
+		t.Errorf("the light's report of the kept brightness changed %+v", got)
+	}
+	report(t, bus, `{"state":"ON","brightness":254}`)
+	if got := rec.since(before); len(got) != 1 || got[0].Capability != capability.Brightness || got[0].Value != 100.0 {
 		t.Errorf("changes = %+v, want the light's own brightness", got)
 	}
 }
@@ -338,5 +344,164 @@ func TestABrightnessForALightThatsOnIsSent(t *testing.T) {
 	set(t, i, setBrightness(40))
 	if sent := bus.Sent(lightSet); !slices.Equal(sent, []string{`{"brightness":102}`}) {
 		t.Errorf("sent %v", sent)
+	}
+}
+
+// A light that's off takes no white or colour, so they wait for its on too.
+
+const oldWhite = `{"state":"OFF","color_mode":"color_temp","color_temp":370,"color":{"x":0.4599,"y":0.4106}}`
+
+// offColourLight is colourLight, off in a white.
+func offColourLight(t *testing.T, colors ...string) (*Instance, *mqtt.Memory, *recorder, *clock) {
+	t.Helper()
+	i, bus, rec, clk := colourLightOnClock(t, colors...)
+	report(t, bus, oldWhite)
+	return i, bus, rec, clk
+}
+
+// setWhite is White(2700), which goes to a light as 370 mireds.
+var setWhite = contract.SetValue{Capability: capability.ColorTemperature, Value: 2700.0}
+
+// sentColor is the color a /set sends a light for HS(230, 70), as JSON.
+func sentColor(t *testing.T, kind string) string {
+	t.Helper()
+	return mustJSON(t, binding{color: kind}.encodeColor(230, 70))
+}
+
+func TestAColourWrittenToALightThatsOffIsKept(t *testing.T) {
+	for _, c := range []struct{ feature, kind string }{{"color_xy", colorXY}, {"color_hs", colorHS}} {
+		i, bus, rec, _ := offColourLight(t, c.feature)
+		n := rec.count()
+		set(t, i, setColor(230, 70)...)
+		if sent := bus.Sent(lightSet); len(sent) != 0 {
+			t.Errorf("%s: a colour written to a light that's off sent %v", c.feature, sent)
+		}
+		// As the light will report it, and with no white.
+		b := binding{color: c.kind}
+		want, err := b.colorOf(b.encodeColor(230, 70))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := rec.changed(n)
+		if white, ok := got[capability.ColorTemperature]; !ok || white != nil || got[capability.Hue] != want.Hue || got[capability.Saturation] != want.Saturation {
+			t.Errorf("%s: changes = %v, want hue %v and saturation %v, and a null color-temperature", c.feature, got, want.Hue, want.Saturation)
+		}
+
+		// What the light says meanwhile is the white it had, so it isn't a change.
+		n = rec.count()
+		report(t, bus, oldWhite)
+		if got := rec.since(n); len(got) != 0 {
+			t.Errorf("%s: a report while it's off changed %+v", c.feature, got)
+		}
+
+		set(t, i, setBrightness(40))
+		set(t, i, setOn)
+		on := `{"brightness":102,"color":` + sentColor(t, c.kind) + `,"state":"ON"}`
+		if sent := bus.Sent(lightSet); !slices.Equal(sent, []string{on}) {
+			t.Errorf("%s: sent %v, want the kept colour and brightness with the on: %s", c.feature, sent, on)
+		}
+	}
+}
+
+// The light comes on in the last white or colour written while it was off.
+func TestTheLastWhiteOrColourWrittenWhileOffIsKept(t *testing.T) {
+	i, bus, rec, _ := offColourLight(t, "color_xy")
+	set(t, i, setColor(230, 70)...)
+	n := rec.count()
+	set(t, i, setWhite)
+	if got := rec.changed(n); len(got) != 1 || got[capability.ColorTemperature] != 1e6/370.0 {
+		t.Errorf("changes = %v, want the white, as the light will report its 370 mireds", got)
+	}
+	set(t, i, setOn)
+	if sent := bus.Sent(lightSet); !slices.Equal(sent, []string{`{"color_temp":370,"state":"ON"}`}) {
+		t.Errorf("a white written after a colour came on as %v, want the white alone", sent)
+	}
+
+	i, bus, _, _ = offColourLight(t, "color_xy")
+	set(t, i, setWhite)
+	set(t, i, setColor(230, 70)...)
+	set(t, i, setOn)
+	on := `{"color":` + sentColor(t, colorXY) + `,"state":"ON"}`
+	if sent := bus.Sent(lightSet); !slices.Equal(sent, []string{on}) {
+		t.Errorf("a colour written after a white came on as %v, want the colour alone: %s", sent, on)
+	}
+}
+
+func TestTheLightsReportOfAKeptColourIsntAChange(t *testing.T) {
+	i, bus, rec, _ := offColourLight(t, "color_xy")
+	set(t, i, setColor(230, 70)...)
+	set(t, i, setOn)
+	// Zigbee2MQTT reports the colour it sent the light.
+	n := rec.count()
+	report(t, bus, `{"state":"ON","color_mode":"xy","color":`+sentColor(t, colorXY)+`}`)
+	if got := rec.changed(n); len(got) != 1 || got[capability.On] != true {
+		t.Errorf("the light's report of the kept colour changed %v, want only its on", got)
+	}
+}
+
+func TestALightTurnedOnElsewhereGetsItsKeptColour(t *testing.T) {
+	i, bus, rec, _ := offColourLight(t, "color_xy")
+	set(t, i, setColor(230, 70)...)
+	if sent := bus.Sent(lightSet); len(sent) != 0 {
+		t.Errorf("a colour written to a light that's off sent %v", sent)
+	}
+
+	// A wall switch turns it on, in the white it had.
+	n := rec.count()
+	report(t, bus, `{"state":"ON","color_mode":"color_temp","color_temp":370,"color":{"x":0.4599,"y":0.4106}}`)
+	want := `{"color":` + sentColor(t, colorXY) + `}`
+	testkit.Eventually(t, "the kept colour sent", func() bool {
+		return slices.Equal(bus.Sent(lightSet), []string{want})
+	})
+	if got := rec.changed(n); len(got) != 1 || got[capability.On] != true {
+		t.Errorf("changes = %v, want it on, and still in the kept colour", got)
+	}
+}
+
+// A light that never takes the kept colour, as one Zigbee2MQTT can't reach, says so once it's had
+// time to.
+func TestAKeptColourTheLightDoesntTakeLapses(t *testing.T) {
+	i, bus, rec, clk := offColourLight(t, "color_xy")
+	set(t, i, setColor(230, 70)...)
+	set(t, i, setOn)
+
+	clk.advance(settle)
+	n := rec.count()
+	report(t, bus, `{"state":"ON","color_mode":"color_temp","color_temp":370,"color":{"x":0.4599,"y":0.4106}}`)
+	if got := rec.changed(n)[capability.ColorTemperature]; got != 1e6/370.0 {
+		t.Errorf("color-temperature is %v, want the white the light shows", got)
+	}
+}
+
+// A light with only a white keeps it too.
+func TestAWhiteWrittenToALightThatsOffIsKept(t *testing.T) {
+	i, bus, _, _ := light(t)
+	report(t, bus, `{"state":"OFF","color_temp":250}`)
+	set(t, i, setWhite)
+	if sent := bus.Sent(lightSet); len(sent) != 0 {
+		t.Errorf("a white written to a light that's off sent %v", sent)
+	}
+	set(t, i, setOn)
+	if sent := bus.Sent(lightSet); !slices.Equal(sent, []string{`{"color_temp":370,"state":"ON"}`}) {
+		t.Errorf("sent %v, want the kept white with the on", sent)
+	}
+}
+
+// A colour light that gives no mode has no white Oikade can read, so a white kept for it is the
+// light's only until it's sent.
+func TestAWhiteKeptForALightThatGivesNoModeEndsOnceSent(t *testing.T) {
+	i, bus, rec, _ := colourLightOnClock(t, "color_xy")
+	report(t, bus, `{"state":"OFF","color":{"x":0.4599,"y":0.4106}}`)
+	set(t, i, setWhite)
+	set(t, i, setOn)
+	n := rec.count()
+	report(t, bus, `{"state":"ON","color_temp":370,"color":{"x":0.4599,"y":0.4106}}`)
+	if white, ok := rec.changed(n)[capability.ColorTemperature]; !ok || white != nil {
+		t.Errorf("color-temperature is %v (reported %t), want null", white, ok)
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if len(i.kept) != 0 {
+		t.Errorf("kept %v after the light came on", i.kept)
 	}
 }

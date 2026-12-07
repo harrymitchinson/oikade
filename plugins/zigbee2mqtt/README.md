@@ -99,7 +99,7 @@ A write of several is one message, such as `{"brightness":102,"state":"ON"}`, wh
 
 A white goes as whole mireds, `{"color_temp":370}`. A colour goes as one `color`: its xy, such as `{"color":{"x":0.1532,"y":0.0475}}`, which is how Oikade reads it back, or its hue and saturation to a light without xy. A white and a colour in one write are refused, as is a hue or a saturation alone: your home writes a light's `Color`, which Oikade sends as one or the other.
 
-Writing a brightness never turns a light on, but Zigbee2MQTT turns one on for a brightness sent without an on. So the plugin doesn't send a brightness to a light that's off, or that goes off in the same write, or that it hasn't heard from yet (OIK-404). It keeps it, and reports it as the light's meanwhile. It sends it with the next on, as `{"brightness":102,"state":"ON"}`, or as soon as it hears the light come on another way, such as from a wall switch. A kept brightness is lost if the plugin restarts.
+Writing a brightness never turns a light on, but Zigbee2MQTT turns one on for a brightness sent without an on. And a light that's off takes no white or colour, since Zigbee2MQTT leaves that to the light's own options, which by default say not to. So the plugin doesn't send a brightness, a white or a colour to a light that's off, or that goes off in the same write, or that it hasn't heard from yet (OIK-404, OIK-420). It keeps it, and reports it as the light will once it has it, so that the light's report of it isn't a change: a brightness of 40 as 40.2, from the 102 it's sent, and a colour with a `null` `color-temperature`. It sends what it keeps with the next on, as `{"brightness":102,"color_temp":370,"state":"ON"}`, or as soon as it hears the light come on another way, such as from a wall switch. A white kept replaces a colour, and a colour a white, so the light comes on in the last one written. What's kept is lost if the plugin restarts.
 
 ## What it can't do
 
@@ -107,7 +107,6 @@ Writing a brightness never turns a light on, but Zigbee2MQTT turns one on for a 
 - Serve an endpoint's features, such as a second gang's `state_l2`.
 - Serve exposes the table doesn't list, such as a plug's power.
 - Fit a colour to the light. Zigbee2MQTT gives no gamut, so a light that shows a colour short of one your home writes, and reports what it shows, reads as somebody changing it.
-- Keep a white or a colour for a light that's off, as it keeps a brightness. It's sent at once, and Zigbee2MQTT reports it as the light's, but a light that takes none while it's off, which is Zigbee's default, doesn't show it. Where Zigbee2MQTT has the light's `color_options`, turning on its `execute_if_off` has it take one.
 - Read a colour back exactly from a light without xy. Zigbee2MQTT reads its hue in whole degrees from the light's 254 steps, so when it reads the light's colour, the hue can be a degree off what was written, and that reads as somebody changing it.
 - Serve Zigbee2MQTT's groups.
 - Serve a cover with no `position`, which only opens and closes.
