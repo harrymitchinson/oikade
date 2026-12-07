@@ -87,10 +87,11 @@ type binding struct {
 	setProperty string
 	// get is whether the property can be read with a /get.
 	get bool
-	// turnsOn is whether Zigbee2MQTT takes the property sent without a state as an on, as its
-	// light_onoff_brightness converter does a light's brightness. Instance.Set keeps it while the
-	// light is off.
-	turnsOn bool
+	// whenOn is whether the property goes to a light only while it's on. Instance.Set keeps it while
+	// the light is off: Zigbee2MQTT takes a brightness sent without a state as an on, and a light
+	// takes no white or colour while it's off, since Zigbee2MQTT leaves that to its Color Control
+	// Options, which by default say not to.
+	whenOn bool
 	// mireds is a colour temperature Zigbee2MQTT has in mireds.
 	mireds bool
 	// mode is the color_mode the value holds in. While a payload's is another, the device has none:
@@ -184,9 +185,9 @@ func lightBindings(features []expose) []binding {
 			if f.ValueMax != nil && *f.ValueMax > 0 {
 				max = *f.ValueMax
 			}
-			out = append(out, binding{capability: capability.Brightness, property: f.Property, scale: max, get: f.gettable(), turnsOn: true})
+			out = append(out, binding{capability: capability.Brightness, property: f.Property, scale: max, get: f.gettable(), whenOn: true})
 		case f.Name == "color_temp" && f.Type == exposeNumeric:
-			b := binding{capability: capability.ColorTemperature, property: f.Property, mireds: true, mode: modeWhite, get: f.gettable()}
+			b := binding{capability: capability.ColorTemperature, property: f.Property, mireds: true, mode: modeWhite, get: f.gettable(), whenOn: true}
 			if f.ValueMin != nil && f.ValueMax != nil {
 				if r, ok := capability.WhiteRange(*f.ValueMin, *f.ValueMax); ok {
 					b.covers = &r
@@ -207,7 +208,7 @@ func lightBindings(features []expose) []binding {
 	}
 	if f != nil {
 		for _, c := range []string{capability.Hue, capability.Saturation} {
-			out = append(out, binding{capability: c, property: f.Property, color: kind, get: f.gettable()})
+			out = append(out, binding{capability: c, property: f.Property, color: kind, get: f.gettable(), whenOn: true})
 		}
 	}
 	return out
@@ -373,6 +374,15 @@ func (b binding) encodeColor(hue, saturation float64) map[string]any {
 // its payloads both come from the network.
 func same(a, b any) bool {
 	return reflect.ValueOf(a).Comparable() && reflect.ValueOf(b).Comparable() && a == b
+}
+
+// sameValue says whether two decoded values are the same, a nil, for a value a device hasn't now,
+// only as another.
+func sameValue(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return same(a, b)
 }
 
 // encode converts a canonical value to the raw property value for a /set payload.

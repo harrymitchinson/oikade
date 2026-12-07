@@ -139,9 +139,10 @@ func (i *Instance) SetDevices(declared map[string]ident.ID) {
 // saturation alone, and a white with a colour: the engine and the Matter bridge send a light's colour
 // as one or the other.
 //
-// A value Zigbee2MQTT would take as an on, such as a brightness, isn't sent to a light that's off,
-// or goes off in the set, because writing it mustn't turn the light on. Set keeps it and reports it
-// as the light's. It goes with the next on, or as soon as the light is seen to come on another way.
+// A light's brightness, white or colour isn't sent to a light that's off, or goes off in the set:
+// writing a brightness mustn't turn the light on, and a light that's off doesn't take a white or a
+// colour. Set keeps it and reports it as the light will once it has it. It goes with the next on,
+// or as soon as the light is seen to come on another way.
 func (i *Instance) Set(ctx context.Context, dev ident.ID, values ...contract.SetValue) error {
 	if len(values) == 0 {
 		return fmt.Errorf("a set of nothing for device %s", dev)
@@ -199,64 +200,126 @@ func (i *Instance) commandLocked(dev ident.ID, ieee string, values []contract.Se
 	if ieee == "" || p == nil {
 		return nil, nil, fmt.Errorf("device %s is not paired with %s", dev, i.Key)
 	}
+	if err := p.check(dev, values); err != nil {
+		return nil, nil, err
+	}
 	on := onIn(values)
 	// A light not heard from yet may be off. One with no on can't be, nor can it be sent its value later.
 	_, switched := p.binding(capability.On)
 	off := switched && (on == false || on == nil && (i.values[ieee][capability.On] != true || i.offPendingLocked(ieee, now)))
-	command, keep := make(map[string]any, len(values)), map[string]any{}
-	properties := map[string]bool{}
-	// A light's hue and saturation are one property, its color.
-	var colour binding
-	parts := map[string]float64{}
+	send, keep := make(map[string]any, len(values)), map[string]any{}
 	for _, v := range values {
-		b, ok := p.binding(v.Capability)
-		if !ok {
-			return nil, nil, fmt.Errorf("device %s has no capability %s", dev, v.Capability)
-		}
-		b = b.setter()
-		if b.color != "" {
-			if _, twice := parts[v.Capability]; twice {
-				return nil, nil, fmt.Errorf("device %s sets %s twice", dev, v.Capability)
-			}
-			colour, parts[v.Capability] = b, capability.Float(v.Value)
-			continue
-		}
-		if properties[b.property] {
-			return nil, nil, fmt.Errorf("device %s sets %s twice", dev, b.property)
-		}
-		properties[b.property] = true
-		if b.turnsOn && off {
+		if b, _ := p.binding(v.Capability); b.whenOn && off {
 			keep[v.Capability] = v.Value
-			continue
+		} else {
+			send[v.Capability] = v.Value
 		}
-		command[b.property] = b.encode(v.Value)
 	}
-	if len(parts) > 0 {
-		hue, ok := parts[capability.Hue]
-		saturation, ok2 := parts[capability.Saturation]
-		switch {
-		case !ok || !ok2:
-			return nil, nil, fmt.Errorf("can't set a hue or a saturation alone on device %s: a colour is both", dev)
-		case slices.ContainsFunc(values, func(v contract.SetValue) bool { return v.Capability == capability.ColorTemperature }):
-			return nil, nil, fmt.Errorf("can't set a white and a colour at once on device %s", dev)
+	// A light coming on in a colour has no white.
+	if _, ok := keep[capability.Hue]; ok {
+		if _, ok := p.binding(capability.ColorTemperature); ok {
+			keep[capability.ColorTemperature] = nil
 		}
-		properties[colour.property] = true
-		command[colour.property] = colour.encodeColor(hue, saturation)
 	}
 	if on == true {
 		for c, v := range i.unsentLocked(ieee) {
-			if b, ok := p.binding(c); ok {
-				if b = b.setter(); !properties[b.property] {
-					command[b.property] = b.encode(v)
-				}
+			if !replacedBy(c, values) {
+				send[c] = v
 			}
 		}
 	}
+	command := p.command(send)
 	if len(command) == 0 {
 		return nil, keep, nil
 	}
 	payload, err = json.Marshal(command)
 	return payload, keep, err
+}
+
+// check refuses a set the device can't take: a capability it lacks, a property twice, a hue or a
+// saturation alone, or a white with a colour.
+func (p *paired) check(dev ident.ID, values []contract.SetValue) error {
+	properties, parts := map[string]bool{}, map[string]bool{}
+	for _, v := range values {
+		b, ok := p.binding(v.Capability)
+		if !ok {
+			return fmt.Errorf("device %s has no capability %s", dev, v.Capability)
+		}
+		b = b.setter()
+		// A light's hue and saturation are one property, its color.
+		if b.color != "" {
+			if parts[v.Capability] {
+				return fmt.Errorf("device %s sets %s twice", dev, v.Capability)
+			}
+			parts[v.Capability] = true
+			continue
+		}
+		if properties[b.property] {
+			return fmt.Errorf("device %s sets %s twice", dev, b.property)
+		}
+		properties[b.property] = true
+	}
+	switch {
+	case len(parts) == 0:
+	case !parts[capability.Hue] || !parts[capability.Saturation]:
+		return fmt.Errorf("can't set a hue or a saturation alone on device %s: a colour is both", dev)
+	case slices.ContainsFunc(values, func(v contract.SetValue) bool { return v.Capability == capability.ColorTemperature }):
+		return fmt.Errorf("can't set a white and a colour at once on device %s", dev)
+	}
+	return nil
+}
+
+// command is values as a /set sends them, by property: a light's hue and saturation as its one
+// color. A nil, the white of a light kept in a colour, goes as nothing.
+func (p *paired) command(values map[string]any) map[string]any {
+	command := make(map[string]any, len(values))
+	for c, v := range values {
+		b, ok := p.binding(c)
+		if !ok || v == nil {
+			continue
+		}
+		b = b.setter()
+		switch {
+		case b.color == "":
+			command[b.property] = b.encode(v)
+		case c == capability.Hue:
+			if s, ok := values[capability.Saturation]; ok {
+				command[b.property] = b.encodeColor(capability.Float(v), capability.Float(s))
+			}
+		}
+	}
+	return command
+}
+
+// readBack is values as the light reports them once it has them, read from the /set that sends them,
+// so that its report isn't a change: a brightness of 40 is 40.2, from the 102 it's sent.
+func (p *paired) readBack(values map[string]any) map[string]any {
+	back := maps.Clone(values)
+	if p == nil {
+		return back
+	}
+	payload, err := json.Marshal(p.command(values))
+	var state map[string]any
+	if err != nil || json.Unmarshal(payload, &state) != nil {
+		return back
+	}
+	for c := range values {
+		b, _ := p.binding(c)
+		if raw, ok := state[b.setter().property]; ok {
+			if v, err := b.decode(raw); err == nil {
+				back[c] = v
+			}
+		}
+	}
+	return back
+}
+
+// replacedBy says whether a set replaces a value kept for c: it has c, or, for a part of a light's
+// colour, any part, so that the light comes on in the last white or colour written.
+func replacedBy(c string, values []contract.SetValue) bool {
+	return slices.ContainsFunc(values, func(v contract.SetValue) bool {
+		return v.Capability == c || capability.PartOf(c) != "" && capability.PartOf(v.Capability) == capability.PartOf(c)
+	})
 }
 
 // sentLocked takes in a set that's been sent: what it kept, what it sent instead of a value kept,
@@ -268,7 +331,7 @@ func (i *Instance) sentLocked(dev ident.ID, ieee string, values []contract.SetVa
 	}
 	for c, k := range i.kept[ieee] {
 		switch {
-		case slices.ContainsFunc(values, func(v contract.SetValue) bool { return v.Capability == c }):
+		case replacedBy(c, values):
 			delete(i.kept[ieee], c)
 		case on == true && k.sent.IsZero():
 			k.sent = now
@@ -276,6 +339,7 @@ func (i *Instance) sentLocked(dev ident.ID, ieee string, values []contract.SetVa
 		}
 	}
 	var updates []driver.Update
+	back := i.paired[ieee].readBack(keep)
 	for _, c := range slices.Sorted(maps.Keys(keep)) {
 		if i.kept == nil {
 			i.kept = map[string]map[string]keptValue{}
@@ -284,7 +348,7 @@ func (i *Instance) sentLocked(dev ident.ID, ieee string, values []contract.SetVa
 			i.kept[ieee] = map[string]keptValue{}
 		}
 		i.kept[ieee][c] = keptValue{value: keep[c]}
-		if u, changed := i.storeLocked(dev, ieee, c, keep[c], now); changed {
+		if u, changed := i.storeLocked(dev, ieee, c, back[c], now); changed {
 			updates = append(updates, u)
 		}
 	}
@@ -354,12 +418,9 @@ func (i *Instance) sendKept(dev ident.ID) {
 		i.kept[ieee][c] = k
 	}
 	i.mu.Unlock()
-	command := make(map[string]any, len(unsent))
-	for c, v := range unsent {
-		if b, ok := p.binding(c); ok {
-			b = b.setter()
-			command[b.property] = b.encode(v)
-		}
+	command := p.command(unsent)
+	if len(command) == 0 {
+		return
 	}
 	payload, err := json.Marshal(command)
 	if err == nil {
@@ -704,37 +765,47 @@ func (i *Instance) takeState(name string, payload []byte, now time.Time) (dev id
 		return ident.ID{}, nil, false, false
 	}
 	ieee := i.byName[name]
-	kept := i.kept[ieee]
+	p, kept := i.paired[ieee], i.kept[ieee]
+	// What the light reports once it's taken what's kept, read before any of it is taken: a colour's
+	// hue and saturation are read back together.
+	var back map[string]any
+	if len(kept) > 0 {
+		values := make(map[string]any, len(kept))
+		for c, k := range kept {
+			values[c] = k.value
+		}
+		back = p.readBack(values)
+	}
 	mode, hasMode := state["color_mode"].(string)
-	_, colour := i.paired[ieee].binding(capability.Hue)
+	_, colour := p.binding(capability.Hue)
 	var on any
-	for _, b := range i.paired[ieee].bindings {
+	for _, b := range p.bindings {
+		var v any
+		inMode := b.mode == "" || mode == b.mode
 		switch {
-		case b.mode == "" || mode == b.mode:
-		case hasMode:
-			if u, changed := i.storeLocked(dev, ieee, b.capability, nil, now); changed {
-				updates = append(updates, u)
-			}
-			continue
-		case colour:
+		case !inMode && hasMode:
+			// In another mode, the light hasn't the value now.
+		case !inMode && colour:
 			// With no mode, a colour light's color_temp may be one it isn't showing.
 			continue
-		}
-		raw, ok := state[b.property]
-		if !ok {
-			continue
-		}
-		v, err := b.decode(raw)
-		if err != nil {
-			i.Log.Debug("Ignored invalid value", "device", dev, "capability", b.capability, "err", err)
-			continue
+		default:
+			raw, ok := state[b.property]
+			if !ok {
+				continue
+			}
+			d, err := b.decode(raw)
+			if err != nil {
+				i.Log.Debug("Ignored invalid value", "device", dev, "capability", b.capability, "err", err)
+				continue
+			}
+			v = d
 		}
 		if b.capability == capability.On {
 			on = v
 		}
 		// Until the light has taken a kept value, it reports the value from before.
 		if k, ok := kept[b.capability]; ok {
-			if k.sent.IsZero() || !same(b.encode(v), b.encode(k.value)) && now.Sub(k.sent) < settle {
+			if k.sent.IsZero() || !sameValue(v, back[b.capability]) && now.Sub(k.sent) < settle {
 				continue
 			}
 			delete(kept, b.capability)
