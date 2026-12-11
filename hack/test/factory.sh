@@ -284,6 +284,8 @@ done
 [[ "$(started OIK-4)" == 0 ]] || fail "tick started a 4th job, past FACTORY_JOBS=3"
 logged "OIK-1|-p --permission-mode auto --max-budget-usd 30 --output-format stream-json --verbose" || fail "a job should be claude -p in auto mode with a budget, logging as it goes"
 logged "/work OIK-1 --factory" || fail "a job should run the work skill in factory mode"
+logged "--append-system-prompt This job can spend up to \$30" || fail "a job should be told its budget"
+logged "The last factory job on OIK-1" && fail "a feature's first job shouldn't be told of a failure"
 logged '--disallowedTools Bash(hack/plan approve*) Bash(*/hack/plan approve*) Bash(* hack/plan approve*) Bash(hack/plan comment*) Bash(*/hack/plan comment*) Bash(* hack/plan comment*) -- /work OIK-1' || fail "a job should start with the user's own hack/plan commands denied, since nobody is there to ask"
 logged "--session-id" || fail "a job should have a session ID, so the user can resume it"
 grep -q '"session"' "$FACTORY_STATE"/jobs/*OIK-1.json || fail "the job's file should name its session"
@@ -370,6 +372,7 @@ out=$(factory inbox)
 grep -q "OIK-7  Reached maximum budget" <<<"$out" || fail "inbox should list the stopped feature and why, got: $out"
 factory retry OIK-7 >/dev/null
 tick
+[[ "$(grep -c "The last factory job on OIK-7 failed" "$STUB_LOG")" == 2 ]] || fail "the first job after a retry should be told why the last one failed"
 [[ "$(started OIK-7)" == 3 ]] || fail "retry should let the factory start the feature again"
 
 # A job that ends without a result is a failure too.
@@ -489,6 +492,7 @@ FACTORY_JOBS=1 tick
 [[ ! -e "$FACTORY_STATE/failures/OIK-9" ]] || fail "a usage limit shouldn't count as the feature failing"
 [[ "$(started OIK-10)" == 0 ]] || fail "a paused factory shouldn't start a job"
 logged "notify|Paused the factory" || fail "a pause should notify the user"
+logged "The last factory job on OIK-9" && fail "a usage limit shouldn't read to the next job as a failure"
 grep -q "Paused until" <<<"$(factory status)" || fail "status should say the factory is paused"
 
 # --- a spent day's budget starts nothing
