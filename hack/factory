@@ -138,7 +138,7 @@ result() {
 		| last + {structured_output: (map(.structured_output // empty) | last), total_cost_usd: (map(.total_cost_usd // empty) | last)}')
 	if [[ -n "$r" ]]; then
 		jq -c --argjson b "$JOB_BUDGET" '(.structured_output // {}) as $s | {
-			outcome: ($s.outcome // "failed"),
+			outcome: ($s.outcome // (if .subtype == "error_max_budget_usd" then "capped" else "failed" end)),
 			prs: ($s.prs // []), summary: ($s.summary // ""), decisions: ($s.decisions // []),
 			questions: ($s.questions // []), unverified: ($s.unverified // []),
 			cost: (.total_cost_usd // $b),
@@ -159,7 +159,7 @@ finish() {
 	job=$(jq -r .job "$1")
 	run=$(jq -c --arg ended "$(now)" --arg why "${2:-}" --argjson r "$(result "$STATE/logs/$job.out")" \
 		'. + {ended: $ended} + $r + (if $why != "" then {outcome: "stopped", error: $why} else {} end)' "$1")
-	if jq -e '.kind == "design" and (.outcome | IN("asked", "failed", "stopped") | not)' <<<"$run" >/dev/null; then
+	if jq -e '.kind == "design" and (.outcome | IN("asked", "failed", "capped", "stopped") | not)' <<<"$run" >/dev/null; then
 		left=$(undone "$(jq -r .issue <<<"$run")" "$(jq -r .design <<<"$run")" "$(jq -r .started <<<"$run")")
 		if [[ -n "$left" ]]; then run=$(jq -c --arg e "$left" '.outcome = "failed" | .error = $e' <<<"$run"); fi
 	fi
@@ -346,7 +346,8 @@ SESSION=""
 # run_job ISSUE PROMPT FIELDS: start PROMPT on ISSUE in a fresh claude -p
 # session, recorded as a job whose file has FIELDS too, and named JOB.
 run_job() {
-	local issue="$1" pid dir="$WT"
+	local issue="$1" pid dir="$WT" limit
+	limit="This job can spend up to \$$JOB_BUDGET, and is cut off without its summary if it reaches that. $FAILURES failed jobs in a row stop the feature."
 	JOB="$(date -u +%Y%m%dT%H%M%SZ)-$issue"
 	SESSION=$(uuid)
 	[[ -d "$dir" ]] || dir="$ROOT"
@@ -354,7 +355,7 @@ run_job() {
 		--output-format stream-json --verbose --json-schema "$SCHEMA" --session-id "$SESSION" --name "factory $issue" \
 		--disallowedTools "Bash(hack/plan approve*)" "Bash(*/hack/plan approve*)" "Bash(* hack/plan approve*)" \
 		"Bash(hack/plan comment*)" "Bash(*/hack/plan comment*)" "Bash(* hack/plan comment*)" \
-		-- "$2" >"$STATE/logs/$JOB.out" 2>"$STATE/logs/$JOB.err" </dev/null) &
+		-- "$2"$'\n\n'"$limit" >"$STATE/logs/$JOB.out" 2>"$STATE/logs/$JOB.err" </dev/null) &
 	pid=$!
 	# Written whole, so stream never reads it half-written.
 	jq -n --arg job "$JOB" --arg issue "$issue" --argjson pid "$pid" --arg session "$SESSION" --arg started "$(now)" --argjson f "$3" \
@@ -362,12 +363,20 @@ run_job() {
 	mv "$STATE/jobs/$JOB.json.tmp" "$STATE/jobs/$JOB.json"
 }
 
+# retried ISSUE: what a job on ISSUE is told when the last one failed.
+retried() {
+	local why
+	[[ -e "$STATE/failures/$1" ]] || return 0
+	why=$(jq -r --arg i "$1" 'select(.issue == $i and (.outcome | IN("failed", "capped"))) | .error // empty' "$STATE/runs.jsonl" 2>/dev/null | tail -1)
+	printf '\n\nThe last factory job on %s failed: %s. Check what it left on the issue, its claim and its branch before starting over.' "$1" "${why:-it gave no reason}"
+}
+
 # start_job ISSUE [FIX RED WHY]: a job on ISSUE that builds its next step, or
 # with FIX (main, or a PR as #N) fixes it, started for main's red runs or the
 # PR's head (RED), because of WHY.
 start_job() {
 	local issue="$1" fix="${2:-}"
-	run_job "$issue" "/work $issue --factory${fix:+ fix $fix}" \
+	run_job "$issue" "/work $issue --factory${fix:+ fix $fix}$(retried "$issue")" \
 		"$(jq -cn --arg fix "$fix" --arg red "${3:-}" 'if $fix == "" then {kind: "work"} else {kind: "fix", fix: $fix, red: $red} end')"
 	[[ -z "$fix" ]] || echo "$JOB" >>"$STATE/fixes/$(fix_key "$issue" "$fix")"
 	echo "Started a job on $issue${fix:+ to fix $fix${4:-}} (session $SESSION)"
@@ -376,7 +385,7 @@ start_job() {
 # start_design ISSUE TASK WHY: a job on ISSUE that runs the design skill's
 # TASK (steps, revise or draft), to do WHY.
 start_design() {
-	run_job "$1" "/design $1 --factory $2" "$(jq -cn --arg d "$2" '{kind: "design", design: $d}')"
+	run_job "$1" "/design $1 --factory $2$(retried "$1")" "$(jq -cn --arg d "$2" '{kind: "design", design: $d}')"
 	echo "Started a job on $1 to $3 (session $SESSION)"
 }
 
@@ -1087,6 +1096,7 @@ def text: if type == "array" then map(.text? // "") | join(" ") else tostring en
 fromjson? | select(type == "object") | (if .parent_tool_use_id then "  " else "" end) as $nest
 | try (if .type == "assistant" then .message.content[]? | objects
 	| if .type == "text" then .text | split("\n")[] | select(test("\\S")) | $p + $nest + .
+	elif .type == "thinking" and (.thinking // "" | test("\\S")) then .thinking | split("\n")[] | select(test("\\S")) | $p + $nest + .
 	elif .type == "tool_use" and .name != "StructuredOutput" then $p + $nest + ("\(.name)  \(.input | what | flat)" | clip)
 	else empty end
 elif .type == "user" then .message.content[]? | objects | select(.type == "tool_result" and .is_error == true)
