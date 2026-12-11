@@ -45,6 +45,8 @@ SCHEMA='{"type":"object","properties":{
 "questions":{"type":"array","items":{"type":"string"}},
 "unverified":{"type":"array","items":{"type":"string"}}},
 "required":["outcome","summary","decisions","questions"]}'
+# What a job's error says when it hit a usage limit, which is no failure of its own.
+LIMIT_RE='usage limit|hit your (usage )?limit|out of extra usage|rate_limit_error'
 
 die() { echo "Error: $*" >&2; exit 1; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -138,7 +140,7 @@ result() {
 		| last + {structured_output: (map(.structured_output // empty) | last), total_cost_usd: (map(.total_cost_usd // empty) | last)}')
 	if [[ -n "$r" ]]; then
 		jq -c --argjson b "$JOB_BUDGET" '(.structured_output // {}) as $s | {
-			outcome: ($s.outcome // "failed"),
+			outcome: ($s.outcome // (if .subtype == "error_max_budget_usd" then "capped" else "failed" end)),
 			prs: ($s.prs // []), summary: ($s.summary // ""), decisions: ($s.decisions // []),
 			questions: ($s.questions // []), unverified: ($s.unverified // []),
 			cost: (.total_cost_usd // $b),
@@ -159,7 +161,7 @@ finish() {
 	job=$(jq -r .job "$1")
 	run=$(jq -c --arg ended "$(now)" --arg why "${2:-}" --argjson r "$(result "$STATE/logs/$job.out")" \
 		'. + {ended: $ended} + $r + (if $why != "" then {outcome: "stopped", error: $why} else {} end)' "$1")
-	if jq -e '.kind == "design" and (.outcome | IN("asked", "failed", "stopped") | not)' <<<"$run" >/dev/null; then
+	if jq -e '.kind == "design" and (.outcome | IN("asked", "failed", "capped", "stopped") | not)' <<<"$run" >/dev/null; then
 		left=$(undone "$(jq -r .issue <<<"$run")" "$(jq -r .design <<<"$run")" "$(jq -r .started <<<"$run")")
 		if [[ -n "$left" ]]; then run=$(jq -c --arg e "$left" '.outcome = "failed" | .error = $e' <<<"$run"); fi
 	fi
@@ -260,7 +262,7 @@ judge() {
 		notify "$issue asks: $(jq -r '.questions[0] // .summary' <<<"$1")"
 		;;
 	*)
-		if jq -e '.error // "" | test("usage limit|hit your (usage )?limit|out of extra usage|rate_limit_error"; "i")' <<<"$1" >/dev/null; then
+		if jq -e --arg re "$LIMIT_RE" '.error // "" | test($re; "i")' <<<"$1" >/dev/null; then
 			echo $(($(date +%s) + LIMIT_PAUSE)) >"$STATE/paused-until"
 			uncount "$1"
 			notify "Paused the factory for $((LIMIT_PAUSE / 60)) min: $issue's job hit a usage limit"
@@ -346,12 +348,13 @@ SESSION=""
 # run_job ISSUE PROMPT FIELDS: start PROMPT on ISSUE in a fresh claude -p
 # session, recorded as a job whose file has FIELDS too, and named JOB.
 run_job() {
-	local issue="$1" pid dir="$WT"
+	local issue="$1" pid dir="$WT" note
+	note="This job can spend up to \$$JOB_BUDGET, and is cut off without its summary if it reaches that.$(retried "$issue")"
 	JOB="$(date -u +%Y%m%dT%H%M%SZ)-$issue"
 	SESSION=$(uuid)
 	[[ -d "$dir" ]] || dir="$ROOT"
 	(cd "$dir" && export OIKADE_FACTORY_JOB=1 && exec nohup claude -p --permission-mode auto --max-budget-usd "$JOB_BUDGET" \
-		--output-format stream-json --verbose --json-schema "$SCHEMA" --session-id "$SESSION" --name "factory $issue" \
+		--output-format stream-json --verbose --json-schema "$SCHEMA" --session-id "$SESSION" --name "factory $issue" --append-system-prompt "$note" \
 		--disallowedTools "Bash(hack/plan approve*)" "Bash(*/hack/plan approve*)" "Bash(* hack/plan approve*)" \
 		"Bash(hack/plan comment*)" "Bash(*/hack/plan comment*)" "Bash(* hack/plan comment*)" \
 		-- "$2" >"$STATE/logs/$JOB.out" 2>"$STATE/logs/$JOB.err" </dev/null) &
@@ -360,6 +363,18 @@ run_job() {
 	jq -n --arg job "$JOB" --arg issue "$issue" --argjson pid "$pid" --arg session "$SESSION" --arg started "$(now)" --argjson f "$3" \
 		'{job: $job, issue: $issue, pid: $pid, session: $session, started: $started} + $f' >"$STATE/jobs/$JOB.json.tmp"
 	mv "$STATE/jobs/$JOB.json.tmp" "$STATE/jobs/$JOB.json"
+}
+
+# retried ISSUE: why the last job on ISSUE failed or was capped, for the next
+# one, which a usage limit or the user ending it doesn't count as.
+retried() {
+	local why
+	why=$(jq -rs --arg i "$1" --arg re "$LIMIT_RE" '[.[] | select(.issue == $i)] | last // empty
+		| select((.outcome | IN("failed", "capped")) and ((.error // "") | test($re; "i") | not))
+		| if (.error // "") != "" then .error elif (.summary // "") != "" then .summary else "it gave no reason" end' \
+		"$STATE/runs.jsonl" 2>/dev/null) || return 0
+	[[ -n "$why" ]] || return 0
+	printf ' The last factory job on %s failed: %s. Check what it left on the issue, its claim and its branch before starting over.' "$1" "$why"
 }
 
 # start_job ISSUE [FIX RED WHY]: a job on ISSUE that builds its next step, or
@@ -1087,6 +1102,7 @@ def text: if type == "array" then map(.text? // "") | join(" ") else tostring en
 fromjson? | select(type == "object") | (if .parent_tool_use_id then "  " else "" end) as $nest
 | try (if .type == "assistant" then .message.content[]? | objects
 	| if .type == "text" then .text | split("\n")[] | select(test("\\S")) | $p + $nest + .
+	elif .type == "thinking" and (.thinking // "" | test("\\S")) then $p + $nest + (.thinking | flat | clip)
 	elif .type == "tool_use" and .name != "StructuredOutput" then $p + $nest + ("\(.name)  \(.input | what | flat)" | clip)
 	else empty end
 elif .type == "user" then .message.content[]? | objects | select(.type == "tool_result" and .is_error == true)

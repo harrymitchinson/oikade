@@ -75,7 +75,7 @@ stream)
 	echo '{"type":"system","subtype":"init","session_id":"s"}'
 	echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the issue."},{"type":"tool_use","name":"Bash","input":{"command":"make test","description":"Run the tests"}}]}}'
 	while [[ ! -e "$MODES/release-$issue" && ! -e "$MODES/release-all" ]]; do sleep 0.05; done
-	echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"'"$FACTORY_ROOT/.claude/worktrees/work-$issue"'/cmd/x.go"}}]}}'
+	echo '{"type":"assistant","message":{"content":[{"type":"thinking","thinking":""},{"type":"thinking","thinking":"The test needs a fake clock."},{"type":"tool_use","name":"Edit","input":{"file_path":"'"$FACTORY_ROOT/.claude/worktrees/work-$issue"'/cmd/x.go"}}]}}'
 	echo '{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"Exit code 1\nFAIL"}]}}'
 	echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"StructuredOutput","input":{"outcome":"merged"}}]}}'
 	ok 2 '{"outcome":"merged","prs":["#4"],"summary":"Built the stream.","decisions":[],"questions":["Which width?"]}'
@@ -284,6 +284,8 @@ done
 [[ "$(started OIK-4)" == 0 ]] || fail "tick started a 4th job, past FACTORY_JOBS=3"
 logged "OIK-1|-p --permission-mode auto --max-budget-usd 30 --output-format stream-json --verbose" || fail "a job should be claude -p in auto mode with a budget, logging as it goes"
 logged "/work OIK-1 --factory" || fail "a job should run the work skill in factory mode"
+logged "--append-system-prompt This job can spend up to \$30" || fail "a job should be told its budget"
+logged "The last factory job on OIK-1" && fail "a feature's first job shouldn't be told of a failure"
 logged '--disallowedTools Bash(hack/plan approve*) Bash(*/hack/plan approve*) Bash(* hack/plan approve*) Bash(hack/plan comment*) Bash(*/hack/plan comment*) Bash(* hack/plan comment*) -- /work OIK-1' || fail "a job should start with the user's own hack/plan commands denied, since nobody is there to ask"
 logged "--session-id" || fail "a job should have a session ID, so the user can resume it"
 grep -q '"session"' "$FACTORY_STATE"/jobs/*OIK-1.json || fail "the job's file should name its session"
@@ -362,12 +364,15 @@ tick
 gone OIK-7
 tick
 [[ "$(started OIK-7)" == 2 ]] || fail "a feature should get two jobs before it stops, got $(started OIK-7)"
+logged "The last factory job on OIK-7 failed: Reached maximum budget" || fail "a job after a failed one should be told why the last one failed"
 [[ -e "$FACTORY_STATE/stopped/OIK-7" ]] || fail "a feature should stop after two failed jobs"
 logged "notify|Stopped OIK-7 after 2 failed jobs" || fail "stopping a feature should notify the user"
+[[ "$(jq -r 'select(.issue == "OIK-7") | .outcome' "$FACTORY_STATE/runs.jsonl" | tail -1)" == capped ]] || fail "a job that spent its budget should be recorded as capped"
 out=$(factory inbox)
 grep -q "OIK-7  Reached maximum budget" <<<"$out" || fail "inbox should list the stopped feature and why, got: $out"
 factory retry OIK-7 >/dev/null
 tick
+[[ "$(grep -c "The last factory job on OIK-7 failed" "$STUB_LOG")" == 2 ]] || fail "the first job after a retry should be told why the last one failed"
 [[ "$(started OIK-7)" == 3 ]] || fail "retry should let the factory start the feature again"
 
 # A job that ends without a result is a failure too.
@@ -487,6 +492,7 @@ FACTORY_JOBS=1 tick
 [[ ! -e "$FACTORY_STATE/failures/OIK-9" ]] || fail "a usage limit shouldn't count as the feature failing"
 [[ "$(started OIK-10)" == 0 ]] || fail "a paused factory shouldn't start a job"
 logged "notify|Paused the factory" || fail "a pause should notify the user"
+logged "The last factory job on OIK-9" && fail "a usage limit shouldn't read to the next job as a failure"
 grep -q "Paused until" <<<"$(factory status)" || fail "status should say the factory is paused"
 
 # --- a spent day's budget starts nothing
@@ -586,6 +592,8 @@ touch "$MODES/release-OIK-30"
 within 10 stream_ended || fail "stream should end once a factory that isn't running has no job left"
 out=$(cat "$tmp/stream")
 grep -qF "OIK-30    Edit  cmd/x.go" <<<"$out" || fail "stream should show a job's tool calls as they come, with paths in its worktree, got: $out"
+grep -qF "OIK-30    The test needs a fake clock." <<<"$out" || fail "stream should show a note a job makes between tool calls, got: $out"
+[[ "$(grep -c "^OIK-30    $" <<<"$out")" == 0 ]] || fail "stream shouldn't print an empty thinking block, got: $out"
 grep -qF "OIK-30    Failed: Exit code 1 FAIL" <<<"$out" || fail "stream should show a call that failed, got: $out"
 grep -q "StructuredOutput" <<<"$out" && fail "stream shouldn't show the job's summary as a tool call, got: $out"
 grep -qF "OIK-30    Ended: merged #4, \$2.00" <<<"$out" || fail "stream should say how a job ended, got: $out"
