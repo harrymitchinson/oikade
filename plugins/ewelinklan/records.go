@@ -75,8 +75,10 @@ func (r *records) take(packet []byte, now time.Time) (touched, added []string) {
 			}
 		case *dnsmessage.SRVResource:
 			// A TTL of 0 is a goodbye, which says where the device was, not where it is.
-			if s := r.instance(name); s != nil && body.Port > 0 && rec.Header.TTL > 0 {
-				s.target, s.port = clean(body.Target), body.Port
+			// A target that can't be asked about would fail every query, so it leaves the last good one.
+			target := clean(body.Target)
+			if s := r.instance(name); s != nil && body.Port > 0 && rec.Header.TTL > 0 && askable(target) {
+				s.target, s.port = target, body.Port
 			}
 		case *dnsmessage.TXTResource:
 			// A malformed record leaves the last good one, and a goodbye isn't a report. Only a
@@ -201,6 +203,13 @@ func (r *records) query() ([]byte, error) {
 // ofService is what to ask about one instance.
 func ofService(name string) []question {
 	return []question{{name, dnsmessage.TypeTXT}, {name, dnsmessage.TypeSRV}}
+}
+
+// askable says whether a name read from a packet can be put in a question: lower-casing bytes that
+// aren't UTF-8 lengthens it, and a label can hold a dot.
+func askable(name string) bool {
+	_, err := pack([]question{{name, dnsmessage.TypeA}})
+	return err == nil
 }
 
 func pack(questions []question) ([]byte, error) {
