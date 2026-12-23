@@ -272,8 +272,8 @@ func TestClaimInAFlowSurvivesAKillAndIsReleased(t *testing.T) {
 	r.launch()
 	r.awaitLoaded()
 	r.contact("claim-flow-go", true)
-	r.wrote("claimed-flow", false)
 	r.waitFor(func(l line) bool { return l.is(waiting, "rule", "flow/claiming") })
+	r.hasWritten("claimed-flow", false)
 
 	r.kill()
 	if resumed := r.awaitLoaded(); resumed != 1 {
@@ -281,8 +281,8 @@ func TestClaimInAFlowSurvivesAKillAndIsReleased(t *testing.T) {
 	}
 	r.waitFor(func(l line) bool { return l.is(waiting, "rule", "flow/claiming") })
 	r.change("claim-end", opened, true)
-	r.wrote("claimed-flow", true)
 	r.waitFor(func(l line) bool { return l.is(finished, "rule", "flow/claiming") })
+	r.hasWritten("claimed-flow", true)
 }
 
 // claimsOf reads the claims of the rule "failing" saved for a device's switch, and frees the store
@@ -336,9 +336,9 @@ func TestFailedRunReleasesItsNormalClaimAndKeepsItsSafetyOne(t *testing.T) {
 		r.launch()
 		r.awaitLoaded()
 		r.contact("fail-go", true)
-		r.wrote("claimed-normal", false)
-		r.wrote("claimed-safety", false)
 		r.waitFor(func(l line) bool { return l.is(waiting, "rule", "flow/failing") })
+		r.hasWritten("claimed-normal", false)
+		r.hasWritten("claimed-safety", false)
 		return r
 	}
 	failed := func(l line) bool { return l.is("Failed flow run", "rule", "flow/failing") }
@@ -347,7 +347,7 @@ func TestFailedRunReleasesItsNormalClaimAndKeepsItsSafetyOne(t *testing.T) {
 		r := start(t)
 		r.change("fail-now", opened, true)
 		r.waitFor(failed)
-		r.wrote("claimed-normal", true)
+		r.hasWritten("claimed-normal", true)
 		survivesRestart(t, r)
 		if n := r.count(wrote, "device", "hardware/simulator/claimed-safety", "value", true); n != 0 {
 			t.Fatalf("the Safety claim's device was written back %d times", n)

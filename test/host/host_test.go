@@ -412,6 +412,13 @@ func (r *rig) wrote(device string, value any) {
 	r.waitFor(func(l line) bool { return l.is(wrote, "device", simRef(device), "value", value) })
 }
 
+// hasWritten waits for a write wherever it is in the log: a flow's next line can be logged before
+// the write it follows, and waitFor skips what it has passed.
+func (r *rig) hasWritten(device string, value any) {
+	r.t.Helper()
+	r.awaitCount(1, wrote, "device", simRef(device), "value", value)
+}
+
 // simRef is a simulated device's ref, by its ID in the simulator, which change and send take.
 func simRef(id string) string { return "hardware/simulator/" + id }
 
