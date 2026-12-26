@@ -454,7 +454,15 @@ func (r *rig) restarted(old int) {
 		pid, _ := l["pid"].(float64)
 		return l.is(started) && pid != 0 && int(pid) != old
 	})
+	// The host can log what the new process did, such as its loaded rules, before it logs the
+	// connection, so those lines stay for the next wait.
+	r.mu.Lock()
+	after := r.seen
+	r.mu.Unlock()
 	r.waitFor(func(l line) bool { return l.is(attached) })
+	r.mu.Lock()
+	r.seen = after
+	r.mu.Unlock()
 }
 
 func (r *rig) hostRunning() {
