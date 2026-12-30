@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"oikade.dev/internal/capability"
+	"oikade.dev/internal/clock"
 	"oikade.dev/internal/hub"
+	"oikade.dev/internal/testkit"
 )
 
 // A signal's change fires only the triggers that name it, to the value they ask for, and never a
@@ -93,5 +95,72 @@ func TestASignalsViewLeavesOutDeadDevices(t *testing.T) {
 		len(view.devices["attic"]) > 0 || len(view.devices["hall"]) == 0 {
 		t.Errorf("with no MaxAge: left = %v, aged = %v, devices %v, want the attic and cellar left out", left, aged,
 			view.devices)
+	}
+}
+
+// A signal names only the dead devices its conditions read, even one a look didn't get to, and never
+// a dead device elsewhere in the home.
+func TestASignalLeavesOutOnlyTheDeadDevicesItReads(t *testing.T) {
+	now := time.Date(2030, time.January, 7, 8, 0, 0, 0, time.UTC)
+	sensors := []string{"hall-sensor", "landing-sensor"}
+	// As Any does, with a way to stop at the first sensor that sees someone.
+	early := false
+	anyMotion := func(vars Vars) (bool, error) {
+		devices := vars["devices"].(map[string]map[string]any)
+		for _, name := range sensors {
+			vars[VarDeviceReads].(map[string]bool)[name] = true
+			if on, _ := devices[name][capability.Occupied].(bool); on && early {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	logs := testkit.Logs(t)
+	said := map[string][]string{}
+	e := &Engine{
+		Clock: clock.NewFake(now), Log: logs.Logger, SignalStates: newMemoryStates[SignalState](),
+		Signals: []Signal{
+			{Name: "seen-recently", When: anyMotion},
+			{Name: "morning", When: func(Vars) (bool, error) { return true, nil }},
+		},
+		OnSignalWhy: func(name, _ string, dead []string) { said[name] = dead },
+	}
+	e.initSignals()
+	h := &home{
+		devices: map[string]map[string]any{
+			"hall-sensor":    {capability.Occupied: true},
+			"landing-sensor": {capability.Occupied: true},
+			"porch-lamp":     {capability.On: false},
+		},
+		liveness: map[string]hub.Liveness{
+			"hall-sensor": {LastSeen: now}, "landing-sensor": {Offline: true}, "porch-lamp": {Offline: true},
+		},
+	}
+	look := func() {
+		t.Helper()
+		e.mu.Lock()
+		e.lookAtSignals(now, h)
+		e.mu.Unlock()
+		if got := said["seen-recently"]; !slices.Equal(got, []string{"landing-sensor"}) {
+			t.Errorf("the signal over the sensors leaves out %v, want only landing-sensor", got)
+		}
+		if got := said["morning"]; len(got) > 0 {
+			t.Errorf("the signal that reads no device leaves out %v", got)
+		}
+	}
+	look()
+	early = true
+	look()
+	e.runs.Wait()
+
+	const leftOut = "Left dead Devices out of Signal"
+	if !logs.Has(leftOut, "signal=signal/seen-recently", "landing-sensor") {
+		t.Error("nothing logged the landing sensor being left out")
+	}
+	if logs.Has(leftOut, "porch-lamp") || logs.Has(leftOut, "signal=signal/morning") {
+		t.Errorf("a device no signal reads was logged as left out:\n%s", strings.Join(logs.Lines(), "\n"))
+	}
+	if logs.Has("Counted every Device in Signal again") {
+		t.Errorf("a look that stopped before the dead sensor counted it again:\n%s", strings.Join(logs.Lines(), "\n"))
 	}
 }

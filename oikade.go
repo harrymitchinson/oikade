@@ -51,6 +51,8 @@ type Snapshot struct {
 	site     *sun.Site
 	// reads collects the rooms a condition reads, for the engine. Nil means nobody asked.
 	reads *[]engine.RoomRead
+	// read collects the devices a condition reads, for the engine. Nil means nobody asked.
+	read map[string]bool
 	// signal reads a signal's value, and is nil where there are none.
 	signal func(name string) (bool, error)
 }
@@ -64,7 +66,15 @@ type roomNotReported struct{ room, capability string }
 // roomEmpty ends a condition that read a room with no members in the read's group.
 type roomEmpty struct{ room string }
 
+// reading notes a read of a device, reported or not.
+func (s Snapshot) reading(device string) {
+	if s.read != nil {
+		s.read[device] = true
+	}
+}
+
 func (s Snapshot) value(device, capability string) any {
+	s.reading(device)
 	v, ok := s.devices[device][capability]
 	if !ok {
 		panic(notReported{device, capability})
@@ -90,6 +100,7 @@ func (s Snapshot) Get[T Value](r Ref[T]) T {
 func (s Snapshot) Lookup[T Value](r Ref[T]) (T, bool) {
 	h := r.handle()
 	notGroup(h)
+	s.reading(h.device)
 	values, declared := s.devices[h.device]
 	if !declared {
 		panic(fmt.Sprintf("no device %s", h.device))
@@ -179,6 +190,7 @@ func roomValues[T Value](s Snapshot, room string, types []devicetype.Type, c str
 	slices.Sort(names)
 	var out []T
 	for _, name := range names {
+		s.reading(name)
 		if v, ok := s.devices[name][c]; ok {
 			out = append(out, as[T](name, c, v))
 		}
@@ -204,6 +216,7 @@ func evaluate(v engine.Vars, f func(Snapshot)) (err error) {
 	}
 	site, _ := v["site"].(*sun.Site)
 	reads, _ := v[engine.VarRoomReads].(*[]engine.RoomRead)
+	read, _ := v[engine.VarDeviceReads].(map[string]bool)
 	readSignal, _ := v[engine.VarSignals].(func(string) (bool, error))
 	defer func() {
 		r := recover()
@@ -232,7 +245,8 @@ func evaluate(v engine.Vars, f func(Snapshot)) (err error) {
 		panic(r)
 	}()
 	f(Snapshot{
-		devices: devices, members: members, now: now, location: location, site: site, reads: reads, signal: readSignal,
+		devices: devices, members: members, now: now, location: location, site: site, reads: reads, read: read,
+		signal: readSignal,
 	})
 	return nil
 }

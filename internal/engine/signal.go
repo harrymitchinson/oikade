@@ -67,8 +67,11 @@ type signalState struct {
 	// stopped is why the signal's When couldn't be evaluated at its last look, so each stretch is
 	// logged once. Empty means it could.
 	stopped string
-	// left are the devices with values that its last look left out as dead, by name, and why what
-	// Why said then.
+	// reads are the devices its conditions have read at any look, since a condition that's settled
+	// early reads fewer at one look than at the next.
+	reads map[string]bool
+	// left are the devices it reads that its last look left out as dead, by name, and why what Why
+	// said then.
 	left []string
 	why  string
 	// released is set by a Release, for the next look to end the latch.
@@ -158,20 +161,24 @@ func (e *Engine) lookAtSignals(now time.Time, devices *home) (changed []string) 
 	// On the minute, so a signal of a time of day changes on its edge.
 	next := now.Truncate(whenEvery).Add(whenEvery)
 	for _, s := range e.signals.list {
-		view, left, aged := devices.forSignal(s.MaxAge, now)
+		view, dead, aged := devices.forSignal(s.MaxAge, now)
 		next = soonest(next, aged)
 		vars := e.conditionVars(now, view)
 		vars[VarSignals] = read
+		if s.reads == nil {
+			s.reads = map[string]bool{}
+		}
+		vars[VarDeviceReads] = s.reads
 		on, err := s.When(vars)
 		e.signalStopped(s, err)
 		on = on && err == nil
-		e.signalWhy(s, vars, left)
 		ended := s.released
 		s.released = false
 		if s.saved.Latched && !ended && s.Until != nil {
 			until, err := s.Until(vars)
 			ended = err == nil && until
 		}
+		e.signalWhy(s, vars, dead)
 		st := e.stepSignal(s, on, ended, now)
 		if st.Value != s.saved.Value && !s.fresh {
 			changed = append(changed, s.Name)
@@ -210,8 +217,8 @@ func (e *Engine) stepSignal(s *signalState, on, unlatched bool, now time.Time) S
 }
 
 // forSignal is the home as a signal reads it: without the devices that are offline or, with a
-// maxAge, haven't reported for that long. left are those of them with values, by name, and aged is
-// when the next of the rest gets too old, or zero for never.
+// maxAge, haven't reported for that long. left are those of them with values, by name, whether or
+// not the signal reads them, and aged is when the next of the rest gets too old, or zero for never.
 func (h *home) forSignal(maxAge time.Duration, now time.Time) (view *home, left []string, aged time.Time) {
 	var dead []string
 	for name, l := range h.liveness {
@@ -238,12 +245,18 @@ func (h *home) forSignal(maxAge time.Duration, now time.Time) (view *home, left 
 	return view, left, aged
 }
 
-// signalWhy logs a change in the devices a signal leaves out as dead, and tells OnSignalWhy when that
-// or what its conditions say changed. Call with e.mu held.
-func (e *Engine) signalWhy(s *signalState, vars Vars, left []string) {
+// signalWhy logs a change in the devices a signal leaves out, those of dead that it reads, and tells
+// OnSignalWhy when that or what its conditions say changed. Call with e.mu held.
+func (e *Engine) signalWhy(s *signalState, vars Vars, dead []string) {
 	why := ""
 	if s.Why != nil && e.OnSignalWhy != nil {
 		why = s.Why(vars)
+	}
+	var left []string
+	for _, name := range dead {
+		if s.reads[name] {
+			left = append(left, name)
+		}
 	}
 	moved := !slices.Equal(left, s.left)
 	switch {
