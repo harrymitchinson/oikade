@@ -67,9 +67,9 @@ type signalState struct {
 	// stopped is why the signal's When couldn't be evaluated at its last look, so each stretch is
 	// logged once. Empty means it could.
 	stopped string
-	// reads are the devices its conditions have read at any look, since a condition that's settled
-	// early reads fewer at one look than at the next.
-	reads map[string]bool
+	// reads are what its conditions have read at any look, since a condition that's settled early
+	// reads less at one look than at the next.
+	reads map[DeviceRead]bool
 	// left are the devices it reads that its last look left out as dead, by name, and why what Why
 	// said then.
 	left []string
@@ -166,7 +166,7 @@ func (e *Engine) lookAtSignals(now time.Time, devices *home) (changed []string) 
 		vars := e.conditionVars(now, view)
 		vars[VarSignals] = read
 		if s.reads == nil {
-			s.reads = map[string]bool{}
+			s.reads = map[DeviceRead]bool{}
 		}
 		vars[VarDeviceReads] = s.reads
 		on, err := s.When(vars)
@@ -178,7 +178,7 @@ func (e *Engine) lookAtSignals(now time.Time, devices *home) (changed []string) 
 			until, err := s.Until(vars)
 			ended = err == nil && until
 		}
-		e.signalWhy(s, vars, dead)
+		e.signalWhy(s, vars, s.leftOut(devices, dead))
 		st := e.stepSignal(s, on, ended, now)
 		if st.Value != s.saved.Value && !s.fresh {
 			changed = append(changed, s.Name)
@@ -245,18 +245,33 @@ func (h *home) forSignal(maxAge time.Duration, now time.Time) (view *home, left 
 	return view, left, aged
 }
 
-// signalWhy logs a change in the devices a signal leaves out, those of dead that it reads, and tells
-// OnSignalWhy when that or what its conditions say changed. Call with e.mu held.
-func (e *Engine) signalWhy(s *signalState, vars Vars, dead []string) {
-	why := ""
-	if s.Why != nil && e.OnSignalWhy != nil {
-		why = s.Why(vars)
+// leftOut are those of dead, the home's dead devices, that the signal reads a value of: one h has,
+// read from the device itself, or from the room it's still in.
+func (s *signalState) leftOut(h *home, dead []string) []string {
+	if len(dead) == 0 {
+		return nil
+	}
+	read := map[string]bool{}
+	for r := range s.reads {
+		if _, has := h.devices[r.Device][r.Capability]; has && (r.Room == "" || h.members[r.Device].Room == r.Room) {
+			read[r.Device] = true
+		}
 	}
 	var left []string
 	for _, name := range dead {
-		if s.reads[name] {
+		if read[name] {
 			left = append(left, name)
 		}
+	}
+	return left
+}
+
+// signalWhy logs a change in the devices a signal leaves out as dead, and tells OnSignalWhy when that
+// or what its conditions say changed. Call with e.mu held.
+func (e *Engine) signalWhy(s *signalState, vars Vars, left []string) {
+	why := ""
+	if s.Why != nil && e.OnSignalWhy != nil {
+		why = s.Why(vars)
 	}
 	moved := !slices.Equal(left, s.left)
 	switch {

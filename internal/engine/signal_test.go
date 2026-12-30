@@ -108,7 +108,7 @@ func TestASignalLeavesOutOnlyTheDeadDevicesItReads(t *testing.T) {
 	anyMotion := func(vars Vars) (bool, error) {
 		devices := vars["devices"].(map[string]map[string]any)
 		for _, name := range sensors {
-			vars[VarDeviceReads].(map[string]bool)[name] = true
+			vars[VarDeviceReads].(map[DeviceRead]bool)[DeviceRead{Device: name, Capability: capability.Occupied}] = true
 			if on, _ := devices[name][capability.Occupied].(bool); on && early {
 				return true, nil
 			}
@@ -162,5 +162,33 @@ func TestASignalLeavesOutOnlyTheDeadDevicesItReads(t *testing.T) {
 	}
 	if logs.Has("Counted every Device in Signal again") {
 		t.Errorf("a look that stopped before the dead sensor counted it again:\n%s", strings.Join(logs.Lines(), "\n"))
+	}
+}
+
+// A room's read leaves out a dead member only for a value it would have read, and only while the
+// device is still in the room.
+func TestASignalOverARoomLeavesOutOnlyWhatItWouldRead(t *testing.T) {
+	inHall := func(name string) DeviceRead {
+		return DeviceRead{Device: name, Capability: capability.Occupied, Room: "hall"}
+	}
+	s := &signalState{reads: map[DeviceRead]bool{
+		inHall("hall-sensor"): true, inHall("hall-lamp"): true, inHall("moved-sensor"): true,
+		{Device: "porch-sensor", Capability: capability.Occupied}: true,
+	}}
+	h := &home{
+		devices: map[string]map[string]any{
+			"hall-sensor":  {capability.Occupied: true},
+			"hall-lamp":    {capability.On: false},
+			"moved-sensor": {capability.Occupied: true},
+			"porch-sensor": {capability.Occupied: false},
+		},
+		members: map[string]hub.Member{
+			"hall-sensor": {Room: "hall"}, "hall-lamp": {Room: "hall"}, "moved-sensor": {Room: "garage"},
+		},
+	}
+	dead := []string{"hall-lamp", "hall-sensor", "moved-sensor", "porch-sensor"}
+	if got, want := s.leftOut(h, dead), []string{"hall-sensor", "porch-sensor"}; !slices.Equal(got, want) {
+		t.Errorf("left out %v, want %v: not the lamp, which has nothing the room's read reads, nor the sensor "+
+			"that left the room", got, want)
 	}
 }

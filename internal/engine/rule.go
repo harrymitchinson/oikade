@@ -76,8 +76,11 @@ func (r RoomRead) Equal(o RoomRead) bool { return r.Room == o.Room && slices.Equ
 // VarRoomReads is the Vars key of a *[]RoomRead that a condition adds each room it reads to.
 const VarRoomReads = "roomReads"
 
-// VarDeviceReads is the Vars key of a map[string]bool that a condition adds each device it reads to,
-// by name, whether or not the device has reported.
+// DeviceRead is a device's capability a condition read, whether or not it has been reported, and the
+// room it was read as a member of, if it was.
+type DeviceRead struct{ Device, Capability, Room string }
+
+// VarDeviceReads is the Vars key of a map[DeviceRead]bool that a condition adds each of its reads to.
 const VarDeviceReads = "deviceReads"
 
 // brokenCondition is a condition with a bug in it, rather than one that can't be evaluated yet.
