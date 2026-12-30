@@ -147,7 +147,7 @@ anyoneHome := home.Signal("anyone-home", presence.Occupied.Any()).
 	Linger(36 * time.Hour)
 ```
 
-The log says `Left dead Devices out of Signal` at Info, with the signal and the devices, when the ones left out change, and `Counted every Device in Signal again` once none are. Only signals leave dead devices out: a case or a flow that reads a sensor itself still reads its last value.
+The log says `Left dead Devices out of Signal` at Info, with the signal and the devices, when the ones left out change, and `Counted every Device in Signal again` once none are. It names only the devices the signal's conditions read, as `oikade status signal/NAME` does, so a device no signal reads goes offline without a line. Only signals leave dead devices out: a case or a flow that reads a sensor itself still reads its last value.
 
 ### A value nobody has reported
 

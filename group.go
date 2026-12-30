@@ -256,6 +256,7 @@ func groupValues[T Value](s Snapshot, h handle) []T {
 	}
 	var out []T
 	for _, name := range g.has(h.capability) {
+		s.reading(name, h.capability, "")
 		if v, ok := s.devices[name][h.capability]; ok {
 			out = append(out, as[T](name, h.capability, v))
 		}

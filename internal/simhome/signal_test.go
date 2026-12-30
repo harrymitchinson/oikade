@@ -1,6 +1,7 @@
 package simhome_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -96,6 +97,21 @@ func TestAnOfflineSensorStopsCountingInASignal(t *testing.T) {
 	expect(t, sim, "towel-rail", setpoint, 19.0)
 	if !log.Has("Counted every Device in Signal again", "signal=signal/anyone-home") {
 		t.Error("nothing logged the sensor counting again")
+	}
+}
+
+// A device the signal doesn't read goes offline and comes back without a word about the signal.
+func TestAnOfflineDeviceASignalDoesNotReadLogsNothing(t *testing.T) {
+	sim, log := awaySim(t, func(s oikade.Signal) oikade.Signal { return s }, nothingMore)
+	for _, online := range []bool{false, true} {
+		if err := sim.Availability("hall-lamp", online); err != nil {
+			t.Fatal(err)
+		}
+		advance(t, sim, time.Minute)
+	}
+	expect(t, sim, "towel-rail", setpoint, 19.0)
+	if log.Has("Left dead Devices out of Signal") || log.Has("Counted every Device in Signal again") {
+		t.Errorf("the lamp, which the signal doesn't read, was logged as left out of it:\n%s", strings.Join(log.Lines(), "\n"))
 	}
 }
 
